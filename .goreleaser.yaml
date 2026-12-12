@@ -1,0 +1,86 @@
+# LibreDS — DPNAC
+# Construit les binaires et les paquets .deb / .rpm (nfpm).
+version: 2
+
+project_name: libreds
+
+builds:
+  - id: libreds
+    main: ./cmd/libreds
+    binary: libreds
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+  - id: libreds-agent
+    main: ./cmd/libreds-agent
+    binary: libreds-agent
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+nfpms:
+  - id: libreds
+    package_name: libreds
+    ids: [libreds]
+    vendor: DPNAC
+    maintainer: DPNAC <release@dpnac.fr>
+    homepage: https://libreds.dpnac.fr
+    description: "LibreDS - open source Directory Services (console, API, workers)"
+    license: Proprietary   # à ajuster (AGPL-3.0, Apache-2.0...) selon ton choix
+    formats: [deb]
+    dependencies:
+      - postgresql
+      - adduser
+      - ca-certificates
+    recommends:
+      - libreds-hydra
+    contents:
+      - src: packaging/libreds.service
+        dst: /lib/systemd/system/libreds.service
+      - src: packaging/libreds.example.yaml
+        dst: /etc/libreds/libreds.yaml
+        type: config|noreplace
+    scripts:
+      postinstall: packaging/libreds.postinst   # utilisateur, base, migrations
+      preremove: packaging/libreds.prerm
+
+  - id: libreds-agent
+    package_name: libreds-agent
+    ids: [libreds-agent]
+    vendor: DPNAC
+    maintainer: DPNAC <release@dpnac.fr>
+    homepage: https://libreds.dpnac.fr
+    description: "LibreDS agent - enrollment, inventory and policies"
+    license: Proprietary
+    formats: [deb, rpm]
+    dependencies:
+      - realmd
+      - sssd
+      - adcli
+    contents:
+      - src: packaging/libreds-agent.service
+        dst: /lib/systemd/system/libreds-agent.service
+
+  - id: libreds-dc
+    package_name: libreds-dc
+    meta: true                 # métapaquet : seulement des dépendances
+    vendor: DPNAC
+    maintainer: DPNAC <release@dpnac.fr>
+    description: "LibreDS domain controller role (Samba AD DC)"
+    license: Proprietary
+    formats: [deb]
+    dependencies:
+      - samba-ad-dc
+      - chrony
+      - krb5-user
+      - ldb-tools
+      - rsync
+
+checksum:
+  name_template: SHA256SUMS
+
+release:
+  prerelease: auto   # v1.2.0-rc1 => pré-release GitHub

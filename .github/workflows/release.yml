@@ -1,0 +1,96 @@
+# LibreDS — DPNAC
+# Build des paquets à chaque tag vX.Y.Z, puis publication dans le dépôt APT
+# servi par GitHub Pages sur https://libreds.dpnac.fr/apt
+#
+# Secrets requis (environnement "release") :
+#   APT_SIGNING_KEY        sous-clé GPG de signature (armor, exportée avec "!")
+#   APT_SIGNING_PASSPHRASE phrase de passe de cette sous-clé
+#   APT_REPO_DEPLOY_KEY    clé SSH privée, déclarée en "Deploy key" (écriture) sur le dépôt libreds-apt
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write   # pour créer la release GitHub et y joindre les paquets
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Construire les paquets (.deb, .rpm) et la release GitHub
+        uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            dist/*.deb
+            dist/*.rpm
+          retention-days: 7
+
+  publish-apt:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release          # approbation manuelle + secrets de signature
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: incoming
+
+      - name: Récupérer le dépôt APT (libreds-apt)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/libreds-apt
+          ssh-key: ${{ secrets.APT_REPO_DEPLOY_KEY }}
+          path: site
+
+      - name: Importer la sous-clé de signature
+        id: gpg
+        uses: crazy-max/ghaction-import-gpg@v6
+        with:
+          gpg_private_key: ${{ secrets.APT_SIGNING_KEY }}
+          passphrase: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+
+      - name: Installer reprepro
+        run: sudo apt-get update && sudo apt-get install -y reprepro
+
+      - name: Ajouter les paquets au dépôt
+        working-directory: site/apt
+        run: |
+          # v1.2.0 -> stable ; v1.2.0-rc1 / -beta -> test
+          case "${GITHUB_REF_NAME}" in
+            *-*) COMPONENT=test ;;
+            *)   COMPONENT=stable ;;
+          esac
+          echo "Composant : ${COMPONENT}"
+          for deb in ../../incoming/*.deb; do
+            reprepro -C "${COMPONENT}" includedeb trixie "$deb"
+          done
+          # Clé publique toujours à jour (prolongation de la sous-clé, etc.)
+          gpg --armor --export "${{ steps.gpg.outputs.fingerprint }}" > ../key.asc
+
+      - name: Publier
+        working-directory: site
+        run: |
+          git config user.name  "libreds-release"
+          git config user.email "release@dpnac.fr"
+          git add -A
+          git commit -m "Publication ${GITHUB_REF_NAME}" || echo "Rien à publier"
+          git push
