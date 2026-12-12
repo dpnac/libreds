@@ -1,0 +1,14 @@
+[Unit]
+Description=LibreDS agent (enrollment, inventory, policies)
+Documentation=https://libreds.dpnac.fr
+After=network-online.target sssd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/libreds-agent run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

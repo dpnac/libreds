@@ -1,0 +1,52 @@
+#!/bin/sh
+# LibreDS postinst: system user, local database, backup + migrations, service.
+set -e
+
+CONF=/etc/libreds/libreds.yaml
+DATA=/var/lib/libreds
+
+[ "$1" = configure ] || exit 0
+previous="$2" # empty on first install
+
+if ! getent passwd libreds >/dev/null; then
+	adduser --system --group --home "$DATA" --no-create-home --quiet libreds
+fi
+install -d -o libreds -g libreds -m 0750 "$DATA" "$DATA/backups"
+if [ -f "$CONF" ]; then
+	chown root:libreds "$CONF"
+	chmod 0640 "$CONF"
+fi
+
+# Create the role and database on a local PostgreSQL (idempotent).
+# Set LIBREDS_SKIP_DB_SETUP=1 to manage the database yourself.
+pg() { runuser -u postgres -- psql -q -X -tA "$@"; }
+if [ "${LIBREDS_SKIP_DB_SETUP:-0}" != 1 ] && command -v psql >/dev/null 2>&1 && pg -c 'SELECT 1' >/dev/null 2>&1; then
+	pg -c "SELECT 1 FROM pg_roles WHERE rolname = 'libreds'" | grep -q 1 || runuser -u postgres -- createuser libreds
+	pg -c "SELECT 1 FROM pg_database WHERE datname = 'libreds'" | grep -q 1 || runuser -u postgres -- createdb -O libreds libreds
+fi
+
+# Back up (pg_dump) then migrate. A failure leaves the service stopped
+# but does not break the installation.
+start=1
+if ! runuser -u libreds -- /usr/bin/libreds migrate --config "$CONF" --backup-dir "$DATA/backups"; then
+	start=0
+	echo "libreds: the database could not be migrated; the service was not started." >&2
+	echo "libreds: check database.url in $CONF, then run: sudo libreds migrate && sudo systemctl restart libreds" >&2
+fi
+
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload
+	[ -n "$previous" ] || systemctl enable libreds.service >/dev/null
+	[ "$start" = 0 ] || systemctl restart libreds.service
+fi
+
+if [ -z "$previous" ] && [ "$start" = 1 ]; then
+	cat <<'MSG'
+
+LibreDS is installed. To create the first administrator:
+  1. get the one-time setup token:  sudo libreds setup-token
+  2. open the console (http://127.0.0.1:8080 by default, see /etc/libreds/libreds.yaml)
+
+MSG
+fi
+exit 0

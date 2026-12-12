@@ -1,0 +1,8 @@
+#!/bin/sh
+# LibreDS prerm: stop the service on removal (upgrades restart it in postinst).
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+	systemctl stop libreds.service || true
+	systemctl disable libreds.service >/dev/null || true
+fi
+exit 0

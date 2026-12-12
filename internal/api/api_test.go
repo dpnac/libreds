@@ -1,0 +1,369 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/tasks"
+	"github.com/dpnac/libreds/internal/testdb"
+)
+
+// Fictitious test identities only (project rule: no personal data).
+const (
+	adminUser = "admin"
+	adminPass = "Initial-Passw0rd-Test"
+)
+
+type testEnv struct {
+	t       *testing.T
+	srv     *httptest.Server
+	server  *Server
+	dataDir string
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	pool := testdb.New(t)
+	ctx := context.Background()
+	if err := rbac.SyncBuiltins(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.DataDir = t.TempDir()
+	box, err := secretbox.New(bytes.Repeat([]byte{1}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s, err := New(Options{
+		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
+		Queue: tasks.New(pool, log), Log: log, Version: "test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.authRate = newLimiter(100000, 100000)
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	return &testEnv{t: t, srv: srv, server: s, dataDir: cfg.DataDir}
+}
+
+// client is a browser-like client with its own cookie jar.
+type client struct {
+	env *testEnv
+	hc  *http.Client
+}
+
+func (e *testEnv) client() *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{env: e, hc: &http.Client{Jar: jar}}
+}
+
+type resp struct {
+	status int
+	body   map[string]any
+}
+
+func (r resp) errCode() string {
+	e, _ := r.body["error"].(map[string]any)
+	s, _ := e["code"].(string)
+	return s
+}
+
+func (c *client) do(method, path string, body any, hdr ...string) resp {
+	c.env.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			c.env.t.Fatal(err)
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, c.env.srv.URL+apiPrefix+path, rd)
+	if err != nil {
+		c.env.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	res, err := c.hc.Do(req)
+	if err != nil {
+		c.env.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	out := resp{status: res.StatusCode, body: map[string]any{}}
+	raw, _ := io.ReadAll(res.Body)
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &out.body); err != nil {
+			c.env.t.Fatalf("%s %s: invalid JSON %q", method, path, raw)
+		}
+	}
+	return out
+}
+
+func (c *client) must(status int, method, path string, body any) map[string]any {
+	c.env.t.Helper()
+	r := c.do(method, path, body)
+	if r.status != status {
+		c.env.t.Fatalf("%s %s = %d %v, want %d", method, path, r.status, r.body, status)
+	}
+	return r.body
+}
+
+func (c *client) expectErr(status int, code, method, path string, body any) {
+	c.env.t.Helper()
+	r := c.do(method, path, body)
+	if r.status != status || r.errCode() != code {
+		c.env.t.Fatalf("%s %s = %d %v, want %d %s", method, path, r.status, r.body, status, code)
+	}
+}
+
+// enroll runs TOTP enrollment and returns the secret and recovery codes.
+func (c *client) enroll() ([]byte, []string) {
+	c.env.t.Helper()
+	b := c.must(200, "POST", "/me/totp", nil)
+	secret, err := auth.DecodeTOTPSecret(b["secret"].(string))
+	if err != nil {
+		c.env.t.Fatal(err)
+	}
+	c.expectErr(422, "invalid_code", "POST", "/me/totp/confirm", map[string]string{"code": "000000"})
+	b = c.must(200, "POST", "/me/totp/confirm", map[string]string{"code": auth.GenerateTOTP(secret, time.Now())})
+	var codes []string
+	for _, v := range b["recovery_codes"].([]any) {
+		codes = append(codes, v.(string))
+	}
+	return secret, codes
+}
+
+func (e *testEnv) setupAdmin() *client {
+	e.t.Helper()
+	tok, err := auth.EnsureSetupToken(e.dataDir)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	c := e.client()
+	c.must(201, "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "password": adminPass})
+	return c
+}
+
+func TestSignInFlow(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.client()
+
+	if b := c.must(200, "GET", "/setup", nil); b["required"] != true {
+		t.Fatalf("setup required = %v", b["required"])
+	}
+	tok, err := auth.EnsureSetupToken(env.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.expectErr(403, "invalid_setup_token", "POST", "/setup", map[string]string{"token": "wrong", "username": adminUser, "password": adminPass})
+	c.expectErr(422, "password_policy", "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "password": "short1"})
+	c.expectErr(422, "validation_failed", "POST", "/setup", map[string]string{"token": tok, "username": "Bad Name!", "password": adminPass})
+	acc := c.must(201, "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "display_name": "Administrateur", "password": adminPass})
+	if roles := acc["roles"].([]any); len(roles) != 1 || roles[0] != rbac.GlobalAdmin {
+		t.Fatalf("first admin roles = %v", roles)
+	}
+	c.expectErr(409, "setup_done", "POST", "/setup", map[string]string{"token": tok, "username": "other", "password": adminPass})
+
+	// Password stage.
+	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": "Wrong-passw0rd"})
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": "nobody", "password": adminPass})
+	if b := c.must(200, "POST", "/auth/login", map[string]string{"username": "ADMIN", "password": adminPass}); b["stage"] != "enroll" {
+		t.Fatalf("stage after password = %v, want enroll", b["stage"])
+	}
+	c.expectErr(403, "stage_required", "GET", "/audit", nil)
+	c.expectErr(403, "stage_required", "POST", "/auth/mfa", map[string]string{"code": "123456"})
+
+	// Enrollment completes sign-in.
+	secret, codes := c.enroll()
+	if len(codes) != auth.RecoveryCodeCount {
+		t.Fatalf("got %d recovery codes", len(codes))
+	}
+	sess := c.must(200, "GET", "/auth/session", nil)
+	if sess["stage"] != "full" || sess["recovery_codes_remaining"] != float64(10) {
+		t.Fatalf("session = %v", sess)
+	}
+	if perms := sess["permissions"].([]any); len(perms) != 1 || perms[0] != "*" {
+		t.Fatalf("permissions = %v", perms)
+	}
+	c.expectErr(409, "totp_enabled", "POST", "/me/totp", nil)
+	sys := c.must(200, "GET", "/system", nil)
+	if sys["version"] != "test" {
+		t.Fatalf("system = %v", sys)
+	}
+	c.must(204, "POST", "/auth/logout", nil)
+	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
+
+	// Second sign-in: recovery code, single use.
+	if b := c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass}); b["stage"] != "mfa" {
+		t.Fatalf("stage = %v, want mfa", b["stage"])
+	}
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": "000000"})
+	if b := c.must(200, "POST", "/auth/mfa", map[string]string{"code": codes[0]}); b["stage"] != "full" {
+		t.Fatalf("stage = %v", b["stage"])
+	}
+	if s := c.must(200, "GET", "/auth/session", nil); s["recovery_codes_remaining"] != float64(9) {
+		t.Fatalf("remaining = %v", s["recovery_codes_remaining"])
+	}
+	c.must(204, "POST", "/auth/logout", nil)
+	c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": codes[0]})
+
+	// TOTP: the step used at enrollment cannot be replayed, the next one works.
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": auth.GenerateTOTP(secret, time.Now())})
+	c.must(200, "POST", "/auth/mfa", map[string]string{"code": auth.GenerateTOTP(secret, time.Now().Add(30*time.Second))})
+
+	// Audit trail.
+	ev := c.must(200, "GET", "/audit?limit=200", nil)["events"].([]any)
+	var actions []string
+	failures := 0
+	for _, e := range ev {
+		m := e.(map[string]any)
+		actions = append(actions, m["action"].(string))
+		if m["outcome"] == "failure" {
+			failures++
+		}
+	}
+	for _, want := range []string{"setup.first_admin", "auth.login", "auth.mfa.enroll", "auth.logout"} {
+		if !slices.Contains(actions, want) {
+			t.Errorf("audit lacks %s: %v", want, actions)
+		}
+	}
+	if failures < 4 {
+		t.Errorf("expected failed sign-ins in the audit, got %d", failures)
+	}
+	if b := c.must(200, "GET", "/audit?action=auth.&outcome=failure&limit=2", nil); len(b["events"].([]any)) != 2 || b["next_before"] == nil {
+		t.Errorf("filtered page = %v", b)
+	}
+	c.expectErr(422, "validation_failed", "GET", "/audit?outcome=maybe", nil)
+}
+
+func TestAdminsAndRBAC(t *testing.T) {
+	env := newTestEnv(t)
+	admin := env.setupAdmin()
+	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	admin.enroll()
+	adminID := admin.must(200, "GET", "/auth/session", nil)["account"].(map[string]any)["id"].(string)
+
+	// Create a helpdesk administrator; the one-time password is returned once.
+	b := admin.must(201, "POST", "/admins", map[string]any{"username": "helpdesk1", "display_name": "Support", "roles": []string{"helpdesk"}})
+	hdPass := b["initial_password"].(string)
+	hdID := b["account"].(map[string]any)["id"].(string)
+	admin.expectErr(409, "username_taken", "POST", "/admins", map[string]any{"username": "helpdesk1"})
+	admin.expectErr(422, "validation_failed", "POST", "/admins", map[string]any{"username": "x2", "roles": []string{"nope"}})
+
+	// First sign-in: enroll TOTP, then change the one-time password.
+	hd := env.client()
+	hd.must(200, "POST", "/auth/login", map[string]string{"username": "helpdesk1", "password": hdPass})
+	hd.enroll()
+	if s := hd.must(200, "GET", "/auth/session", nil); s["stage"] != "password" {
+		t.Fatalf("stage = %v, want password", s["stage"])
+	}
+	hd.expectErr(403, "stage_required", "GET", "/audit", nil)
+	hd.expectErr(422, "validation_failed", "POST", "/me/password", map[string]string{"current_password": "nope", "new_password": "Another-passw0rd"})
+	hd.must(200, "POST", "/me/password", map[string]string{"current_password": hdPass, "new_password": "Another-passw0rd"})
+
+	hd.must(200, "GET", "/audit", nil)
+	hd.expectErr(403, "forbidden", "GET", "/admins", nil)
+	hd.expectErr(403, "forbidden", "POST", "/admins", map[string]any{"username": "x3"})
+
+	// A delegated account manager cannot touch or create more powerful accounts.
+	if _, err := env.server.pool.Exec(context.Background(),
+		`INSERT INTO roles (id, name, permissions) VALUES ('account_manager', 'Gestion des comptes', '{admins.read,admins.write,roles.assign,audit.read}')`); err != nil {
+		t.Fatal(err)
+	}
+	admin.must(200, "PUT", "/admins/"+hdID+"/roles", map[string]any{"roles": []string{"account_manager"}})
+	hd.must(200, "GET", "/admins", nil)
+	hd.expectErr(403, "privilege_escalation", "PUT", "/admins/"+adminID+"/roles", map[string]any{"roles": []string{}})
+	hd.expectErr(403, "privilege_escalation", "POST", "/admins/"+adminID+"/reset-password", nil)
+	hd.expectErr(403, "privilege_escalation", "PATCH", "/admins/"+adminID, map[string]any{"disabled": true})
+	hd.expectErr(403, "privilege_escalation", "POST", "/admins", map[string]any{"username": "x4", "roles": []string{rbac.GlobalAdmin}})
+	hd.expectErr(403, "privilege_escalation", "POST", "/admins", map[string]any{"username": "x5", "roles": []string{"helpdesk"}})
+	hd.must(201, "POST", "/admins", map[string]any{"username": "x6", "roles": []string{"account_manager"}})
+
+	// The last global administrator stays.
+	admin.expectErr(409, "last_global_admin", "PUT", "/admins/"+adminID+"/roles", map[string]any{"roles": []string{"helpdesk"}})
+	admin.expectErr(409, "self_disable", "PATCH", "/admins/"+adminID, map[string]any{"disabled": true})
+
+	// Disabling signs the account out; audit keeps before/after.
+	admin.must(200, "PATCH", "/admins/"+hdID, map[string]any{"disabled": true})
+	hd.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
+	ev := admin.must(200, "GET", "/audit?action=admin.update&target_id="+hdID, nil)["events"].([]any)
+	if len(ev) != 1 {
+		t.Fatalf("admin.update events = %v", ev)
+	}
+	e := ev[0].(map[string]any)
+	if e["before"].(map[string]any)["disabled"] != false || e["after"].(map[string]any)["disabled"] != true || e["actor_name"] != adminUser {
+		t.Fatalf("audit event = %v", e)
+	}
+
+	// MFA reset forces a new enrollment.
+	admin.must(200, "PATCH", "/admins/"+hdID, map[string]any{"disabled": false})
+	admin.must(204, "POST", "/admins/"+hdID+"/reset-mfa", nil)
+	if b := hd.must(200, "POST", "/auth/login", map[string]string{"username": "helpdesk1", "password": "Another-passw0rd"}); b["stage"] != "enroll" {
+		t.Fatalf("stage after MFA reset = %v", b["stage"])
+	}
+
+	admin.expectErr(404, "not_found", "GET", "/admins/00000000-0000-0000-0000-000000000000", nil)
+	admin.expectErr(404, "not_found", "GET", "/admins/not-a-uuid", nil)
+}
+
+func TestLockout(t *testing.T) {
+	env := newTestEnv(t)
+	env.setupAdmin()
+	c := env.client()
+	for range env.server.cfg.Auth.MaxFailures {
+		c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": "Wrong-passw0rd"})
+	}
+	// Locked: even the right password is refused, without saying why.
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+}
+
+func TestRequestHardening(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.client()
+	_ = c
+	r := c.do("POST", "/auth/login", map[string]string{"username": "a", "password": "b"}, "Origin", "https://attacker.example")
+	if r.status != 403 || r.errCode() != "cross_origin" {
+		t.Fatalf("cross-origin login = %d %v", r.status, r.body)
+	}
+	r = c.do("POST", "/auth/login", map[string]string{"username": "a", "password": "b"}, "Sec-Fetch-Site", "cross-site")
+	if r.status != 403 {
+		t.Fatalf("cross-site fetch = %d", r.status)
+	}
+	c.expectErr(400, "invalid_json", "POST", "/auth/login", map[string]string{"username": "a", "password": "b", "extra": "c"})
+	c.expectErr(404, "not_found", "GET", "/nope", nil)
+
+	env.server.authRate = newLimiter(1, 2)
+	c.do("POST", "/auth/login", map[string]string{"username": "a", "password": "b"})
+	c.do("POST", "/auth/login", map[string]string{"username": "a", "password": "b"})
+	c.expectErr(429, "rate_limited", "POST", "/auth/login", map[string]string{"username": "a", "password": "b"})
+
+	res, err := http.Get(env.srv.URL + "/users/42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") == "" || res.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("console fallback: %d %v", res.StatusCode, res.Header)
+	}
+}

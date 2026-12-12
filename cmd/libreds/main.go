@@ -1,0 +1,482 @@
+// Command libreds is the LibreDS server: REST API, embedded console and
+// background workers, plus maintenance subcommands.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dpnac/libreds/internal/api"
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/tasks"
+	"github.com/dpnac/libreds/web"
+)
+
+// version is set at build time (-X main.version=...).
+var version = "dev"
+
+const usage = `Usage: libreds <command> [flags]
+
+Commands:
+  serve          run the API, console and workers
+  migrate        apply database migrations (with -backup-dir: pg_dump first)
+  setup-token    print the one-time token for the first-administrator setup
+  admin          administrator recovery: create, reset-password, reset-mfa
+  version        print the version
+
+Run "libreds <command> -h" for the flags of a command.
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	switch os.Args[1] {
+	case "migrate", "setup-token", "admin":
+		dropRoot()
+	}
+
+	var err error
+	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
+	case "serve":
+		err = runServe(ctx, args)
+	case "migrate":
+		err = runMigrate(ctx, args)
+	case "setup-token":
+		err = runSetupToken(ctx, args)
+	case "admin":
+		err = runAdmin(ctx, args)
+	case "version", "-version", "--version":
+		fmt.Println(version)
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", cmd, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "libreds:", err)
+		os.Exit(1)
+	}
+}
+
+func newLogger(cfg config.Log, w io.Writer) *slog.Logger {
+	var level slog.Level
+	_ = level.UnmarshalText([]byte(cfg.Level))
+	opts := &slog.HandlerOptions{Level: level}
+	if cfg.Format == "json" {
+		return slog.New(slog.NewJSONHandler(w, opts))
+	}
+	return slog.New(slog.NewTextHandler(w, opts))
+}
+
+// env bundles what every command needs.
+type env struct {
+	cfg  config.Config
+	log  *slog.Logger
+	pool *pgxpool.Pool
+}
+
+func (e *env) close() {
+	if e.pool != nil {
+		e.pool.Close()
+	}
+}
+
+func load(ctx context.Context, configPath string, openDB bool) (*env, error) {
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return nil, err
+	}
+	e := &env{cfg: cfg, log: newLogger(cfg.Log, os.Stderr)}
+	if openDB {
+		e.pool, err = db.Open(ctx, cfg.Database.URL, cfg.Database.MaxConns)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
+}
+
+func configFlag(fs *flag.FlagSet) *string {
+	def := config.DefaultPath
+	if _, err := os.Stat(def); err != nil {
+		def = ""
+	}
+	return fs.String("config", def, "configuration file (empty: defaults and LIBREDS_* variables)")
+}
+
+func runServe(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	cfgPath := configFlag(fs)
+	migrate := fs.Bool("migrate", false, "apply pending migrations before starting (overrides database.auto_migrate)")
+	_ = fs.Parse(args)
+
+	e, err := load(ctx, *cfgPath, true)
+	if err != nil {
+		return err
+	}
+	defer e.close()
+	log := e.log
+	log.Info("starting libreds", "version", version, "listen", e.cfg.HTTP.Listen)
+
+	if *migrate || e.cfg.Database.AutoMigrate {
+		if _, err := db.Migrate(ctx, e.pool, log); err != nil {
+			return err
+		}
+	}
+	st, err := db.GetStatus(ctx, e.pool)
+	if err != nil {
+		return err
+	}
+	if len(st.Pending) > 0 {
+		return fmt.Errorf("%d database migration(s) pending: run \"libreds migrate\" (packages do it from postinst, after a backup)", len(st.Pending))
+	}
+	if err := rbac.SyncBuiltins(ctx, e.pool); err != nil {
+		return err
+	}
+
+	key, err := secretbox.LoadOrCreateKey(filepath.Join(e.cfg.DataDir, "master.key"))
+	if err != nil {
+		return err
+	}
+	box, err := secretbox.New(key)
+	if err != nil {
+		return err
+	}
+	authSvc := auth.NewService(e.pool, box, e.cfg.Auth)
+
+	n, err := auth.CountAccounts(ctx, e.pool)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		if _, err := auth.EnsureSetupToken(e.cfg.DataDir); err != nil {
+			return err
+		}
+		log.Warn("no administrator yet: open the console to create the first one",
+			"setup_token_file", filepath.Join(e.cfg.DataDir, auth.SetupTokenFile),
+			"hint", "sudo libreds setup-token")
+	}
+
+	queue := tasks.New(e.pool, log.With("component", "tasks"))
+	registerMaintenance(queue, authSvc, e.pool, log)
+
+	srv, err := api.New(api.Options{
+		Config: e.cfg, Pool: e.pool, Auth: authSvc, Queue: queue, Log: log,
+		Version: version, Console: web.FS(),
+	})
+	if err != nil {
+		return err
+	}
+	httpSrv := &http.Server{
+		Addr:              e.cfg.HTTP.Listen,
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+
+	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	workersDone := make(chan struct{})
+	go func() {
+		defer close(workersDone)
+		queue.Run(workerCtx, e.cfg.Workers.Concurrency, e.cfg.Workers.PollInterval, e.cfg.Workers.TaskTimeout)
+	}()
+
+	errc := make(chan error, 1)
+	go func() {
+		var err error
+		if e.cfg.HTTP.TLS.CertFile != "" {
+			err = httpSrv.ListenAndServeTLS(e.cfg.HTTP.TLS.CertFile, e.cfg.HTTP.TLS.KeyFile)
+		} else {
+			err = httpSrv.ListenAndServe()
+		}
+		errc <- err
+	}()
+
+	select {
+	case <-ctx.Done():
+		log.Info("shutting down")
+	case err := <-errc:
+		stopWorkers()
+		<-workersDone
+		return fmt.Errorf("http server: %w", err)
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+		log.Warn("http shutdown", "err", err)
+	}
+	stopWorkers()
+	<-workersDone
+	return nil
+}
+
+// registerMaintenance wires the built-in periodic tasks.
+func registerMaintenance(q *tasks.Queue, a *auth.Service, pool *pgxpool.Pool, log *slog.Logger) {
+	q.Handle("sessions.purge", func(ctx context.Context, _ tasks.Task) error {
+		n, err := a.PurgeExpiredSessions(ctx)
+		if n > 0 {
+			log.Debug("expired sessions purged", "count", n)
+		}
+		return err
+	})
+	q.Every("sessions.purge", time.Hour)
+
+	q.Handle("tasks.purge", func(ctx context.Context, _ tasks.Task) error {
+		if _, err := pool.Exec(ctx, `DELETE FROM tasks WHERE status = 'done' AND finished_at < now() - interval '7 days'`); err != nil {
+			return fmt.Errorf("purge tasks: %w", err)
+		}
+		return nil
+	})
+	q.Every("tasks.purge", 24*time.Hour)
+}
+
+func runMigrate(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("migrate", flag.ExitOnError)
+	cfgPath := configFlag(fs)
+	backupDir := fs.String("backup-dir", "", "pg_dump the database here first when migrations are pending on a non-empty database")
+	status := fs.Bool("status", false, "only print the migration status")
+	_ = fs.Parse(args)
+
+	e, err := load(ctx, *cfgPath, true)
+	if err != nil {
+		return err
+	}
+	defer e.close()
+	st, err := db.GetStatus(ctx, e.pool)
+	if err != nil {
+		return err
+	}
+	if *status {
+		fmt.Printf("applied: %d, pending: %d\n", len(st.Applied), len(st.Pending))
+		for _, m := range st.Pending {
+			fmt.Printf("  pending %04d_%s\n", m.Version, m.Name)
+		}
+		return nil
+	}
+	if len(st.Pending) == 0 {
+		fmt.Println("database schema is up to date")
+		return nil
+	}
+	if *backupDir != "" && len(st.Applied) > 0 {
+		label := fmt.Sprintf("pre-migration-%04d", st.Applied[len(st.Applied)-1])
+		path, err := db.Backup(ctx, e.cfg.Database.URL, *backupDir, label)
+		if err != nil {
+			return fmt.Errorf("backup before migration failed, nothing was migrated: %w", err)
+		}
+		fmt.Println("backup written to", path)
+	}
+	n, err := db.Migrate(ctx, e.pool, e.log)
+	if err != nil {
+		return err
+	}
+	if err := rbac.SyncBuiltins(ctx, e.pool); err != nil {
+		return err
+	}
+	fmt.Printf("%d migration(s) applied\n", n)
+	return nil
+}
+
+func runSetupToken(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("setup-token", flag.ExitOnError)
+	cfgPath := configFlag(fs)
+	_ = fs.Parse(args)
+
+	e, err := load(ctx, *cfgPath, true)
+	if err != nil {
+		return err
+	}
+	defer e.close()
+	n, err := auth.CountAccounts(ctx, e.pool)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return errors.New("setup is already complete: an administrator exists (use \"libreds admin\" to recover access)")
+	}
+	tok, err := auth.EnsureSetupToken(e.cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	fmt.Println(tok)
+	return nil
+}
+
+const adminUsage = `Usage: libreds admin <action> -username NAME [flags]
+
+Actions (for recovery when no administrator can sign in):
+  create          create a global administrator with a one-time password
+  reset-password  issue a one-time password and unlock the account
+  reset-mfa       remove the TOTP authenticator; it is enrolled again at next sign-in
+`
+
+func runAdmin(ctx context.Context, args []string) error {
+	if len(args) < 1 {
+		fmt.Fprint(os.Stderr, adminUsage)
+		os.Exit(2)
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("admin "+action, flag.ExitOnError)
+	cfgPath := configFlag(fs)
+	username := fs.String("username", "", "account username")
+	displayName := fs.String("display-name", "", "display name (create)")
+	_ = fs.Parse(args[1:])
+	if *username == "" {
+		return errors.New("-username is required")
+	}
+	e, err := load(ctx, *cfgPath, true)
+	if err != nil {
+		return err
+	}
+	defer e.close()
+	if err := rbac.SyncBuiltins(ctx, e.pool); err != nil {
+		return err
+	}
+	ctx = audit.WithActor(ctx, cliActor())
+	minLen := e.cfg.Auth.MinPasswordLength
+
+	switch action {
+	case "create":
+		password := auth.RandomPassword()
+		err = db.InTx(ctx, e.pool, func(tx pgx.Tx) error {
+			acc, err := auth.CreateAccount(ctx, tx, auth.NewAccount{
+				Username: *username, DisplayName: *displayName, Password: password, MustChangePassword: true,
+			}, minLen)
+			if err != nil {
+				return err
+			}
+			if err := rbac.SetAccountRoles(ctx, tx, acc.ID, []string{rbac.GlobalAdmin}, ""); err != nil {
+				return err
+			}
+			acc.Roles = []string{rbac.GlobalAdmin}
+			return audit.Record(ctx, tx, audit.Entry{
+				Action: "admin.create", TargetType: "account", TargetID: acc.ID, TargetName: acc.Username,
+				After: acc.AuditView(), Details: map[string]string{"via": "cli"},
+			})
+		})
+		if err != nil {
+			return err
+		}
+		_ = auth.RemoveSetupToken(e.cfg.DataDir)
+		fmt.Printf("global administrator %q created\none-time password (change it at first sign-in): %s\n", auth.NormalizeUsername(*username), password)
+	case "reset-password":
+		password := auth.RandomPassword()
+		err = db.InTx(ctx, e.pool, func(tx pgx.Tx) error {
+			acc, err := auth.GetAccountByUsername(ctx, tx, *username)
+			if err != nil {
+				return err
+			}
+			if err := auth.SetPassword(ctx, tx, acc.ID, acc.Username, password, true, minLen); err != nil {
+				return err
+			}
+			if err := auth.RevokeSessions(ctx, tx, acc.ID, ""); err != nil {
+				return err
+			}
+			return audit.Record(ctx, tx, audit.Entry{
+				Action: "admin.reset_password", TargetType: "account", TargetID: acc.ID, TargetName: acc.Username,
+				Details: map[string]string{"via": "cli"},
+			})
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("one-time password for %q (change it at first sign-in): %s\n", auth.NormalizeUsername(*username), password)
+	case "reset-mfa":
+		err = db.InTx(ctx, e.pool, func(tx pgx.Tx) error {
+			acc, err := auth.GetAccountByUsername(ctx, tx, *username)
+			if err != nil {
+				return err
+			}
+			if err := auth.ResetMFA(ctx, tx, acc.ID); err != nil {
+				return err
+			}
+			return audit.Record(ctx, tx, audit.Entry{
+				Action: "admin.reset_mfa", TargetType: "account", TargetID: acc.ID, TargetName: acc.Username,
+				Before: map[string]bool{"totp_enabled": acc.TOTPEnabled}, After: map[string]bool{"totp_enabled": false},
+				Details: map[string]string{"via": "cli"},
+			})
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("MFA removed for %q: a new authenticator will be enrolled at next sign-in\n", auth.NormalizeUsername(*username))
+	default:
+		fmt.Fprint(os.Stderr, adminUsage)
+		os.Exit(2)
+	}
+	return nil
+}
+
+// dropRoot re-runs a maintenance command as the "libreds" system user
+// when started as root (sudo libreds ...): files it creates in the data
+// directory stay readable by the service, and the local database accepts
+// the connection (peer authentication). Set LIBREDS_KEEP_USER=1 to skip.
+func dropRoot() {
+	if os.Geteuid() != 0 || os.Getenv("LIBREDS_KEEP_USER") == "1" {
+		return
+	}
+	if _, err := user.Lookup("libreds"); err != nil {
+		return
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	runuser, err := exec.LookPath("runuser")
+	if err != nil {
+		return
+	}
+	args := append([]string{"runuser", "-u", "libreds", "--", self}, os.Args[1:]...)
+	// Remember who ran the command, for the audit trail.
+	invoker := "root"
+	if su := os.Getenv("SUDO_USER"); su != "" {
+		invoker = su + " (sudo)"
+	}
+	env := append(os.Environ(), "LIBREDS_KEEP_USER=1", "LIBREDS_INVOKER="+invoker)
+	err = syscall.Exec(runuser, args, env) //nolint:gosec // fixed binary, re-executing ourselves.
+	fmt.Fprintln(os.Stderr, "libreds: cannot switch to the libreds user:", err)
+	os.Exit(1)
+}
+
+// cliActor attributes CLI actions to the operating-system user.
+func cliActor() audit.Actor {
+	name := "unknown"
+	if u, err := user.Current(); err == nil {
+		name = u.Username
+	}
+	if su := os.Getenv("SUDO_USER"); su != "" {
+		name = su + " (sudo)"
+	}
+	if inv := os.Getenv("LIBREDS_INVOKER"); inv != "" {
+		name = inv
+	}
+	return audit.Actor{Name: "cli:" + name}
+}

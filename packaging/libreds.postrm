@@ -1,0 +1,11 @@
+#!/bin/sh
+# LibreDS postrm. Data (/var/lib/libreds, including master.key) and the
+# PostgreSQL database are kept even on purge: drop them by hand if needed.
+set -e
+if [ -d /run/systemd/system ]; then
+	systemctl daemon-reload || true
+fi
+if [ "$1" = purge ]; then
+	echo "libreds: /var/lib/libreds and the 'libreds' database were kept." >&2
+fi
+exit 0

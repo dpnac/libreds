@@ -1,0 +1,219 @@
+// Package rbac defines administrator permissions and built-in roles, and
+// resolves what an account may do.
+package rbac
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/dpnac/libreds/internal/db"
+)
+
+// Permission is a dotted capability such as "audit.read".
+type Permission string
+
+// Permissions checked by the API. Later phases add their own.
+const (
+	SystemRead  Permission = "system.read"
+	AuditRead   Permission = "audit.read"
+	TasksRead   Permission = "tasks.read"
+	AdminsRead  Permission = "admins.read"
+	AdminsWrite Permission = "admins.write"
+	RolesRead   Permission = "roles.read"
+	RolesAssign Permission = "roles.assign"
+)
+
+// All grants every permission.
+const All Permission = "*"
+
+// Role is a named set of permissions.
+type Role struct {
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description"`
+	Builtin     bool         `json:"builtin"`
+	Permissions []Permission `json:"permissions"`
+}
+
+// GlobalAdmin is the role given to the first administrator.
+const GlobalAdmin = "global_admin"
+
+// Builtin returns the roles shipped with LibreDS (names in French, the
+// console language; i18n will key on the ID).
+func Builtin() []Role {
+	return []Role{
+		{ID: GlobalAdmin, Name: "Administrateur global", Description: "Tous les droits sur l’instance.", Builtin: true,
+			Permissions: []Permission{All}},
+		{ID: "helpdesk", Name: "Helpdesk", Description: "Consultation des utilisateurs, réinitialisation des mots de passe et de la MFA.", Builtin: true,
+			Permissions: []Permission{"users.read", "users.password", "users.mfa", AuditRead}},
+		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
+			Permissions: []Permission{"dns.write", AuditRead}},
+		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
+			Permissions: []Permission{"devices.write", "devices.actions", "devices.secrets", "policies.write"}},
+		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,
+			Permissions: []Permission{"users.read", AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead}},
+	}
+}
+
+// Set is the effective permission set of an account.
+type Set struct {
+	perms []Permission
+}
+
+// NewSet builds a Set from granted permissions.
+func NewSet(perms []Permission) Set {
+	p := slices.Clone(perms)
+	slices.Sort(p)
+	return Set{perms: slices.Compact(p)}
+}
+
+// Has reports whether the set grants p. A grant of "*" covers everything
+// and "users.*" covers every "users." permission.
+func (s Set) Has(p Permission) bool {
+	for _, g := range s.perms {
+		if g == All || g == p {
+			return true
+		}
+		if prefix, ok := strings.CutSuffix(string(g), ".*"); ok && strings.HasPrefix(string(p), prefix+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// List returns the granted permissions, sorted.
+func (s Set) List() []Permission {
+	return slices.Clone(s.perms)
+}
+
+// SyncBuiltins writes the built-in roles to the database so that permission
+// changes shipped in a new version take effect without a migration.
+func SyncBuiltins(ctx context.Context, q db.Querier) error {
+	for _, r := range Builtin() {
+		_, err := q.Exec(ctx, `
+INSERT INTO roles (id, name, description, builtin, permissions)
+VALUES ($1, $2, $3, true, $4)
+ON CONFLICT (id) DO UPDATE
+SET name = EXCLUDED.name, description = EXCLUDED.description,
+    builtin = true, permissions = EXCLUDED.permissions`,
+			r.ID, r.Name, r.Description, toStrings(r.Permissions))
+		if err != nil {
+			return fmt.Errorf("sync role %s: %w", r.ID, err)
+		}
+	}
+	return nil
+}
+
+// ListRoles returns every role with its permissions.
+func ListRoles(ctx context.Context, q db.Querier) ([]Role, error) {
+	rows, err := q.Query(ctx, `SELECT id, name, description, builtin, permissions FROM roles ORDER BY builtin DESC, id <> 'global_admin', name`)
+	if err != nil {
+		return nil, fmt.Errorf("list roles: %w", err)
+	}
+	roles, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Role, error) {
+		var r Role
+		var perms []string
+		if err := row.Scan(&r.ID, &r.Name, &r.Description, &r.Builtin, &perms); err != nil {
+			return Role{}, err //nolint:wrapcheck // wrapped by the caller below.
+		}
+		r.Permissions = fromStrings(perms)
+		return r, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list roles: %w", err)
+	}
+	return roles, nil
+}
+
+// AccountPermissions returns the union of permissions of the account's roles.
+func AccountPermissions(ctx context.Context, q db.Querier, accountID string) (Set, error) {
+	rows, err := q.Query(ctx, `
+SELECT DISTINCT unnest(r.permissions)
+FROM role_assignments ra JOIN roles r ON r.id = ra.role_id
+WHERE ra.account_id = $1`, accountID)
+	if err != nil {
+		return Set{}, fmt.Errorf("load permissions: %w", err)
+	}
+	perms, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return Set{}, fmt.Errorf("load permissions: %w", err)
+	}
+	return NewSet(fromStrings(perms)), nil
+}
+
+// AccountRoles returns the role IDs assigned to an account.
+func AccountRoles(ctx context.Context, q db.Querier, accountID string) ([]string, error) {
+	rows, err := q.Query(ctx, `SELECT role_id FROM role_assignments WHERE account_id = $1 ORDER BY role_id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("load roles: %w", err)
+	}
+	roles, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("load roles: %w", err)
+	}
+	return roles, nil
+}
+
+// SetAccountRoles replaces the account's directory-wide role assignments.
+// It returns an error naming the first unknown role.
+func SetAccountRoles(ctx context.Context, tx pgx.Tx, accountID string, roleIDs []string, by string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM role_assignments WHERE account_id = $1 AND scope = '*'`, accountID); err != nil {
+		return fmt.Errorf("clear roles: %w", err)
+	}
+	for _, id := range roleIDs {
+		var byArg any
+		if by != "" {
+			byArg = by
+		}
+		tag, err := tx.Exec(ctx, `
+INSERT INTO role_assignments (account_id, role_id, scope, created_by)
+SELECT $1, id, '*', $3 FROM roles WHERE id = $2
+ON CONFLICT DO NOTHING`, accountID, id, byArg)
+		if err != nil {
+			return fmt.Errorf("assign role %s: %w", id, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return &UnknownRoleError{ID: id}
+		}
+	}
+	return nil
+}
+
+// CountGlobalAdmins returns the number of enabled accounts holding the
+// global administrator role, to refuse removing the last one.
+func CountGlobalAdmins(ctx context.Context, q db.Querier) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `
+SELECT count(DISTINCT a.id) FROM accounts a
+JOIN role_assignments ra ON ra.account_id = a.id
+WHERE ra.role_id = $1 AND NOT a.disabled`, GlobalAdmin).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count global admins: %w", err)
+	}
+	return n, nil
+}
+
+// UnknownRoleError reports a role ID that does not exist.
+type UnknownRoleError struct{ ID string }
+
+func (e *UnknownRoleError) Error() string { return fmt.Sprintf("unknown role %q", e.ID) }
+
+func toStrings(p []Permission) []string {
+	out := make([]string, len(p))
+	for i, v := range p {
+		out[i] = string(v)
+	}
+	return out
+}
+
+func fromStrings(s []string) []Permission {
+	out := make([]Permission, len(s))
+	for i, v := range s {
+		out[i] = Permission(v)
+	}
+	return out
+}

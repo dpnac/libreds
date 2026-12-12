@@ -23,7 +23,7 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
 | Composant | Techno | Rôle |
 |---|---|---|
 | `cmd/libreds` | Go | API REST (OpenAPI), console web embarquée, workers, login/consent app pour Hydra |
-| `web/` | SvelteKit ou React (build statique embarqué via `embed`) | Console admin + espace self-service |
+| `web/` | SvelteKit 3 / Svelte 5 (build statique embarqué via `embed`) | Console admin + espace self-service |
 | `cmd/libreds-agent` | Go | Agent poste Linux/Windows : enrôlement, inventaire, conformité, politiques, actions à distance |
 | `cmd/libreds-dc` | Go | Compagnon des contrôleurs : santé, réplication, synchro SYSVOL |
 | PostgreSQL | — | État LibreDS + **file de tâches** (pas de NATS : moins de dépendances) |
@@ -82,3 +82,17 @@ recherche Ctrl+K.
 - Secrets jamais en clair dans les logs ; les secrets affichés une seule fois (app passwords,
   secrets clients) ne sont stockés que hachés.
 - Toute nouvelle route API : OpenAPI + test + entrée d'audit + contrôle RBAC.
+
+## Repères de développement (phase 1)
+
+- Paquets Go : `internal/config`, `internal/db` (migrations `migrations/NNNN_nom.sql`, jamais modifiées
+  une fois publiées), `internal/tasks`, `internal/audit`, `internal/auth`, `internal/rbac`,
+  `internal/secretbox`, `internal/api` (routes dans `routes()`, spec `openapi.yaml`).
+- `TestOpenAPICoversRoutes` échoue si une route n'est pas dans l'OpenAPI (chemin, méthode,
+  `x-permission`, `x-stages`) ou si une route connectée n'a pas de permission.
+- Tests d'intégration : `LIBREDS_TEST_DATABASE_URL` (schéma jetable par test via `internal/testdb`).
+- Audit : `audit.Record(ctx, tx, ...)` dans la transaction du changement ; jamais de secret dans
+  `Before`/`After` (utiliser `AuditView()`).
+- Console : SvelteKit 3 (config dans `vite.config.ts`, imports `#lib/...` avec extension `.ts`),
+  textes en français dans `web/src/lib/i18n.ts`, codes d'erreur API traduits côté console.
+- Commandes CLI de maintenance lancées en root : elles se relancent sous l'utilisateur `libreds`.

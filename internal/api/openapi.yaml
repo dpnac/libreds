@@ -1,0 +1,695 @@
+openapi: 3.1.0
+info:
+  title: LibreDS API
+  version: 0.1.0
+  description: |
+    REST API of LibreDS (open source Directory Services) — DPNAC.
+
+    Authentication uses the `libreds_session` cookie set by `POST /auth/login`.
+    Sign-in progresses through stages (`mfa`, `enroll`, `password`, `full`);
+    most endpoints require the `full` stage and a permission, listed in each
+    operation's `x-permission`.
+
+    State-changing requests must be same-origin and send JSON
+    (`Content-Type: application/json`). Errors use the `Error` schema with a
+    stable `code`.
+servers:
+  - url: /api/v1
+tags:
+  - name: system
+  - name: setup
+  - name: auth
+  - name: me
+  - name: audit
+  - name: admins
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: health
+      summary: Liveness and database reachability
+      security: []
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Database unreachable
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /setup:
+    get:
+      tags: [setup]
+      operationId: setupStatus
+      summary: Whether the first administrator still has to be created
+      security: []
+      responses:
+        "200":
+          description: Setup status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [required]
+                properties:
+                  required: { type: boolean }
+    post:
+      tags: [setup]
+      operationId: setup
+      summary: Create the first administrator (global admin)
+      description: |
+        Requires the one-time token stored in `<data_dir>/setup-token`
+        (`sudo libreds setup-token`). Refused once any account exists.
+        Rate limited per client IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, username, password]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                username: { $ref: "#/components/schemas/Username" }
+                display_name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "201":
+          description: Administrator created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Sign in with username and password
+      description: |
+        Sets the session cookie. The returned stage says what comes next:
+        `mfa` (send a code to /auth/mfa), `enroll` (enroll TOTP),
+        `password` (change the password) or `full`.
+        Repeated failures lock the account temporarily; the response does
+        not reveal whether the username exists or is locked.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              additionalProperties: false
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Password accepted
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StageResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /auth/session:
+    get:
+      tags: [auth]
+      operationId: getSession
+      summary: Current session, account and permissions
+      x-stages: [mfa, enroll, password, full]
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: End the current session
+      x-stages: [mfa, enroll, password, full]
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /auth/mfa:
+    post:
+      tags: [auth]
+      operationId: verifyMfa
+      summary: Second factor (TOTP code or recovery code)
+      x-stages: [mfa]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200":
+          description: Code accepted; the session token is rotated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StageResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/totp:
+    post:
+      tags: [me]
+      operationId: beginTotp
+      summary: Start TOTP enrollment
+      description: Returns a new secret (shown once) and its otpauth URI.
+      x-stages: [enroll, full]
+      responses:
+        "200":
+          description: Enrollment started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_uri]
+                properties:
+                  secret: { type: string, description: Base32 secret }
+                  otpauth_uri: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /me/totp/confirm:
+    post:
+      tags: [me]
+      operationId: confirmTotp
+      summary: Confirm TOTP enrollment with a first code
+      description: Enables TOTP and returns 10 recovery codes, shown once and stored hashed.
+      x-stages: [enroll, full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CodeRequest" }
+      responses:
+        "200":
+          description: TOTP enabled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_codes, stage]
+                properties:
+                  recovery_codes: { type: array, items: { type: string } }
+                  stage: { $ref: "#/components/schemas/Stage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/password:
+    post:
+      tags: [me]
+      operationId: changePassword
+      summary: Change the signed-in account's password
+      description: Other sessions of the account are signed out.
+      x-stages: [password, full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              additionalProperties: false
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password }
+      responses:
+        "200":
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stage]
+                properties:
+                  stage: { $ref: "#/components/schemas/Stage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /me/recovery-codes:
+    post:
+      tags: [me]
+      operationId: regenerateRecoveryCodes
+      summary: Replace the recovery codes (shown once)
+      responses:
+        "200":
+          description: New codes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recovery_codes]
+                properties:
+                  recovery_codes: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /system:
+    get:
+      tags: [system]
+      operationId: getSystem
+      summary: Version, database and task queue status
+      x-permission: system.read
+      responses:
+        "200":
+          description: System status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemInfo" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: Audit trail, newest first
+      x-permission: audit.read
+      parameters:
+        - { name: action, in: query, schema: { type: string }, description: "Exact action, or a prefix ending with '.' (e.g. auth.)" }
+        - { name: actor_id, in: query, schema: { type: string, format: uuid } }
+        - { name: target_type, in: query, schema: { type: string } }
+        - { name: target_id, in: query, schema: { type: string } }
+        - { name: outcome, in: query, schema: { type: string, enum: [success, failure] } }
+        - { name: q, in: query, schema: { type: string }, description: Substring of actor, target name or action }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: before, in: query, schema: { type: integer, minimum: 1 }, description: Cursor from next_before }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events]
+                properties:
+                  events: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+                  next_before: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /tasks:
+    get:
+      tags: [system]
+      operationId: listTasks
+      summary: Recent background tasks
+      x-permission: tasks.read
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, running, done, failed] } }
+      responses:
+        "200":
+          description: Tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks: { type: array, items: { $ref: "#/components/schemas/Task" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /roles:
+    get:
+      tags: [admins]
+      operationId: listRoles
+      summary: Administration roles
+      x-permission: roles.read
+      responses:
+        "200":
+          description: Roles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles]
+                properties:
+                  roles: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /admins:
+    get:
+      tags: [admins]
+      operationId: listAdmins
+      summary: Administrator accounts
+      x-permission: admins.read
+      responses:
+        "200":
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [admins]
+                properties:
+                  admins: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admins]
+      operationId: createAdmin
+      summary: Create an administrator account
+      description: |
+        Returns a one-time initial password (shown once) that must be
+        changed at first sign-in. Assigning roles also requires
+        `roles.assign`, and only roles whose permissions the caller holds.
+      x-permission: admins.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              additionalProperties: false
+              properties:
+                username: { $ref: "#/components/schemas/Username" }
+                display_name: { type: string }
+                email: { type: string, format: email }
+                roles: { type: array, items: { type: string } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [account, initial_password]
+                properties:
+                  account: { $ref: "#/components/schemas/Account" }
+                  initial_password: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /admins/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/AccountID" }
+    get:
+      tags: [admins]
+      operationId: getAdmin
+      summary: One administrator account
+      x-permission: admins.read
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [admins]
+      operationId: updateAdmin
+      summary: Update profile fields or disable an account
+      description: Disabling signs the account out everywhere. The last enabled global administrator cannot be disabled.
+      x-permission: admins.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                display_name: { type: string }
+                email: { type: string, format: email }
+                disabled: { type: boolean }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /admins/{id}/roles:
+    parameters:
+      - { $ref: "#/components/parameters/AccountID" }
+    put:
+      tags: [admins]
+      operationId: setAdminRoles
+      summary: Replace the account's roles
+      x-permission: roles.assign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [roles]
+              additionalProperties: false
+              properties:
+                roles: { type: array, items: { type: string } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /admins/{id}/reset-password:
+    parameters:
+      - { $ref: "#/components/parameters/AccountID" }
+    post:
+      tags: [admins]
+      operationId: resetAdminPassword
+      summary: Issue a one-time password (shown once) and sign the account out
+      x-permission: admins.write
+      responses:
+        "200":
+          description: New one-time password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [initial_password]
+                properties:
+                  initial_password: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /admins/{id}/reset-mfa:
+    parameters:
+      - { $ref: "#/components/parameters/AccountID" }
+    post:
+      tags: [admins]
+      operationId: resetAdminMfa
+      summary: Remove the TOTP authenticator and recovery codes
+      description: The account must enroll again at next sign-in.
+      x-permission: admins.write
+      responses:
+        "204": { description: Reset }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: libreds_session
+
+  parameters:
+    AccountID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            Stable error code, e.g. unauthorized, forbidden, stage_required,
+            invalid_credentials, invalid_code, password_policy,
+            validation_failed, rate_limited, not_found, setup_done,
+            privilege_escalation, last_global_admin.
+        message: { type: string }
+        details: {}
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+
+    Stage:
+      type: string
+      enum: [mfa, enroll, password, full]
+
+    StageResult:
+      type: object
+      required: [stage, expires_at]
+      properties:
+        stage: { $ref: "#/components/schemas/Stage" }
+        expires_at: { type: string, format: date-time }
+
+    CodeRequest:
+      type: object
+      required: [code]
+      additionalProperties: false
+      properties:
+        code: { type: string, description: 6-digit TOTP code or recovery code }
+
+    Username:
+      type: string
+      pattern: "^[a-z0-9][a-z0-9._-]{1,62}$"
+
+    Account:
+      type: object
+      required: [id, username, display_name, email, source, totp_enabled, must_change_password, disabled, created_at, roles]
+      properties:
+        id: { type: string, format: uuid }
+        username: { $ref: "#/components/schemas/Username" }
+        display_name: { type: string }
+        email: { type: string }
+        source: { type: string, enum: [local] }
+        totp_enabled: { type: boolean }
+        must_change_password: { type: boolean }
+        disabled: { type: boolean }
+        locked_until: { type: string, format: date-time }
+        last_login_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        roles: { type: array, items: { type: string } }
+
+    Session:
+      type: object
+      required: [stage, expires_at, idle_timeout_seconds, account, permissions]
+      properties:
+        stage: { $ref: "#/components/schemas/Stage" }
+        expires_at: { type: string, format: date-time }
+        idle_timeout_seconds: { type: integer }
+        account: { $ref: "#/components/schemas/Account" }
+        permissions: { type: array, items: { type: string } }
+        recovery_codes_remaining: { type: integer }
+
+    Role:
+      type: object
+      required: [id, name, description, builtin, permissions]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        builtin: { type: boolean }
+        permissions: { type: array, items: { type: string } }
+
+    AuditEvent:
+      type: object
+      required: [id, occurred_at, actor_name, action, outcome]
+      properties:
+        id: { type: integer }
+        occurred_at: { type: string, format: date-time }
+        actor_id: { type: string, format: uuid }
+        actor_name: { type: string }
+        actor_ip: { type: string }
+        user_agent: { type: string }
+        request_id: { type: string }
+        action: { type: string }
+        target_type: { type: string }
+        target_id: { type: string }
+        target_name: { type: string }
+        outcome: { type: string, enum: [success, failure] }
+        before: {}
+        after: {}
+        details: {}
+
+    Task:
+      type: object
+      required: [id, kind, payload, status, attempts, max_attempts, run_at, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string }
+        payload: {}
+        status: { type: string, enum: [pending, running, done, failed] }
+        attempts: { type: integer }
+        max_attempts: { type: integer }
+        run_at: { type: string, format: date-time }
+        last_error: { type: string }
+        unique_key: { type: string }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+
+    SystemInfo:
+      type: object
+      required: [version, started_at, database, tasks]
+      properties:
+        version: { type: string }
+        started_at: { type: string, format: date-time }
+        database:
+          type: object
+          properties:
+            server_version: { type: string }
+            applied_migrations: { type: integer }
+            pending_migrations: { type: array, items: { type: integer } }
+        tasks:
+          type: object
+          additionalProperties: { type: integer }
+
+security:
+  - session: []

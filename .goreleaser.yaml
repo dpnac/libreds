@@ -4,6 +4,12 @@ version: 2
 
 project_name: libreds
 
+before:
+  hooks:
+    # Console web embarquée dans le binaire (web/build, via go:embed).
+    - npm --prefix web ci
+    - npm --prefix web run build
+
 builds:
   - id: libreds
     main: ./cmd/libreds
@@ -11,6 +17,7 @@ builds:
     env: [CGO_ENABLED=0]
     goos: [linux]
     goarch: [amd64, arm64]
+    flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
 
   - id: libreds-agent
@@ -19,7 +26,14 @@ builds:
     env: [CGO_ENABLED=0]
     goos: [linux]
     goarch: [amd64, arm64]
+    flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
+
+archives:
+  - id: libreds
+    ids: [libreds, libreds-agent]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 nfpms:
   - id: libreds
@@ -30,6 +44,7 @@ nfpms:
     homepage: https://libreds.dpnac.fr
     description: "LibreDS - open source Directory Services (console, API, workers)"
     license: Proprietary   # à ajuster (AGPL-3.0, Apache-2.0...) selon ton choix
+    section: admin
     formats: [deb]
     dependencies:
       - postgresql
@@ -44,8 +59,9 @@ nfpms:
         dst: /etc/libreds/libreds.yaml
         type: config|noreplace
     scripts:
-      postinstall: packaging/libreds.postinst   # utilisateur, base, migrations
+      postinstall: packaging/libreds.postinst   # utilisateur, base, sauvegarde, migrations
       preremove: packaging/libreds.prerm
+      postremove: packaging/libreds.postrm
 
   - id: libreds-agent
     package_name: libreds-agent
@@ -55,6 +71,7 @@ nfpms:
     homepage: https://libreds.dpnac.fr
     description: "LibreDS agent - enrollment, inventory and policies"
     license: Proprietary
+    section: admin
     formats: [deb, rpm]
     dependencies:
       - realmd
@@ -69,8 +86,10 @@ nfpms:
     meta: true                 # métapaquet : seulement des dépendances
     vendor: DPNAC
     maintainer: DPNAC <release@dpnac.fr>
+    homepage: https://libreds.dpnac.fr
     description: "LibreDS domain controller role (Samba AD DC)"
     license: Proprietary
+    section: admin
     formats: [deb]
     dependencies:
       - samba-ad-dc

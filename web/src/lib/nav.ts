@@ -1,0 +1,102 @@
+// Console navigation (from the reference mock-up). Items whose section is
+// not built yet lead to a page naming the phase that delivers it.
+
+export interface NavItem {
+	path: string;
+	label: string;
+	// Phase of the roadmap that delivers the page; 1 = available now.
+	phase: number;
+	perm?: string;
+}
+
+export interface NavGroup {
+	label: string;
+	items: NavItem[];
+}
+
+export const phases: Record<number, string> = {
+	2: 'Annuaire (connecteur Samba AD, utilisateurs, groupes, OU, DNS)',
+	3: 'SSO (Ory Hydra, clients OIDC, comptes de service, self-service)',
+	4: 'Appareils (agent, enrôlement, inventaire, sudo AD, certificats, NetBird)',
+	5: 'Sécurité avancée (accès conditionnel, élévation temporaire, LAPS, passkeys)',
+	6: 'Exploitation (supervision avancée, sauvegardes, webhooks, mises à jour)'
+};
+
+export const nav: NavGroup[] = [
+	{ label: 'Général', items: [{ path: '/', label: 'Vue d’ensemble', phase: 1 }] },
+	{
+		label: 'Identités',
+		items: [
+			{ path: '/users', label: 'Utilisateurs', phase: 2 },
+			{ path: '/groups', label: 'Groupes', phase: 2 },
+			{ path: '/ous', label: 'Unités d’organisation', phase: 2 }
+		]
+	},
+	{
+		label: 'Appareils',
+		items: [
+			{ path: '/devices', label: 'Appareils', phase: 4 },
+			{ path: '/device-groups', label: 'Groupes d’appareils', phase: 4 },
+			{ path: '/enroll-tokens', label: 'Enrôlement', phase: 4 },
+			{ path: '/apps', label: 'Applications', phase: 4 },
+			{ path: '/shares', label: 'Partages & imprimantes', phase: 4 },
+			{ path: '/laps', label: 'Secrets (LAPS, chiffrement)', phase: 5 },
+			{ path: '/netbird', label: 'Réseau NetBird', phase: 4 }
+		]
+	},
+	{
+		label: 'Politiques',
+		items: [
+			{ path: '/conditional-access', label: 'Accès conditionnel', phase: 5 },
+			{ path: '/hbac', label: 'Règles d’accès (HBAC)', phase: 4 },
+			{ path: '/sudo', label: 'Règles sudo', phase: 4 },
+			{ path: '/elevation', label: 'Élévation temporaire', phase: 5 },
+			{ path: '/command-groups', label: 'Groupes de commandes', phase: 4 },
+			{ path: '/auto-membership', label: 'Adhésion automatique', phase: 2 },
+			{ path: '/password-policy', label: 'Mots de passe', phase: 2 }
+		]
+	},
+	{
+		label: 'Authentification',
+		items: [
+			{ path: '/mfa', label: 'MFA & jetons', phase: 5 },
+			{ path: '/certificates', label: 'Certificats', phase: 4 }
+		]
+	},
+	{
+		label: 'Infrastructure',
+		items: [
+			{ path: '/dns', label: 'DNS', phase: 2 },
+			{ path: '/endpoints', label: 'Points d’entrée', phase: 6 },
+			{ path: '/smtp', label: 'Envoi d’e-mails', phase: 3 },
+			{ path: '/sso', label: 'SSO & applications', phase: 3 },
+			{ path: '/connectors', label: 'Connecteurs', phase: 2 }
+		]
+	},
+	{
+		label: 'Administration',
+		items: [
+			{ path: '/roles', label: 'Rôles d’administration', phase: 1, perm: 'admins.read' },
+			{ path: '/sign-ins', label: 'Journal des connexions', phase: 5 },
+			{ path: '/monitoring', label: 'Supervision', phase: 1, perm: 'system.read' },
+			{ path: '/backups', label: 'Sauvegardes', phase: 6 },
+			{ path: '/api-webhooks', label: 'API & webhooks', phase: 6 },
+			{ path: '/branding', label: 'Page de connexion', phase: 3 },
+			{ path: '/audit', label: 'Journal d’audit', phase: 1, perm: 'audit.read' },
+			{ path: '/settings', label: 'Paramètres', phase: 2 }
+		]
+	},
+	{
+		label: 'Mon compte',
+		items: [
+			{ path: '/me', label: 'Mon espace', phase: 1 },
+			{ path: '/me/app-passwords', label: 'Mots de passe d’application', phase: 3 },
+			{ path: '/me/elevation', label: 'Demander une élévation', phase: 5 }
+		]
+	}
+];
+
+export function findItem(path: string): NavItem | undefined {
+	for (const g of nav) for (const it of g.items) if (it.path === path) return it;
+	return undefined;
+}

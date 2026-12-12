@@ -1,0 +1,43 @@
+[Unit]
+Description=LibreDS - open source Directory Services (console, API, workers)
+Documentation=https://libreds.dpnac.fr
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=libreds
+Group=libreds
+ExecStart=/usr/bin/libreds serve --config /etc/libreds/libreds.yaml
+Restart=on-failure
+RestartSec=5
+StateDirectory=libreds
+StateDirectoryMode=0750
+UMask=0027
+
+# Hardening (LibreDS only needs its state directory and the network).
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

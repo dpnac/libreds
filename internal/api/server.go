@@ -1,0 +1,434 @@
+// Package api serves the LibreDS REST API (documented in openapi.yaml) and
+// the embedded web console.
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/tasks"
+)
+
+// SessionCookie is the name of the console session cookie.
+const SessionCookie = "libreds_session"
+
+// Options configure a Server.
+type Options struct {
+	Config  config.Config
+	Pool    *pgxpool.Pool
+	Auth    *auth.Service
+	Queue   *tasks.Queue
+	Log     *slog.Logger
+	Version string
+	// Console holds the built web console (index.html at its root). Nil
+	// serves a placeholder page.
+	Console fs.FS
+}
+
+// Server is the HTTP API.
+type Server struct {
+	cfg      config.Config
+	pool     *pgxpool.Pool
+	auth     *auth.Service
+	queue    *tasks.Queue
+	log      *slog.Logger
+	version  string
+	started  time.Time
+	proxies  []netip.Prefix
+	origins  map[string]bool
+	authRate *limiter
+	console  *console
+}
+
+// New builds a Server.
+func New(o Options) (*Server, error) {
+	s := &Server{
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, queue: o.Queue, log: o.Log,
+		version: o.Version, started: time.Now(),
+		origins:  map[string]bool{},
+		authRate: newLimiter(20, 10),
+	}
+	for _, p := range o.Config.HTTP.TrustedProxies {
+		pfx, err := parsePrefix(p)
+		if err != nil {
+			return nil, err
+		}
+		s.proxies = append(s.proxies, pfx)
+	}
+	if u, err := url.Parse(o.Config.HTTP.PublicURL); err == nil && u.Host != "" {
+		s.origins[u.Scheme+"://"+u.Host] = true
+	}
+	c, err := newConsole(o.Console)
+	if err != nil {
+		return nil, err
+	}
+	s.console = c
+	return s, nil
+}
+
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, fmt.Errorf("http.trusted_proxies: %w", err)
+		}
+		return p, nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, fmt.Errorf("http.trusted_proxies: %w", err)
+	}
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
+// access says who may call a route.
+type access int
+
+const (
+	public  access = iota // anyone
+	partial               // a session at a stage listed in route.stages
+	full                  // a fully signed-in session, plus route.perm if set
+)
+
+type route struct {
+	method  string
+	path    string // net/http pattern path, relative to /api/v1
+	access  access
+	stages  []auth.Stage    // for partial
+	perm    rbac.Permission // for full; empty means any signed-in admin
+	limited bool            // per-IP rate limit (credential endpoints)
+	handler func(w http.ResponseWriter, r *http.Request) error
+}
+
+// apiPrefix is the base path of every API route.
+const apiPrefix = "/api/v1"
+
+func (s *Server) routes() []route {
+	enroll := []auth.Stage{auth.StageEnroll, auth.StageFull}
+	return []route{
+		{method: "GET", path: "/health", access: public, handler: s.health},
+		{method: "GET", path: "/setup", access: public, handler: s.setupStatus},
+		{method: "POST", path: "/setup", access: public, limited: true, handler: s.setup},
+
+		{method: "POST", path: "/auth/login", access: public, limited: true, handler: s.login},
+		{method: "GET", path: "/auth/session", access: partial, stages: allStages, handler: s.session},
+		{method: "POST", path: "/auth/logout", access: partial, stages: allStages, handler: s.logout},
+		{method: "POST", path: "/auth/mfa", access: partial, stages: []auth.Stage{auth.StageMFA}, limited: true, handler: s.mfa},
+
+		{method: "POST", path: "/me/totp", access: partial, stages: enroll, handler: s.beginTOTP},
+		{method: "POST", path: "/me/totp/confirm", access: partial, stages: enroll, limited: true, handler: s.confirmTOTP},
+		{method: "POST", path: "/me/password", access: partial, stages: []auth.Stage{auth.StagePassword, auth.StageFull}, limited: true, handler: s.changePassword},
+		{method: "POST", path: "/me/recovery-codes", access: full, handler: s.regenerateRecoveryCodes},
+
+		{method: "GET", path: "/system", access: full, perm: rbac.SystemRead, handler: s.system},
+		{method: "GET", path: "/audit", access: full, perm: rbac.AuditRead, handler: s.listAudit},
+		{method: "GET", path: "/tasks", access: full, perm: rbac.TasksRead, handler: s.listTasks},
+		{method: "GET", path: "/roles", access: full, perm: rbac.RolesRead, handler: s.listRoles},
+
+		{method: "GET", path: "/admins", access: full, perm: rbac.AdminsRead, handler: s.listAdmins},
+		{method: "POST", path: "/admins", access: full, perm: rbac.AdminsWrite, handler: s.createAdmin},
+		{method: "GET", path: "/admins/{id}", access: full, perm: rbac.AdminsRead, handler: s.getAdmin},
+		{method: "PATCH", path: "/admins/{id}", access: full, perm: rbac.AdminsWrite, handler: s.updateAdmin},
+		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
+		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},
+		{method: "POST", path: "/admins/{id}/reset-mfa", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminMFA},
+	}
+}
+
+var allStages = []auth.Stage{auth.StageMFA, auth.StageEnroll, auth.StagePassword, auth.StageFull}
+
+// Handler returns the root HTTP handler.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	for _, rt := range s.routes() {
+		mux.Handle(rt.method+" "+apiPrefix+rt.path, s.wrap(rt))
+	}
+	mux.HandleFunc("GET /api/openapi.yaml", serveOpenAPI)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, s.log, errNotFound)
+	})
+	mux.Handle("/", s.console)
+	return s.middleware(mux)
+}
+
+// wrap applies access control to one route.
+func (s *Server) wrap(rt route) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if rt.limited && !s.authRate.allow(clientIP(r.Context())) {
+			w.Header().Set("Retry-After", "60")
+			writeError(w, r, s.log, errRateLimited)
+			return
+		}
+		ctx := r.Context()
+		if rt.access != public {
+			p, err := s.authenticate(r)
+			if err != nil {
+				clearSessionCookie(w, s.cfg.SecureCookies())
+				writeError(w, r, s.log, err)
+				return
+			}
+			if err := checkAccess(rt, p); err != nil {
+				writeError(w, r, s.log, err)
+				return
+			}
+			ctx = withPrincipal(ctx, p)
+			a := audit.ActorFrom(ctx)
+			a.ID, a.Name = p.account.ID, p.account.Username
+			ctx = audit.WithActor(ctx, a)
+		}
+		if err := rt.handler(w, r.WithContext(ctx)); err != nil {
+			writeError(w, r, s.log, err)
+		}
+	})
+}
+
+func checkAccess(rt route, p *principal) error {
+	switch rt.access {
+	case partial:
+		for _, st := range rt.stages {
+			if p.session.Stage == st {
+				return nil
+			}
+		}
+		return stageError(p.session.Stage)
+	case full:
+		if p.session.Stage != auth.StageFull {
+			return stageError(p.session.Stage)
+		}
+		if rt.perm != "" && !p.perms.Has(rt.perm) {
+			return forbidden(string(rt.perm))
+		}
+	}
+	return nil
+}
+
+func stageError(st auth.Stage) *Error {
+	e := errorf(http.StatusForbidden, "stage_required", "sign-in is not complete: current stage is %s", st)
+	e.Details = map[string]string{"stage": string(st)}
+	return e
+}
+
+// principal is the authenticated caller.
+type principal struct {
+	session auth.Session
+	account auth.Account
+	perms   rbac.Set
+}
+
+type principalKey struct{}
+
+func withPrincipal(ctx context.Context, p *principal) context.Context {
+	return context.WithValue(ctx, principalKey{}, p)
+}
+
+func principalFrom(ctx context.Context) *principal {
+	p, _ := ctx.Value(principalKey{}).(*principal)
+	return p
+}
+
+func (s *Server) authenticate(r *http.Request) (*principal, error) {
+	c, err := r.Cookie(SessionCookie)
+	if err != nil {
+		return nil, errUnauthorized
+	}
+	sess, acc, err := s.auth.Authenticate(r.Context(), c.Value)
+	if errors.Is(err, auth.ErrSessionInvalid) {
+		return nil, errUnauthorized
+	}
+	if err != nil {
+		return nil, err
+	}
+	perms, err := rbac.AccountPermissions(r.Context(), s.pool, acc.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &principal{session: sess, account: acc, perms: perms}, nil
+}
+
+// Cookies are Secure whenever the console is served over HTTPS (see
+// config.SecureCookies); plain HTTP is allowed for a local listener only.
+func setSessionCookie(w http.ResponseWriter, token string, secure bool) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see above.
+		Name: SessionCookie, Value: token, Path: "/",
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, secure bool) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see setSessionCookie.
+		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: secure, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+type ctxKey int
+
+const (
+	requestIDKey ctxKey = iota
+	clientIPKey
+)
+
+func requestID(ctx context.Context) string {
+	s, _ := ctx.Value(requestIDKey).(string)
+	return s
+}
+
+func clientIP(ctx context.Context) string {
+	s, _ := ctx.Value(clientIPKey).(string)
+	return s
+}
+
+// statusRecorder captures the response status for access logs.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if r.status == 0 {
+		r.status = code
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(b) //nolint:wrapcheck // transparent ResponseWriter wrapper.
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func (s *Server) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rid := newRequestID()
+		ip := s.resolveClientIP(r)
+		ctx := context.WithValue(r.Context(), requestIDKey, rid)
+		ctx = context.WithValue(ctx, clientIPKey, ip)
+		ctx = audit.WithActor(ctx, audit.Actor{Name: "anonymous", IP: ip, UserAgent: r.UserAgent(), RequestID: rid})
+		r = r.WithContext(ctx)
+
+		h := w.Header()
+		h.Set("X-Request-Id", rid)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		if s.cfg.SecureCookies() {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+
+		rec := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			if v := recover(); v != nil {
+				s.log.Error("panic", "request_id", rid, "panic", v, "stack", string(debug.Stack()))
+				if rec.status == 0 {
+					writeError(rec, r, s.log, errorf(http.StatusInternalServerError, "internal", "internal error (request %s)", rid))
+				}
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				s.log.Info("http", "method", r.Method, "path", r.URL.Path, "status", rec.status,
+					"duration_ms", time.Since(start).Milliseconds(), "ip", ip, "request_id", rid)
+			}
+		}()
+
+		if isUnsafe(r.Method) && strings.HasPrefix(r.URL.Path, "/api/") {
+			if err := s.checkOrigin(r); err != nil {
+				writeError(rec, r, s.log, err)
+				return
+			}
+			r.Body = http.MaxBytesReader(rec, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(rec, r)
+	})
+}
+
+func isUnsafe(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	return true
+}
+
+// checkOrigin blocks cross-site requests on state-changing endpoints
+// (defence in depth on top of SameSite=Strict cookies).
+func (s *Server) checkOrigin(r *http.Request) error {
+	bad := errorf(http.StatusForbidden, "cross_origin", "cross-origin request refused")
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return bad
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return nil
+	}
+	if s.origins[origin] {
+		return nil
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host != r.Host {
+		return bad
+	}
+	return nil
+}
+
+func (s *Server) resolveClientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !s.trusted(addr) {
+		return host
+	}
+	// Walk X-Forwarded-For from the right, skipping trusted proxies.
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
+		if err != nil {
+			break
+		}
+		if !s.trusted(a) {
+			return a.String()
+		}
+	}
+	return host
+}
+
+func (s *Server) trusted(a netip.Addr) bool {
+	a = a.Unmap()
+	for _, p := range s.proxies {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func newRequestID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

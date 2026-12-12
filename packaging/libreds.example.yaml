@@ -1,0 +1,47 @@
+# LibreDS configuration — /etc/libreds/libreds.yaml
+# Every key is optional; the values below are the defaults.
+# Restart after a change: sudo systemctl restart libreds
+
+# State directory: master key (master.key, to include in backups), setup
+# token, pre-migration backups.
+data_dir: /var/lib/libreds
+
+http:
+  # The console listens on the loopback interface by default. Publish it
+  # through a reverse proxy (TLS), or set cert_file/key_file and listen on
+  # a reachable address. Until then, reach it with an SSH tunnel:
+  #   ssh -L 8080:127.0.0.1:8080 <server>  then open http://127.0.0.1:8080
+  listen: 127.0.0.1:8080
+  # External URL of the console (https:// makes cookies Secure and
+  # enables HSTS).
+  public_url: ""
+  tls:
+    cert_file: ""
+    key_file: ""
+  # Reverse proxies allowed to set X-Forwarded-For (IP or CIDR).
+  trusted_proxies: []
+
+database:
+  # Local PostgreSQL through its Unix socket (peer authentication as the
+  # "libreds" system user). The package creates the role and database.
+  url: postgres:///libreds?host=/var/run/postgresql
+  max_conns: 10
+  # Packages migrate from postinst, after a backup; keep this off.
+  auto_migrate: false
+
+log:
+  level: info   # debug, info, warn, error
+  format: text  # text (journald) or json
+
+auth:
+  session_ttl: 8h
+  idle_timeout: 30m
+  require_totp: true
+  max_failures: 10
+  lockout_duration: 15m
+  min_password_length: 12
+
+workers:
+  concurrency: 4
+  poll_interval: 2s
+  task_timeout: 15m

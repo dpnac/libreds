@@ -1,0 +1,81 @@
+// French interface strings. Keys are stable so that other languages can be
+// added as parallel dictionaries.
+import { ApiError } from './api';
+
+const errors: Record<string, string> = {
+	network: 'Le serveur LibreDS est injoignable.',
+	internal: 'Erreur interne du serveur.',
+	unauthorized: 'Votre session a expiré. Reconnectez-vous.',
+	forbidden: 'Vous n’avez pas les droits nécessaires.',
+	stage_required: 'Terminez d’abord la connexion.',
+	invalid_credentials: 'Identifiant ou mot de passe incorrect.',
+	invalid_code: 'Code incorrect ou expiré.',
+	rate_limited: 'Trop de tentatives. Réessayez dans une minute.',
+	invalid_setup_token: 'Jeton d’initialisation incorrect.',
+	setup_done: 'L’instance est déjà initialisée.',
+	password_policy: 'Le mot de passe ne respecte pas la politique.',
+	validation_failed: 'Certains champs sont invalides.',
+	username_taken: 'Cet identifiant est déjà utilisé.',
+	totp_enabled: 'Une application d’authentification est déjà configurée.',
+	totp_not_started: 'Recommencez la configuration de l’application.',
+	totp_not_enabled: 'Configurez d’abord une application d’authentification.',
+	privilege_escalation: 'Ce compte ou ce rôle dispose de droits que vous n’avez pas.',
+	last_global_admin: 'Au moins un administrateur global actif doit rester.',
+	self_disable: 'Vous ne pouvez pas désactiver votre propre compte.',
+	self_reset: 'Utilisez « Mon espace » pour votre propre compte.',
+	not_found: 'Élément introuvable.',
+	cross_origin: 'Requête refusée (origine différente).',
+	invalid_json: 'Requête invalide.'
+};
+
+export function errorMessage(err: unknown): string {
+	if (err instanceof ApiError) return errors[err.code] ?? err.message;
+	return errors.internal;
+}
+
+export const actionLabels: Record<string, string> = {
+	'auth.login': 'Connexion',
+	'auth.logout': 'Déconnexion',
+	'auth.mfa.enroll': 'Activation de la double authentification',
+	'auth.mfa.recovery_codes': 'Nouveaux codes de secours',
+	'auth.password.change': 'Changement de mot de passe',
+	'setup.first_admin': 'Création du premier administrateur',
+	'admin.create': 'Création d’un administrateur',
+	'admin.update': 'Modification d’un administrateur',
+	'admin.roles': 'Modification des rôles',
+	'admin.reset_password': 'Réinitialisation du mot de passe',
+	'admin.reset_mfa': 'Réinitialisation de la double authentification'
+};
+
+export const failureReasons: Record<string, string> = {
+	unknown_account: 'compte inconnu',
+	bad_password: 'mot de passe incorrect',
+	locked: 'compte verrouillé',
+	disabled: 'compte désactivé',
+	bad_totp: 'code TOTP incorrect',
+	bad_recovery_code: 'code de secours incorrect'
+};
+
+export const passwordRules = [
+	{ key: 'too_short', label: '12 caractères minimum' },
+	{ key: 'no_letter', label: 'Au moins une lettre' },
+	{ key: 'no_digit', label: 'Au moins un chiffre' },
+	{ key: 'contains_username', label: 'Ne contient pas l’identifiant' }
+];
+
+const dateFmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+
+export function formatDate(iso?: string | null): string {
+	if (!iso) return '—';
+	return dateFmt.format(new Date(iso));
+}
+
+export function relative(iso?: string | null): string {
+	if (!iso) return 'jamais';
+	const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
+	if (s < 60) return 'à l’instant';
+	if (s < 3600) return `il y a ${Math.floor(s / 60)} min`;
+	if (s < 86400) return `il y a ${Math.floor(s / 3600)} h`;
+	if (s < 172800) return 'hier';
+	return `il y a ${Math.floor(s / 86400)} jours`;
+}
