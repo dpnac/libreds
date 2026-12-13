@@ -1,0 +1,752 @@
+// Package dc manages the domain controllers on the server side: enrollment
+// of the libreds-dc companion, the jobs it pulls (provision, join, SYSVOL),
+// its health reports, and the directory credentials that result.
+package dc
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/samba"
+	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/tasks"
+)
+
+// Controller statuses.
+const (
+	StatusPlanned    = "planned"    // entered in the wizard
+	StatusEnrolled   = "enrolled"   // companion enrolled, nothing installed
+	StatusInstalling = "installing" // provision or join running
+	StatusActive     = "active"
+	StatusFailed     = "failed"
+)
+
+// TaskBootstrap is the server task that lays out the directory after the
+// domain is provisioned.
+const TaskBootstrap = "directory.bootstrap"
+
+// ServiceAccount is the account LibreDS binds with.
+const ServiceAccount = "libreds-svc"
+
+// EnrollTTL is how long an enrollment token stays valid.
+const EnrollTTL = 24 * time.Hour
+
+// Errors.
+var (
+	ErrNotFound         = errors.New("domain controller not found")
+	ErrInvalidToken     = errors.New("invalid or expired enrollment token")
+	ErrHostnameMismatch = errors.New("host name does not match the controller")
+	ErrUnauthorized     = errors.New("unknown companion secret")
+	ErrState            = errors.New("operation not allowed in the controller's current state")
+	ErrPrimaryNotReady  = errors.New("the primary controller is not active yet")
+	ErrNotReady         = errors.New("the directory is not installed yet")
+	ErrNoAdminPassword  = errors.New("the Administrator password was already shown")
+	ErrAlreadyInstalled = errors.New("a domain is already installed on this host")
+)
+
+// Job is a companion job as shown in the console (payloads stay sealed).
+type Job struct {
+	ID         int64      `json:"id"`
+	Kind       string     `json:"kind"`
+	Status     string     `json:"status"`
+	Output     string     `json:"output"`
+	Error      string     `json:"error,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// Controller is a domain controller.
+type Controller struct {
+	ID              string         `json:"id"`
+	Role            string         `json:"role"`
+	Hostname        string         `json:"hostname"`
+	Address         string         `json:"address"`
+	Status          string         `json:"status"`
+	Error           string         `json:"error,omitempty"`
+	EnrolledAt      *time.Time     `json:"enrolled_at,omitempty"`
+	LastSeenAt      *time.Time     `json:"last_seen_at,omitempty"`
+	EnrollExpiresAt *time.Time     `json:"enroll_expires_at,omitempty"`
+	Facts           dcproto.Facts  `json:"facts"`
+	Health          dcproto.Health `json:"health"`
+	HasCACert       bool           `json:"has_ca_cert"`
+	Jobs            []Job          `json:"jobs"`
+
+	caCert string
+}
+
+// AuditView is the controller as recorded in audit.
+func (c Controller) AuditView() map[string]any {
+	return map[string]any{"role": c.Role, "hostname": c.Hostname, "address": c.Address, "status": c.Status}
+}
+
+// Service implements the controller operations.
+type Service struct {
+	pool  *pgxpool.Pool
+	box   *secretbox.Box
+	queue *tasks.Queue
+	now   func() time.Time
+}
+
+// NewService returns a Service.
+func NewService(pool *pgxpool.Pool, box *secretbox.Box, queue *tasks.Queue) *Service {
+	return &Service{pool: pool, box: box, queue: queue, now: time.Now}
+}
+
+func hash(tok string) []byte {
+	s := sha256.Sum256([]byte(tok))
+	return s[:]
+}
+
+func newSecret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("generate secret: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+const controllerColumns = `id, role, hostname, host(address), status, error, enrolled_at, last_seen_at,
+CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert`
+
+func scanController(r pgx.Row) (Controller, error) {
+	var c Controller
+	var facts, health []byte
+	err := r.Scan(&c.ID, &c.Role, &c.Hostname, &c.Address, &c.Status, &c.Error, &c.EnrolledAt, &c.LastSeenAt,
+		&c.EnrollExpiresAt, &facts, &health, &c.caCert)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, ErrNotFound
+	}
+	if err != nil {
+		return c, fmt.Errorf("scan domain controller: %w", err)
+	}
+	_ = json.Unmarshal(facts, &c.Facts)
+	_ = json.Unmarshal(health, &c.Health)
+	c.HasCACert = c.caCert != ""
+	c.Jobs = []Job{}
+	return c, nil
+}
+
+// List returns the controllers, primary first, with their recent jobs.
+func (s *Service) List(ctx context.Context) ([]Controller, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+controllerColumns+` FROM domain_controllers ORDER BY role <> 'primary', hostname`)
+	if err != nil {
+		return nil, fmt.Errorf("list domain controllers: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Controller, error) { return scanController(r) })
+	if err != nil {
+		return nil, err //nolint:wrapcheck // scanController wraps.
+	}
+	for i := range out {
+		if out[i].Jobs, err = s.jobs(ctx, s.pool, out[i].ID, 10); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// Get returns one controller.
+func (s *Service) Get(ctx context.Context, id string) (Controller, error) {
+	return s.get(ctx, s.pool, id)
+}
+
+func (s *Service) get(ctx context.Context, q db.Querier, id string) (Controller, error) {
+	if !validUUID(id) {
+		return Controller{}, ErrNotFound
+	}
+	c, err := scanController(q.QueryRow(ctx, `SELECT `+controllerColumns+` FROM domain_controllers WHERE id = $1`, id))
+	if err != nil {
+		return c, err
+	}
+	c.Jobs, err = s.jobs(ctx, q, id, 10)
+	return c, err
+}
+
+func (s *Service) jobs(ctx context.Context, q db.Querier, id string, limit int) ([]Job, error) {
+	rows, err := q.Query(ctx, `
+SELECT id, kind, status, output, error, created_at, started_at, finished_at
+FROM dc_jobs WHERE controller_id = $1 ORDER BY id DESC LIMIT $2`, id, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Job, error) {
+		var j Job
+		err := r.Scan(&j.ID, &j.Kind, &j.Status, &j.Output, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
+		return j, err //nolint:wrapcheck // wrapped below.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("scan jobs: %w", err)
+	}
+	return out, nil
+}
+
+func validUUID(s string) bool {
+	return len(s) == 36 && strings.Count(s, "-") == 4
+}
+
+// CreateEnrollToken returns a one-time token the companion uses to enroll.
+// A new token replaces the previous one; enrolling again replaces the
+// companion secret (reinstalled host).
+func (s *Service) CreateEnrollToken(ctx context.Context, id string) (string, time.Time, error) {
+	tok, err := newSecret()
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	exp := s.now().Add(EnrollTTL)
+	var c Controller
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if c, err = s.get(ctx, tx, id); err != nil {
+			return err
+		}
+		if c.Status == StatusInstalling {
+			return ErrState
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET enroll_token_hash = $2, enroll_expires_at = $3, updated_at = now() WHERE id = $1`,
+			id, hash(tok), exp); err != nil {
+			return fmt.Errorf("store enrollment token: %w", err)
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.enroll_token", TargetType: "domain_controller", TargetID: id, TargetName: c.Hostname,
+			Details: map[string]any{"expires_at": exp},
+		})
+	})
+	if err != nil {
+		return "", time.Time{}, err //nolint:wrapcheck // errors from the callback are wrapped.
+	}
+	return tok, exp, nil
+}
+
+// Enroll exchanges an enrollment token for a companion secret.
+func (s *Service) Enroll(ctx context.Context, req dcproto.EnrollRequest) (dcproto.EnrollResponse, error) {
+	if req.Token == "" {
+		return dcproto.EnrollResponse{}, ErrInvalidToken
+	}
+	secret, err := newSecret()
+	if err != nil {
+		return dcproto.EnrollResponse{}, err
+	}
+	var resp dcproto.EnrollResponse
+	mismatch := false
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `
+SELECT id FROM domain_controllers WHERE enroll_token_hash = $1 AND enroll_expires_at > now() FOR UPDATE`,
+			hash(req.Token)).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidToken
+		}
+		if err != nil {
+			return fmt.Errorf("find enrollment token: %w", err)
+		}
+		c, err := s.get(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		short, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(req.Hostname)), ".")
+		ctx := audit.WithActor(ctx, companionActor(ctx, c.Hostname))
+		if short != c.Hostname {
+			if err := audit.Record(ctx, tx, audit.Entry{
+				Action: "dc.enroll", TargetType: "domain_controller", TargetID: id, TargetName: c.Hostname,
+				Outcome: audit.Failure, Details: map[string]any{"reason": "hostname_mismatch", "hostname": truncate(req.Hostname, 64)},
+			}); err != nil {
+				return err
+			}
+			mismatch = true // commit the audit record, then refuse
+			return nil
+		}
+		facts, err := json.Marshal(req.Facts)
+		if err != nil {
+			return fmt.Errorf("marshal facts: %w", err)
+		}
+		status := c.Status
+		if status == StatusPlanned || status == StatusFailed {
+			status = StatusEnrolled
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET secret_hash = $2, enrolled_at = now(), last_seen_at = now(), facts = $3,
+  status = $4, enroll_token_hash = NULL, enroll_expires_at = NULL, updated_at = now()
+WHERE id = $1`, id, hash(secret), facts, status); err != nil {
+			return fmt.Errorf("enroll controller: %w", err)
+		}
+		resp = dcproto.EnrollResponse{ControllerID: id, Role: c.Role, Secret: secret}
+		before := c.AuditView()
+		c.Status = status
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.enroll", TargetType: "domain_controller", TargetID: id, TargetName: c.Hostname,
+			Before: before, After: c.AuditView(),
+			Details: map[string]any{"os": req.Facts.OS, "samba": req.Facts.SambaVersion, "companion": req.Facts.Companion},
+		})
+	})
+	if err != nil {
+		return dcproto.EnrollResponse{}, err //nolint:wrapcheck // wrapped in the callback.
+	}
+	if mismatch {
+		return dcproto.EnrollResponse{}, ErrHostnameMismatch
+	}
+	return resp, nil
+}
+
+func companionActor(ctx context.Context, hostname string) audit.Actor {
+	a := audit.ActorFrom(ctx)
+	a.ID = ""
+	a.Name = "libreds-dc@" + hostname
+	return a
+}
+
+// CompanionContext attaches the companion as the audit actor.
+func CompanionContext(ctx context.Context, hostname string) context.Context {
+	return audit.WithActor(ctx, companionActor(ctx, hostname))
+}
+
+// Authenticate resolves a companion secret to its controller and records
+// that it was seen.
+func (s *Service) Authenticate(ctx context.Context, secret string) (Controller, error) {
+	if secret == "" {
+		return Controller{}, ErrUnauthorized
+	}
+	c, err := scanController(s.pool.QueryRow(ctx, `
+UPDATE domain_controllers SET last_seen_at = now() WHERE secret_hash = $1 RETURNING `+controllerColumns, hash(secret)))
+	if errors.Is(err, ErrNotFound) {
+		return Controller{}, ErrUnauthorized
+	}
+	return c, err
+}
+
+// Poll hands the next job to the companion. A job left running for over an
+// hour (companion restarted mid-job) is handed out again: jobs are
+// idempotent on the companion side.
+func (s *Service) Poll(ctx context.Context, c Controller) (*dcproto.Job, error) {
+	var job *dcproto.Job
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var j dcproto.Job
+		var sealed []byte
+		err := tx.QueryRow(ctx, `
+SELECT id, kind, payload FROM dc_jobs
+WHERE controller_id = $1 AND (status = 'pending' OR (status = 'running' AND started_at < now() - interval '1 hour'))
+ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, c.ID).Scan(&j.ID, &j.Kind, &sealed)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("next job: %w", err)
+		}
+		payload, err := s.box.Open(sealed, jobAD(c.ID, j.Kind))
+		if err != nil {
+			return fmt.Errorf("open job payload: %w", err)
+		}
+		j.Payload = payload
+		if _, err := tx.Exec(ctx, `UPDATE dc_jobs SET status = 'running', started_at = now() WHERE id = $1`, j.ID); err != nil {
+			return fmt.Errorf("start job: %w", err)
+		}
+		job = &j
+		return nil
+	})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // wrapped in the callback.
+	}
+	return job, nil
+}
+
+func jobAD(controllerID, kind string) []byte { return []byte("dc_job:" + controllerID + ":" + kind) }
+
+// enqueueJob seals and queues a job for a controller.
+func (s *Service) enqueueJob(ctx context.Context, tx pgx.Tx, controllerID, kind string, payload any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal %s payload: %w", kind, err)
+	}
+	sealed, err := s.box.Seal(body, jobAD(controllerID, kind))
+	if err != nil {
+		return fmt.Errorf("seal %s payload: %w", kind, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO dc_jobs (controller_id, kind, payload) VALUES ($1, $2, $3)`,
+		controllerID, kind, sealed); err != nil {
+		return fmt.Errorf("queue %s job: %w", kind, err)
+	}
+	return nil
+}
+
+// maxOutput bounds the stored job output.
+const maxOutput = 64 << 10
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:] // keep the end: errors come last
+	for !utf8.ValidString(s) {
+		s = s[1:]
+	}
+	return "…" + s
+}
+
+// Result records the outcome of a job and moves the controller on.
+func (s *Service) Result(ctx context.Context, c Controller, jobID int64, res dcproto.JobResult) error {
+	ctx = CompanionContext(ctx, c.Hostname)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
+		var kind, status string
+		err := tx.QueryRow(ctx, `SELECT kind, status FROM dc_jobs WHERE id = $1 AND controller_id = $2 FOR UPDATE`,
+			jobID, c.ID).Scan(&kind, &status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("find job: %w", err)
+		}
+		if status != "running" {
+			return ErrState
+		}
+		next := "done"
+		if !res.OK {
+			next = "failed"
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE dc_jobs SET status = $2, output = $3, error = $4, finished_at = now() WHERE id = $1`,
+			jobID, next, truncate(res.Output, maxOutput), truncate(res.Error, 4096)); err != nil {
+			return fmt.Errorf("store job result: %w", err)
+		}
+		outcome := audit.Success
+		if !res.OK {
+			outcome = audit.Failure
+		}
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.job", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname, Outcome: outcome,
+			Details: map[string]any{"job": jobID, "kind": kind, "error": truncate(res.Error, 512)},
+		}); err != nil {
+			return err
+		}
+		if kind != dcproto.JobProvision && kind != dcproto.JobJoin {
+			return nil
+		}
+		if !res.OK {
+			return s.setStatus(ctx, tx, c, StatusFailed, truncate(res.Error, 1024), "")
+		}
+		if err := checkCA(res.CACert); err != nil {
+			return s.setStatus(ctx, tx, c, StatusFailed, "certificat LDAPS invalide : "+err.Error(), "")
+		}
+		if err := s.setStatus(ctx, tx, c, StatusActive, "", res.CACert); err != nil {
+			return err
+		}
+		if kind == dcproto.JobProvision {
+			_, err := s.queue.Enqueue(ctx, tx, TaskBootstrap, nil, tasks.Options{UniqueKey: TaskBootstrap, MaxAttempts: 10})
+			if err != nil {
+				return fmt.Errorf("queue directory bootstrap: %w", err)
+			}
+			return nil
+		}
+		return s.queueSysvol(ctx, tx)
+	})
+}
+
+func checkCA(pemCert string) error {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(pemCert)) {
+		return errors.New("no PEM certificate")
+	}
+	return nil
+}
+
+func (s *Service) setStatus(ctx context.Context, tx pgx.Tx, c Controller, status, msg, caCert string) error {
+	if _, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET status = $2, error = $3, ca_cert = CASE WHEN $4 = '' THEN ca_cert ELSE $4 END,
+  updated_at = now() WHERE id = $1`, c.ID, status, msg, caCert); err != nil {
+		return fmt.Errorf("update controller status: %w", err)
+	}
+	before := c.AuditView()
+	c.Status = status
+	return audit.Record(ctx, tx, audit.Entry{
+		Action: "dc.status", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname,
+		Before: before, After: c.AuditView(),
+	})
+}
+
+// Heartbeat stores the health reported by the companion.
+func (s *Service) Heartbeat(ctx context.Context, c Controller, h dcproto.Health) error {
+	if h.CheckedAt.IsZero() {
+		h.CheckedAt = s.now()
+	}
+	body, err := json.Marshal(h)
+	if err != nil {
+		return fmt.Errorf("marshal health: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET health = $2, last_seen_at = now() WHERE id = $1`, c.ID, body); err != nil {
+		return fmt.Errorf("store health: %w", err)
+	}
+	return nil
+}
+
+// credentials is the directory_credentials row, opened.
+type credentials struct {
+	BindUser      string
+	BindPassword  string
+	AdminPassword string
+	SysvolSecret  string
+}
+
+func (s *Service) credentials(ctx context.Context, q db.Querier) (credentials, error) {
+	var c credentials
+	var bind, admin, sysvol []byte
+	err := q.QueryRow(ctx, `SELECT bind_user, bind_password, admin_password, sysvol_secret FROM directory_credentials`).
+		Scan(&c.BindUser, &bind, &admin, &sysvol)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil
+	}
+	if err != nil {
+		return c, fmt.Errorf("load directory credentials: %w", err)
+	}
+	for _, f := range []struct {
+		sealed []byte
+		dst    *string
+		name   string
+	}{{bind, &c.BindPassword, "bind_password"}, {admin, &c.AdminPassword, "admin_password"}, {sysvol, &c.SysvolSecret, "sysvol_secret"}} {
+		if f.sealed == nil {
+			continue
+		}
+		p, err := s.box.Open(f.sealed, []byte("directory_credentials:"+f.name))
+		if err != nil {
+			return c, fmt.Errorf("open %s: %w", f.name, err)
+		}
+		*f.dst = string(p)
+	}
+	return c, nil
+}
+
+// storeSecret seals and stores one credential column ("" clears it).
+func (s *Service) storeSecret(ctx context.Context, q db.Querier, column, value string) error {
+	var sealed []byte
+	if value != "" {
+		var err error
+		if sealed, err = s.box.Seal([]byte(value), []byte("directory_credentials:"+column)); err != nil {
+			return fmt.Errorf("seal %s: %w", column, err)
+		}
+	}
+	// column is one of a fixed set of names, never user input.
+	if _, err := q.Exec(ctx, `
+INSERT INTO directory_credentials (id, `+column+`) VALUES (true, $1)
+ON CONFLICT (id) DO UPDATE SET `+column+` = EXCLUDED.`+column+`, updated_at = now()`, sealed); err != nil {
+		return fmt.Errorf("store %s: %w", column, err)
+	}
+	return nil
+}
+
+// Install queues the provision (primary) or join (replica) job.
+func (s *Service) Install(ctx context.Context, id string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('libreds.dc.install'))`); err != nil {
+			return fmt.Errorf("lock: %w", err)
+		}
+		c, err := s.get(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if c.Status != StatusEnrolled && c.Status != StatusFailed {
+			return ErrState
+		}
+		if c.EnrolledAt == nil {
+			return ErrState
+		}
+		o, err := org.Get(ctx, tx)
+		if err != nil {
+			return fmt.Errorf("load organization: %w", err)
+		}
+		creds, err := s.credentials(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if c.Role == org.RolePrimary {
+			if creds.BindUser != "" {
+				return ErrAlreadyInstalled
+			}
+			if c.Facts.Provisioned != "" {
+				return ErrAlreadyInstalled
+			}
+			admin := auth.RandomPassword()
+			if err := s.storeSecret(ctx, tx, "admin_password", admin); err != nil {
+				return err
+			}
+			err = s.enqueueJob(ctx, tx, c.ID, dcproto.JobProvision, dcproto.ProvisionPayload{
+				Realm: o.Realm, Domain: o.NetBIOSName, DNSDomain: o.ADDomain,
+				Hostname: c.Hostname, Address: c.Address, AdminPassword: admin,
+			})
+		} else {
+			if creds.BindUser == "" {
+				return ErrPrimaryNotReady
+			}
+			var primary Controller
+			if primary, err = s.primary(ctx, tx); err != nil {
+				return err
+			}
+			if primary.Status != StatusActive {
+				return ErrPrimaryNotReady
+			}
+			err = s.enqueueJob(ctx, tx, c.ID, dcproto.JobJoin, dcproto.JoinPayload{
+				Realm: o.Realm, Domain: o.NetBIOSName, DNSDomain: o.ADDomain,
+				Hostname: c.Hostname, Address: c.Address,
+				PrimaryHostname: primary.Hostname, PrimaryAddress: primary.Address,
+				User: creds.BindUser, Password: creds.BindPassword,
+			})
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.setStatus(ctx, tx, c, StatusInstalling, "", ""); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.install", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname,
+		})
+	})
+}
+
+func (s *Service) primary(ctx context.Context, q db.Querier) (Controller, error) {
+	return scanController(q.QueryRow(ctx, `SELECT `+controllerColumns+` FROM domain_controllers WHERE role = 'primary'`))
+}
+
+// queueSysvol (re)configures SYSVOL replication: the primary serves it
+// to every active replica, which pull it periodically.
+func (s *Service) queueSysvol(ctx context.Context, tx pgx.Tx) error {
+	creds, err := s.credentials(ctx, tx)
+	if err != nil {
+		return err
+	}
+	secret := creds.SysvolSecret
+	if secret == "" {
+		if secret, err = newSecret(); err != nil {
+			return err
+		}
+		if err := s.storeSecret(ctx, tx, "sysvol_secret", secret); err != nil {
+			return err
+		}
+	}
+	primary, err := s.primary(ctx, tx)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, host(address) FROM domain_controllers WHERE role = 'replica' AND status = 'active'`)
+	if err != nil {
+		return fmt.Errorf("list replicas: %w", err)
+	}
+	type replica struct{ id, address string }
+	reps, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (replica, error) {
+		var x replica
+		return x, r.Scan(&x.id, &x.address) //nolint:wrapcheck // wrapped below.
+	})
+	if err != nil {
+		return fmt.Errorf("scan replicas: %w", err)
+	}
+	if len(reps) == 0 {
+		return nil
+	}
+	addrs := make([]string, len(reps))
+	for i, r := range reps {
+		addrs[i] = r.address
+	}
+	if err := s.enqueueJob(ctx, tx, primary.ID, dcproto.JobSysvolSource, dcproto.SysvolSourcePayload{Replicas: addrs, Secret: secret}); err != nil {
+		return err
+	}
+	for _, r := range reps {
+		if err := s.enqueueJob(ctx, tx, r.id, dcproto.JobSysvolTarget, dcproto.SysvolTargetPayload{
+			PrimaryAddress: primary.Address, Secret: secret, IntervalSeconds: 300,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TakeAdminPassword returns the domain Administrator password once, then
+// forgets it. It is only available once the directory is bootstrapped.
+func (s *Service) TakeAdminPassword(ctx context.Context) (string, error) {
+	var pw string
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM directory_credentials FOR UPDATE`); err != nil {
+			return fmt.Errorf("lock credentials: %w", err)
+		}
+		creds, err := s.credentials(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if creds.BindUser == "" {
+			return ErrNotReady
+		}
+		if creds.AdminPassword == "" {
+			return ErrNoAdminPassword
+		}
+		pw = creds.AdminPassword
+		if err := s.storeSecret(ctx, tx, "admin_password", ""); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{Action: "directory.admin_password", TargetType: "directory", TargetName: "Administrator"})
+	})
+	if err != nil {
+		return "", err //nolint:wrapcheck // wrapped in the callback.
+	}
+	return pw, nil
+}
+
+// AdminPasswordAvailable reports whether TakeAdminPassword would succeed.
+func (s *Service) AdminPasswordAvailable(ctx context.Context) (bool, error) {
+	creds, err := s.credentials(ctx, s.pool)
+	return creds.BindUser != "" && creds.AdminPassword != "", err
+}
+
+// Directory returns a connector bound with the service account, over the
+// active controllers (primary first).
+func (s *Service) Directory(ctx context.Context) (*samba.Directory, error) {
+	creds, err := s.credentials(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	if creds.BindUser == "" {
+		return nil, ErrNotReady
+	}
+	return s.connector(ctx, creds.BindUser, creds.BindPassword)
+}
+
+func (s *Service) connector(ctx context.Context, user, password string) (*samba.Directory, error) {
+	o, err := org.Get(ctx, s.pool)
+	if err != nil {
+		return nil, fmt.Errorf("load organization: %w", err)
+	}
+	cs, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	var servers []samba.Server
+	for _, c := range cs {
+		if c.Status != StatusActive || c.caCert == "" {
+			continue
+		}
+		pool.AppendCertsFromPEM([]byte(c.caCert))
+		servers = append(servers, samba.Server{Hostname: c.Hostname, Address: c.Address})
+	}
+	if len(servers) == 0 {
+		return nil, ErrNotReady
+	}
+	d, err := samba.New(samba.Config{
+		Domain: o.ADDomain, Servers: servers, BindUser: user, BindPassword: password, RootCAs: pool,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("directory connector: %w", err)
+	}
+	return d, nil
+}

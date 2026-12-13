@@ -174,6 +174,9 @@ func (d *Directory) CreateUser(ctx context.Context, in directory.UserInput) (dir
 	if in.Enabled != nil && !*in.Enabled {
 		uac |= uacDisabled
 	}
+	if in.PasswordNeverExpires != nil && *in.PasswordNeverExpires {
+		uac |= uacDontExpirePwd
+	}
 	build := func(cn string) *ldap.AddRequest {
 		req := ldap.NewAddRequest("CN="+ldap.EscapeDN(cn)+","+ou, nil)
 		req.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user"})
@@ -270,11 +273,20 @@ func (d *Directory) UpdateUser(ctx context.Context, id string, in directory.User
 	set("mobile", in.Mobile)
 	set("description", in.Description)
 	set("manager", in.Manager)
-	if in.Enabled != nil {
+	if in.Enabled != nil || in.PasswordNeverExpires != nil {
 		uac := attrInt(e, "userAccountControl")
-		next := uac &^ uacDisabled
-		if !*in.Enabled {
-			next |= uacDisabled
+		next := uac
+		if in.Enabled != nil {
+			next &^= uacDisabled
+			if !*in.Enabled {
+				next |= uacDisabled
+			}
+		}
+		if in.PasswordNeverExpires != nil {
+			next &^= uacDontExpirePwd
+			if *in.PasswordNeverExpires {
+				next |= uacDontExpirePwd
+			}
 		}
 		if next != uac {
 			m.Replace("userAccountControl", []string{strconv.FormatInt(next, 10)})

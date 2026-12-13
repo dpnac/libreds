@@ -1,0 +1,142 @@
+// Package dcproto defines the messages exchanged between the LibreDS server
+// and the libreds-dc companion running on each domain controller.
+//
+// The companion enrolls once with a one-time token, then authenticates with
+// its secret as a bearer token. It pulls jobs (POST /dc/poll), runs them and
+// reports the outcome (POST /dc/jobs/{id}/result); it also reports its
+// health periodically (POST /dc/heartbeat). Nothing connects to the
+// controller: it only needs to reach the console over HTTPS.
+package dcproto
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Job kinds.
+const (
+	// JobProvision creates the domain on the primary controller.
+	JobProvision = "provision"
+	// JobJoin joins a replica to the domain.
+	JobJoin = "join"
+	// JobSysvolSource exposes SYSVOL read-only over rsync on the primary.
+	JobSysvolSource = "sysvol_source"
+	// JobSysvolTarget makes a replica pull SYSVOL from the primary.
+	JobSysvolTarget = "sysvol_target"
+)
+
+// EnrollRequest is sent once, with the token shown in the console.
+type EnrollRequest struct {
+	Token    string `json:"token"`
+	Hostname string `json:"hostname"`
+	Facts    Facts  `json:"facts"`
+}
+
+// Facts describe the controller host.
+type Facts struct {
+	OS           string   `json:"os"`
+	Kernel       string   `json:"kernel"`
+	Arch         string   `json:"arch"`
+	SambaVersion string   `json:"samba_version"`
+	Addresses    []string `json:"addresses"`
+	Companion    string   `json:"companion_version"`
+	// Provisioned is the realm of an existing Samba AD configuration,
+	// if any.
+	Provisioned string `json:"provisioned,omitempty"`
+}
+
+// EnrollResponse carries the companion's long-lived secret.
+type EnrollResponse struct {
+	ControllerID string `json:"controller_id"`
+	Role         string `json:"role"`
+	Secret       string `json:"secret"`
+}
+
+// Job is a unit of work for the companion.
+type Job struct {
+	ID      int64           `json:"id"`
+	Kind    string          `json:"kind"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// ProvisionPayload is the payload of JobProvision.
+type ProvisionPayload struct {
+	Realm         string `json:"realm"`      // ENTREPRISE.LAN
+	Domain        string `json:"domain"`     // NetBIOS name
+	DNSDomain     string `json:"dns_domain"` // entreprise.lan
+	Hostname      string `json:"hostname"`
+	Address       string `json:"address"`
+	AdminPassword string `json:"admin_password"`
+}
+
+// JoinPayload is the payload of JobJoin.
+type JoinPayload struct {
+	Realm           string `json:"realm"`
+	Domain          string `json:"domain"`
+	DNSDomain       string `json:"dns_domain"`
+	Hostname        string `json:"hostname"`
+	Address         string `json:"address"`
+	PrimaryHostname string `json:"primary_hostname"`
+	PrimaryAddress  string `json:"primary_address"`
+	User            string `json:"user"`
+	Password        string `json:"password"`
+}
+
+// SysvolUser is the rsync user of the SYSVOL module.
+const SysvolUser = "libreds-sysvol"
+
+// SysvolSourcePayload is the payload of JobSysvolSource.
+type SysvolSourcePayload struct {
+	// Replicas are the addresses allowed to pull.
+	Replicas []string `json:"replicas"`
+	Secret   string   `json:"secret"`
+}
+
+// SysvolTargetPayload is the payload of JobSysvolTarget.
+type SysvolTargetPayload struct {
+	PrimaryAddress string `json:"primary_address"`
+	Secret         string `json:"secret"`
+	// Interval between two pulls.
+	IntervalSeconds int `json:"interval_seconds"`
+}
+
+// JobResult reports how a job ended.
+type JobResult struct {
+	OK bool `json:"ok"`
+	// Output is the redacted log of the commands run.
+	Output string `json:"output"`
+	Error  string `json:"error,omitempty"`
+	// CACert is the PEM CA certificate of the LDAPS listener, for
+	// provision and join.
+	CACert string `json:"ca_cert,omitempty"`
+}
+
+// Health is reported by the companion every few minutes.
+type Health struct {
+	CheckedAt    time.Time `json:"checked_at"`
+	SambaRunning bool      `json:"samba_running"`
+	SambaVersion string    `json:"samba_version,omitempty"`
+	// FSMO lists the FSMO roles held by this controller.
+	FSMO        []string      `json:"fsmo,omitempty"`
+	Replication []ReplLink    `json:"replication,omitempty"`
+	Sysvol      *SysvolStatus `json:"sysvol,omitempty"`
+	Errors      []string      `json:"errors,omitempty"`
+}
+
+// ReplLink is one inbound replication link (samba-tool drs showrepl).
+type ReplLink struct {
+	Partner       string     `json:"partner"`
+	NamingContext string     `json:"naming_context"`
+	OK            bool       `json:"ok"`
+	LastSuccess   *time.Time `json:"last_success,omitempty"`
+	Failures      int        `json:"failures"`
+	Error         string     `json:"error,omitempty"`
+}
+
+// SysvolStatus is the state of the SYSVOL synchronisation.
+type SysvolStatus struct {
+	Role     string     `json:"role"` // source or target
+	LastSync *time.Time `json:"last_sync,omitempty"`
+	OK       bool       `json:"ok"`
+	Error    string     `json:"error,omitempty"`
+}

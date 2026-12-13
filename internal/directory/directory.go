@@ -75,6 +75,8 @@ type UserInput struct {
 	// Password is only read on creation; use SetPassword afterwards.
 	Password           string `json:"-"`
 	MustChangePassword *bool  `json:"must_change_password"`
+	// PasswordNeverExpires is meant for service accounts.
+	PasswordNeverExpires *bool `json:"-"`
 }
 
 // Group types and scopes.
