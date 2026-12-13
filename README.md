@@ -49,3 +49,10 @@ make snapshot                # paquets de test dans dist/ (goreleaser)
 
 Serveur de dev : `LIBREDS_DATABASE_URL=postgres://… LIBREDS_DATA_DIR=./tmp bin/libreds serve --migrate`,
 puis `npm --prefix web run dev` (proxy `/api` vers `127.0.0.1:8080`).
+
+## Licence
+
+© DPNAC. LibreDS est un logiciel libre distribué sous licence
+[GNU Affero General Public License v3.0 ou ultérieure](LICENSE) (`AGPL-3.0-or-later`).
+Toute personne qui met à disposition une version modifiée de LibreDS à travers un réseau doit
+en proposer le code source à ses utilisateurs ; la console affiche un lien vers le code source.

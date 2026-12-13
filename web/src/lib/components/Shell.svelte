@@ -82,6 +82,7 @@
 				{/if}
 			{/each}
 		</nav>
+		<a class="src" href="https://github.com/dpnac/libreds" target="_blank" rel="noopener noreferrer">Code source · AGPL-3.0</a>
 	</aside>
 
 	<main>
@@ -136,6 +137,8 @@
 	.nb:hover { background: var(--side-hover); color: #fff; }
 	.nb.active { background: var(--side-hover); color: #fff; font-weight: 600; }
 	.nb.soon { opacity: .55; }
+	.src { margin-top: auto; font-size: 12px; color: var(--side-muted); padding: 4px 10px; text-decoration: none; }
+	.src:hover { color: #fff; text-decoration: underline; }
 	main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 	.hdr { display: flex; align-items: center; gap: 12px; padding: 14px 32px; background: var(--surface); border-bottom: 1px solid var(--border); }
 	.search { flex: 1 1 240px; min-width: 0; max-width: 520px; display: flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); border-radius: 8px; padding: 9px 12px; color: var(--muted); font: inherit; background: var(--surface); cursor: pointer; text-align: left; }

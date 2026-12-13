@@ -14,6 +14,8 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
   données fictives uniquement. Seuls l'organisation **DPNAC** et le nom de l'auteur peuvent figurer
   (propriété intellectuelle, mention d'auteur).
 - Langue : interface en français (i18n prévue), code et commentaires en anglais.
+- Licence : **AGPL-3.0-or-later** (fichier `LICENSE`). Toute dépendance ajoutée doit être compatible
+  (MIT, BSD, Apache-2.0, MPL-2.0, LGPL, GPL-3.0, AGPL-3.0) ; le lien « Code source » de la console est conservé.
 - Les briques sont **toujours** modifiées via l'API LibreDS (jamais à la main) ;
   une boucle de réconciliation détecte les dérives.
 - Toute action d'administration est tracée dans l'audit (qui, quoi, quand, avant/après).

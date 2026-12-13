@@ -43,7 +43,7 @@ nfpms:
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
     description: "LibreDS - open source Directory Services (console, API, workers)"
-    license: Proprietary   # à ajuster (AGPL-3.0, Apache-2.0...) selon ton choix
+    license: AGPL-3.0-or-later
     section: admin
     formats: [deb]
     dependencies:
@@ -58,6 +58,9 @@ nfpms:
       - src: packaging/libreds.example.yaml
         dst: /etc/libreds/libreds.yaml
         type: config|noreplace
+      - src: LICENSE
+        dst: /usr/share/doc/libreds/copyright
+        file_info: {mode: 0644}
     scripts:
       postinstall: packaging/libreds.postinst   # utilisateur, base, sauvegarde, migrations
       preremove: packaging/libreds.prerm
@@ -70,7 +73,7 @@ nfpms:
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
     description: "LibreDS agent - enrollment, inventory and policies"
-    license: Proprietary
+    license: AGPL-3.0-or-later
     section: admin
     formats: [deb, rpm]
     dependencies:
@@ -80,6 +83,9 @@ nfpms:
     contents:
       - src: packaging/libreds-agent.service
         dst: /lib/systemd/system/libreds-agent.service
+      - src: LICENSE
+        dst: /usr/share/doc/libreds-agent/copyright
+        file_info: {mode: 0644}
 
   - id: libreds-dc
     package_name: libreds-dc
@@ -88,7 +94,7 @@ nfpms:
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
     description: "LibreDS domain controller role (Samba AD DC)"
-    license: Proprietary
+    license: AGPL-3.0-or-later
     section: admin
     formats: [deb]
     dependencies:
