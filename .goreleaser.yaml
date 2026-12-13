@@ -114,6 +114,7 @@ nfpms:
       - krb5-user
       - ldb-tools
       - rsync
+      - iproute2
     contents:
       - src: packaging/libreds-dc.service
         dst: /lib/systemd/system/libreds-dc.service

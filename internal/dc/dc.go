@@ -92,7 +92,8 @@ type Controller struct {
 	AutoInstall bool  `json:"auto_install"`
 	Jobs        []Job `json:"jobs"`
 
-	caCert string
+	caCert     string
+	sambaBound bool // Samba limited to Address (bind_address job done)
 }
 
 // AuditView is the controller as recorded in audit.
@@ -127,13 +128,13 @@ func newSecret() (string, error) {
 }
 
 const controllerColumns = `id, role, hostname, host(address), status, error, enrolled_at, last_seen_at,
-CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install`
+CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install, samba_bound`
 
 func scanController(r pgx.Row) (Controller, error) {
 	var c Controller
 	var facts, health []byte
 	err := r.Scan(&c.ID, &c.Role, &c.Hostname, &c.Address, &c.Status, &c.Error, &c.EnrolledAt, &c.LastSeenAt,
-		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall)
+		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall, &c.sambaBound)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -509,6 +510,11 @@ UPDATE domain_controllers SET last_seen_at = now() WHERE secret_hash = $1 RETURN
 func (s *Service) Poll(ctx context.Context, c Controller) (*dcproto.Job, error) {
 	var job *dcproto.Job
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if c.Status == StatusActive && !c.sambaBound {
+			if err := s.queueBind(ctx, tx, c); err != nil {
+				return err
+			}
+		}
 		var j dcproto.Job
 		var sealed []byte
 		err := tx.QueryRow(ctx, `
@@ -541,6 +547,28 @@ ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`, c.ID).Scan(&j.ID, &j.Kind, &sealed)
 func jobAD(controllerID, kind string) []byte { return []byte("dc_job:" + controllerID + ":" + kind) }
 
 // enqueueJob seals and queues a job for a controller.
+// queueBind limits an active controller's Samba to its declared address,
+// once (retried hourly while it fails).
+func (s *Service) queueBind(ctx context.Context, tx pgx.Tx, c Controller) error {
+	var busy bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2
+    AND (status IN ('pending', 'running') OR created_at > now() - interval '1 hour'))`,
+		c.ID, dcproto.JobBindAddress).Scan(&busy); err != nil {
+		return fmt.Errorf("find bind job: %w", err)
+	}
+	if busy {
+		return nil
+	}
+	o, err := org.Get(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("load organization: %w", err)
+	}
+	return s.enqueueJob(ctx, tx, c.ID, dcproto.JobBindAddress, dcproto.BindPayload{
+		Address: c.Address, Hostname: c.Hostname, DNSDomain: o.ADDomain,
+	})
+}
+
 func (s *Service) enqueueJob(ctx context.Context, tx pgx.Tx, controllerID, kind string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -605,6 +633,11 @@ UPDATE dc_jobs SET status = $2, output = $3, error = $4, finished_at = now() WHE
 			Details: map[string]any{"job": jobID, "kind": kind, "error": truncate(res.Error, 512)},
 		}); err != nil {
 			return err
+		}
+		if kind == dcproto.JobBindAddress && res.OK {
+			if _, err := tx.Exec(ctx, `UPDATE domain_controllers SET samba_bound = true WHERE id = $1`, c.ID); err != nil {
+				return fmt.Errorf("mark samba bound: %w", err)
+			}
 		}
 		if kind != dcproto.JobProvision && kind != dcproto.JobJoin {
 			return nil

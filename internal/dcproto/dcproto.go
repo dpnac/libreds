@@ -23,6 +23,9 @@ const (
 	JobSysvolSource = "sysvol_source"
 	// JobSysvolTarget makes a replica pull SYSVOL from the primary.
 	JobSysvolTarget = "sysvol_target"
+	// JobBindAddress limits an installed controller's Samba to its
+	// declared address (controllers installed before it was the default).
+	JobBindAddress = "bind_address"
 )
 
 // EnrollRequest is sent once, with the token shown in the console.
@@ -67,6 +70,13 @@ type ProvisionPayload struct {
 	Hostname      string `json:"hostname"`
 	Address       string `json:"address"`
 	AdminPassword string `json:"admin_password"`
+}
+
+// BindPayload is the payload of JobBindAddress.
+type BindPayload struct {
+	Address   string `json:"address"`
+	Hostname  string `json:"hostname"`
+	DNSDomain string `json:"dns_domain"`
 }
 
 // JoinPayload is the payload of JobJoin.

@@ -289,8 +289,12 @@ func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayloa
 	if fwd != "" {
 		args = append(args, "--option=dns forwarder = "+fwd)
 	}
+	args = append(args, bindOptions(p.Address)...)
 	if _, err := a.run(ctx, l, nil, "samba-tool", args...); err != nil {
 		return "", fmt.Errorf("samba-tool domain provision : %w", err)
+	}
+	if _, err := a.ensureDropIn(ctx, l, p.Address); err != nil {
+		return "", err
 	}
 	if err := a.installKrb5(l); err != nil {
 		return "", err
@@ -363,9 +367,13 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 	if fwd != "" {
 		args = append(args, "--option=dns forwarder = "+fwd)
 	}
+	args = append(args, bindOptions(p.Address)...)
 	// The password goes through the environment, not the command line.
 	if _, err := a.run(ctx, l, []string{"PASSWD=" + p.Password}, "samba-tool", args...); err != nil {
 		return "", fmt.Errorf("samba-tool domain join : %w", err)
+	}
+	if _, err := a.ensureDropIn(ctx, l, p.Address); err != nil {
+		return "", err
 	}
 	if err := a.startSamba(ctx, l); err != nil {
 		return "", err

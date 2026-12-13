@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -30,8 +31,13 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp := map[string]any{"required": n == 0}
 	if n == 0 {
-		// Prefills the wizard: this machine as the primary controller.
-		resp["host"] = localHost()
+		// Prefills the wizard: this machine as the controller, at the
+		// address the console was reached with if it is one of its own.
+		reached := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			reached = h
+		}
+		resp["host"] = localHost().preferAddresses(strings.Trim(reached, "[]"))
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil

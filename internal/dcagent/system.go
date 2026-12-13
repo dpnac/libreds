@@ -27,6 +27,7 @@ type Paths struct {
 	Hosts       string // /etc/hosts
 	ChronyConfD string // /etc/chrony/conf.d
 	NTPSignd    string // /var/lib/samba/ntp_signd
+	SystemdDir  string // /etc/systemd/system
 }
 
 // DefaultPaths are the Debian locations.
@@ -41,6 +42,7 @@ func DefaultPaths() Paths {
 		Hosts:       "/etc/hosts",
 		ChronyConfD: "/etc/chrony/conf.d",
 		NTPSignd:    "/var/lib/samba/ntp_signd",
+		SystemdDir:  "/etc/systemd/system",
 	}
 }
 

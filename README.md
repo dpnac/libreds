@@ -41,6 +41,12 @@ d'administrateur, son mot de passe et un code de double authentification. Le ré
 tout seul ; sa console relaie l'API vers celle du principal (mêmes données, mêmes modifications) et
 indique « serveur principal injoignable » quand celui-ci ne répond pas.
 
+Samba n'est servi que sur l'adresse déclarée pour chaque contrôleur (plus la boucle locale) : choisissez
+une adresse privée (réseau local, VPN, NetBird). Au démarrage, Samba attend que cette adresse soit
+présente (interface NetBird lancée après lui, par exemple). Les contrôleurs installés avant la 0.1.0-rc6
+sont mis à jour par le compagnon dès sa mise à jour, et les enregistrements DNS de leurs autres adresses
+sont supprimés.
+
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
 À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP

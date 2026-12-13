@@ -101,7 +101,7 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 		SambaPriv: filepath.Join(root, "var/lib/samba/private"), Sysvol: filepath.Join(root, "var/lib/samba/sysvol"),
 		Krb5Conf: filepath.Join(root, "etc/krb5.conf"), ResolvConf: filepath.Join(root, "etc/resolv.conf"),
 		Hosts: filepath.Join(root, "etc/hosts"), ChronyConfD: filepath.Join(root, "etc/chrony/conf.d"),
-		NTPSignd: filepath.Join(root, "var/lib/samba/ntp_signd"),
+		NTPSignd: filepath.Join(root, "var/lib/samba/ntp_signd"), SystemdDir: filepath.Join(root, "etc/systemd/system"),
 	}
 	must(t, os.MkdirAll(filepath.Join(root, "etc/samba"), 0o755))
 	must(t, os.WriteFile(p.Hosts, []byte("127.0.0.1\tlocalhost\n127.0.1.1\t"+hostname+".entreprise.lan "+hostname+"\n"), 0o644))
@@ -116,6 +116,7 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 	a := &Agent{
 		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port,
+		addresses: func() []string { return []string{"203.0.113.7", "127.0.0.1", "2001:db8::7"} },
 	}
 	return a, f
 }

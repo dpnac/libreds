@@ -259,4 +259,47 @@ func TestInstallAgainstSamba(t *testing.T) {
 	if len(sp.Replicas) != 1 || sp.Replicas[0] != "10.0.0.11" || sp.Secret == "" || sp.Secret != tp.Secret || tp.PrimaryAddress != addr {
 		t.Fatalf("sysvol payloads = %+v / %+v", sp, tp)
 	}
+
+	// Active controllers get their Samba limited to their address, once.
+	bindJob := func(id string) (Controller, *dcproto.Job) {
+		t.Helper()
+		c, err := s.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.Poll(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, j
+	}
+	dc1, job = bindJob(dc1.ID)
+	var bp dcproto.BindPayload
+	if job == nil || job.Kind != dcproto.JobBindAddress || json.Unmarshal(job.Payload, &bp) != nil ||
+		bp.Address != addr || bp.Hostname != "dc1" || bp.DNSDomain != "entreprise.lan" {
+		t.Fatalf("bind job = %+v (%+v)", job, bp)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if dc1, job = bindJob(dc1.ID); job != nil || !dc1.sambaBound || dc1.Status != StatusActive {
+		t.Fatalf("after bind: job %+v, controller %+v", job, dc1)
+	}
+	// A failure (older companion) is retried an hour later, not at once.
+	dc2, job = bindJob(dc2.ID)
+	if job == nil || job.Kind != dcproto.JobBindAddress {
+		t.Fatalf("dc2 bind job = %+v", job)
+	}
+	if err := s.Result(ctx, dc2, job.ID, dcproto.JobResult{Error: "type de tâche inconnu"}); err != nil {
+		t.Fatal(err)
+	}
+	if dc2, job = bindJob(dc2.ID); job != nil || dc2.sambaBound || dc2.Status != StatusActive {
+		t.Fatalf("after a failed bind: job %+v, controller %+v", job, dc2)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE dc_jobs SET created_at = now() - interval '2 hours' WHERE kind = 'bind_address'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, job = bindJob(dc2.ID); job == nil || job.Kind != dcproto.JobBindAddress {
+		t.Fatalf("bind not retried: %+v", job)
+	}
 }

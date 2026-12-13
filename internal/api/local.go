@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dpnac/libreds/internal/dcproto"
@@ -31,6 +33,44 @@ func localHost() hostInfo {
 			}
 		}
 	}
+	return h
+}
+
+// cgnat is the shared address space overlay networks use (NetBird,
+// Tailscale): private in practice.
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
+// addressRank orders a controller's candidate addresses: the private one
+// the administrator reached the console with, then private ones (LAN,
+// VPN, overlay), then public ones, IPv4 before IPv6. The directory should not
+// be served on a public address.
+func addressRank(a, reached string) int {
+	ip, err := netip.ParseAddr(a)
+	if err != nil {
+		return 9
+	}
+	private := ip.IsPrivate() || cgnat.Contains(ip)
+	r := 3
+	switch {
+	case a == reached && private:
+		return 0
+	case private:
+		r = 1
+	}
+	if ip.Is6() {
+		r++
+	}
+	return r
+}
+
+// preferAddresses sorts h.Addresses by addressRank.
+func (h hostInfo) preferAddresses(reached string) hostInfo {
+	if ip, err := netip.ParseAddr(reached); err == nil {
+		reached = ip.Unmap().String()
+	}
+	slices.SortStableFunc(h.Addresses, func(x, y string) int {
+		return addressRank(x, reached) - addressRank(y, reached)
+	})
 	return h
 }
 

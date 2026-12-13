@@ -170,3 +170,22 @@ func TestReplicaJoin(t *testing.T) {
 	primary.srv.Close()
 	rc.expectErr(502, "primary_unreachable", "GET", "/controllers", nil)
 }
+
+func TestPreferAddresses(t *testing.T) {
+	h := hostInfo{Addresses: []string{"31.70.153.19", "2001:db8::5", "fd00::5", "100.80.1.6", "10.199.1.6", "192.168.1.5"}}
+	got := strings.Join(h.preferAddresses("").Addresses, " ")
+	if want := "100.80.1.6 10.199.1.6 192.168.1.5 fd00::5 31.70.153.19 2001:db8::5"; got != want {
+		t.Errorf("private first = %s, want %s", got, want)
+	}
+	h = hostInfo{Addresses: []string{"31.70.153.19", "100.80.1.6", "10.199.1.6"}}
+	if got := h.preferAddresses("10.199.1.6").Addresses[0]; got != "10.199.1.6" {
+		t.Errorf("reached address first = %s", got)
+	}
+	// Reached through a name or the public address: private first.
+	if got := (hostInfo{Addresses: []string{"31.70.153.19", "10.199.1.6"}}).preferAddresses("libreds.entreprise.lan").Addresses[0]; got != "10.199.1.6" {
+		t.Errorf("by name = %s", got)
+	}
+	if got := (hostInfo{Addresses: []string{"31.70.153.19", "10.199.1.6"}}).preferAddresses("31.70.153.19").Addresses[0]; got != "10.199.1.6" {
+		t.Errorf("reached by the public address = %s", got)
+	}
+}

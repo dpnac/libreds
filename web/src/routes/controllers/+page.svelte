@@ -33,7 +33,8 @@
 		provision: 'Création du domaine',
 		join: 'Jonction au domaine',
 		sysvol_source: 'Partage SYSVOL (rsync)',
-		sysvol_target: 'Synchronisation SYSVOL'
+		sysvol_target: 'Synchronisation SYSVOL',
+		bind_address: 'Samba limité à l’adresse du contrôleur'
 	};
 	const jobStatus: Record<ControllerJob['status'], [string, string]> = {
 		pending: ['En attente', ''],

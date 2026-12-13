@@ -431,7 +431,10 @@
 						<datalist id="host-ips">{#each host.addresses as a (a)}<option value={a}></option>{/each}</datalist>
 					</label>
 				</div>
-				<div class="hint">Si ce réplica est déjà prévu sur le principal sous ce nom, il est repris ; sinon il y est ajouté.</div>
+				<div class="hint">
+					Si ce réplica est déjà prévu sur le principal sous ce nom, il est repris ; sinon il y est ajouté. Le domaine n'est servi que sur cette
+					adresse : choisissez l'adresse privée (réseau local, VPN, NetBird), jamais une adresse publique.
+				</div>
 			{:else}
 				<div>
 					<h1>Serveur rattaché</h1>
@@ -477,6 +480,10 @@
 					<input class="inp" bind:value={ip1} placeholder="192.168.1.10" spellcheck="false" list="host-ips" />
 					<datalist id="host-ips">{#each host.addresses as a (a)}<option value={a}></option>{/each}</datalist>
 				</label>
+			</div>
+			<div class="hint">
+				Le domaine (annuaire, DNS, Kerberos) n'est servi que sur cette adresse : choisissez l'adresse privée (réseau local, VPN, NetBird) par
+				laquelle les postes joignent ce serveur, jamais une adresse publique.
 			</div>
 			{#if local}
 				<div class="alert info">

@@ -109,7 +109,7 @@ export interface SystemInfo {
 
 export interface ControllerJob {
 	id: number;
-	kind: 'provision' | 'join' | 'sysvol_source' | 'sysvol_target' | string;
+	kind: 'provision' | 'join' | 'sysvol_source' | 'sysvol_target' | 'bind_address' | string;
 	status: 'pending' | 'running' | 'done' | 'failed';
 	output: string;
 	error?: string;

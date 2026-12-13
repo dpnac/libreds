@@ -51,6 +51,7 @@ type Agent struct {
 
 	runner    Runner
 	hostname  func() (string, error)
+	addresses func() []string
 	ldapsPort string
 	client    *http.Client
 	state     State
@@ -61,7 +62,7 @@ type Agent struct {
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, ldapsPort: "636"}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, ldapsPort: "636"}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }
@@ -419,6 +420,11 @@ func (a *Agent) runJob(ctx context.Context, job dcproto.Job) (res dcproto.JobRes
 		if err = json.Unmarshal(job.Payload, &p); err == nil {
 			l.secrets = append(l.secrets, p.Secret)
 			err = a.sysvolTarget(jctx, l, p)
+		}
+	case dcproto.JobBindAddress:
+		var p dcproto.BindPayload
+		if err = json.Unmarshal(job.Payload, &p); err == nil {
+			err = a.bindAddress(jctx, l, p)
 		}
 	default:
 		err = fmt.Errorf("type de tâche inconnu : %s (mettez libreds-dc à jour)", job.Kind)
