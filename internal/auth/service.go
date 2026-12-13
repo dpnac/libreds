@@ -16,6 +16,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/secretbox"
 )
 
@@ -454,7 +455,14 @@ WHERE id = $1 AND NOT totp_enabled`, acc.ID, sealed)
 	if tag.RowsAffected() == 0 {
 		return TOTPEnrollment{}, ErrTOTPEnabled
 	}
-	return TOTPEnrollment{Secret: EncodeTOTPSecret(secret), URI: TOTPURI(TOTPIssuer, acc.Username, secret)}, nil
+	issuer, label := TOTPIssuer, acc.Username
+	switch o, err := org.Get(ctx, s.pool); {
+	case err == nil:
+		issuer, label = o.Name, acc.Username+"@"+o.ADDomain
+	case !errors.Is(err, org.ErrNotConfigured):
+		return TOTPEnrollment{}, err //nolint:wrapcheck // already wrapped.
+	}
+	return TOTPEnrollment{Secret: EncodeTOTPSecret(secret), URI: TOTPURI(issuer, label, secret)}, nil
 }
 
 // ConfirmTOTP verifies the first code from the authenticator, enables

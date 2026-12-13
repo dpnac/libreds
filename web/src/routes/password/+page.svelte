@@ -43,7 +43,7 @@
 		<label class="field">Mot de passe provisoire<input class="inp" type="password" bind:value={current} autocomplete="current-password" required /></label>
 		<label class="field">Nouveau mot de passe<input class="inp" type="password" bind:value={password} autocomplete="new-password" required /></label>
 		<label class="field">Confirmation<input class="inp" type="password" bind:value={confirm} autocomplete="new-password" required /></label>
-		<PasswordChecks {password} {username} />
+		<PasswordChecks {password} {username} {confirm} />
 		{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 		<button type="submit" class="btnp" disabled={!valid || busy}>Enregistrer</button>
 	</form>

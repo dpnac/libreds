@@ -127,6 +127,7 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/health", access: public, handler: s.health},
 		{method: "GET", path: "/setup", access: public, handler: s.setupStatus},
 		{method: "POST", path: "/setup", access: public, limited: true, handler: s.setup},
+		{method: "POST", path: "/setup/token", access: public, limited: true, handler: s.checkSetupToken},
 
 		{method: "POST", path: "/auth/login", access: public, limited: true, handler: s.login},
 		{method: "GET", path: "/auth/session", access: partial, stages: allStages, handler: s.session},

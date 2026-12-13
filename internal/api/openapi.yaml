@@ -61,11 +61,42 @@ paths:
     post:
       tags: [setup]
       operationId: setup
-      summary: Create the first administrator (global admin)
+      summary: Initialise the instance (setup wizard)
       description: |
+        Stores the organisation and its planned domain controllers and
+        creates the first administrator (global admin), in one transaction.
         Requires the one-time token stored in `<data_dir>/setup-token`
         (`sudo libreds setup-token`). Refused once any account exists.
-        Rate limited per client IP.
+        The controllers stay `planned` until the directory connector
+        provisions them. Rate limited per client IP. Audited as
+        `setup.organization` and `setup.first_admin`; a rejected token as
+        `setup.token` (failure).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetupRequest" }
+      responses:
+        "201":
+          description: Instance initialised; the administrator account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /setup/token:
+    post:
+      tags: [setup]
+      operationId: checkSetupToken
+      summary: Check the setup token before the wizard goes on
+      description: |
+        Lets the wizard report a wrong token at its first step. Changes
+        nothing. Rate limited per client IP; a rejected token is audited as
+        `setup.token` (failure).
       security: []
       requestBody:
         required: true
@@ -73,23 +104,14 @@ paths:
           application/json:
             schema:
               type: object
-              required: [token, username, password]
+              required: [token]
               additionalProperties: false
               properties:
                 token: { type: string }
-                username: { $ref: "#/components/schemas/Username" }
-                display_name: { type: string }
-                email: { type: string, format: email }
-                password: { type: string, format: password }
       responses:
-        "201":
-          description: Administrator created
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Account" }
+        "204": { description: The token is valid }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
   /auth/login:
@@ -567,7 +589,9 @@ components:
           type: string
           description: |
             Stable error code, e.g. unauthorized, forbidden, stage_required,
-            invalid_credentials, invalid_code, password_policy,
+            invalid_credentials, invalid_code, password_policy (details.problems:
+            too_short, too_long, no_upper, no_lower, no_digit, no_special,
+            contains_username), invalid_setup_token,
             validation_failed, rate_limited, not_found, setup_done,
             privilege_escalation, last_global_admin.
         message: { type: string }
@@ -601,6 +625,61 @@ components:
       type: string
       pattern: "^[a-z0-9][a-z0-9._-]{1,62}$"
 
+    SetupRequest:
+      type: object
+      required: [token, organization, controllers, admin]
+      additionalProperties: false
+      properties:
+        token: { type: string }
+        organization:
+          type: object
+          required: [name, ad_domain, mail_domain]
+          additionalProperties: false
+          properties:
+            name: { type: string, maxLength: 128 }
+            ad_domain: { type: string, example: entreprise.lan }
+            mail_domain: { type: string, example: entreprise.fr, description: Public mail domain, also an UPN suffix }
+            login_format: { $ref: "#/components/schemas/LoginFormat" }
+        controllers:
+          type: array
+          description: Exactly one primary controller and at most one replica.
+          items: { $ref: "#/components/schemas/DomainControllerInput" }
+        admin:
+          type: object
+          required: [given_name, family_name, username, password]
+          additionalProperties: false
+          properties:
+            given_name: { type: string }
+            family_name: { type: string }
+            username: { $ref: "#/components/schemas/Username" }
+            password: { type: string, format: password }
+
+    LoginFormat:
+      type: string
+      enum: [p.nom, pnom, prenom.nom, prenom_nom, prenom-nom, prenom, nom.prenom, nom.p, nomp]
+      default: p.nom
+
+    DomainControllerInput:
+      type: object
+      required: [role, hostname, address]
+      additionalProperties: false
+      properties:
+        role: { type: string, enum: [primary, replica] }
+        hostname: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+        address: { type: string, description: IPv4 or IPv6 unicast address }
+
+    Organization:
+      type: object
+      required: [name, ad_domain, mail_domain, netbios_name, realm, login_format, updated_at]
+      properties:
+        name: { type: string }
+        ad_domain: { type: string }
+        mail_domain: { type: string }
+        netbios_name: { type: string }
+        realm: { type: string }
+        login_format: { $ref: "#/components/schemas/LoginFormat" }
+        updated_at: { type: string, format: date-time }
+
     Account:
       type: object
       required: [id, username, display_name, email, source, totp_enabled, must_change_password, disabled, created_at, roles]
@@ -608,6 +687,8 @@ components:
         id: { type: string, format: uuid }
         username: { $ref: "#/components/schemas/Username" }
         display_name: { type: string }
+        given_name: { type: string }
+        family_name: { type: string }
         email: { type: string }
         source: { type: string, enum: [local] }
         totp_enabled: { type: boolean }
@@ -628,6 +709,7 @@ components:
         account: { $ref: "#/components/schemas/Account" }
         permissions: { type: array, items: { type: string } }
         recovery_codes_remaining: { type: integer }
+        organization: { $ref: "#/components/schemas/Organization" }
 
     Role:
       type: object

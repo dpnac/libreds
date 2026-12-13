@@ -1,4 +1,5 @@
 // Thin client for the LibreDS REST API (see /api/openapi.yaml).
+import type { Organization } from './org';
 
 export class ApiError extends Error {
 	constructor(
@@ -38,6 +39,8 @@ export interface Account {
 	id: string;
 	username: string;
 	display_name: string;
+	given_name: string;
+	family_name: string;
 	email: string;
 	source: string;
 	totp_enabled: boolean;
@@ -56,6 +59,7 @@ export interface Session {
 	account: Account;
 	permissions: string[];
 	recovery_codes_remaining?: number;
+	organization?: Organization;
 }
 
 export interface Role {

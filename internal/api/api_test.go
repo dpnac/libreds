@@ -10,11 +10,13 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -152,6 +154,21 @@ func (c *client) enroll() ([]byte, []string) {
 	return secret, codes
 }
 
+// setupBody is a valid setup wizard request (fictitious organisation).
+func setupBody(token, username, password string) map[string]any {
+	return map[string]any{
+		"token": token,
+		"organization": map[string]any{
+			"name": "Entreprise", "ad_domain": "entreprise.lan", "mail_domain": "entreprise.fr", "login_format": "p.nom",
+		},
+		"controllers": []map[string]any{
+			{"role": "primary", "hostname": "dc1", "address": "10.0.0.10"},
+			{"role": "replica", "hostname": "dc2", "address": "10.0.0.11"},
+		},
+		"admin": map[string]any{"given_name": "Jean", "family_name": "Dupont", "username": username, "password": password},
+	}
+}
+
 func (e *testEnv) setupAdmin() *client {
 	e.t.Helper()
 	tok, err := auth.EnsureSetupToken(e.dataDir)
@@ -159,7 +176,7 @@ func (e *testEnv) setupAdmin() *client {
 		e.t.Fatal(err)
 	}
 	c := e.client()
-	c.must(201, "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "password": adminPass})
+	c.must(201, "POST", "/setup", setupBody(tok, adminUser, adminPass))
 	return c
 }
 
@@ -174,14 +191,14 @@ func TestSignInFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.expectErr(403, "invalid_setup_token", "POST", "/setup", map[string]string{"token": "wrong", "username": adminUser, "password": adminPass})
-	c.expectErr(422, "password_policy", "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "password": "short1"})
-	c.expectErr(422, "validation_failed", "POST", "/setup", map[string]string{"token": tok, "username": "Bad Name!", "password": adminPass})
-	acc := c.must(201, "POST", "/setup", map[string]string{"token": tok, "username": adminUser, "display_name": "Administrateur", "password": adminPass})
+	c.expectErr(403, "invalid_setup_token", "POST", "/setup", setupBody("wrong", adminUser, adminPass))
+	c.expectErr(422, "password_policy", "POST", "/setup", setupBody(tok, adminUser, "short1"))
+	c.expectErr(422, "validation_failed", "POST", "/setup", setupBody(tok, "Bad Name!", adminPass))
+	acc := c.must(201, "POST", "/setup", setupBody(tok, adminUser, adminPass))
 	if roles := acc["roles"].([]any); len(roles) != 1 || roles[0] != rbac.GlobalAdmin {
 		t.Fatalf("first admin roles = %v", roles)
 	}
-	c.expectErr(409, "setup_done", "POST", "/setup", map[string]string{"token": tok, "username": "other", "password": adminPass})
+	c.expectErr(409, "setup_done", "POST", "/setup", setupBody(tok, "other", adminPass))
 
 	// Password stage.
 	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
@@ -365,5 +382,87 @@ func TestRequestHardening(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") == "" || res.Header.Get("X-Frame-Options") != "DENY" {
 		t.Fatalf("console fallback: %d %v", res.StatusCode, res.Header)
+	}
+}
+
+func TestSetupWizard(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.client()
+	tok, err := auth.EnsureSetupToken(env.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Token check at the first step: a wrong token is refused and audited.
+	c.expectErr(403, "invalid_setup_token", "POST", "/setup/token", map[string]string{"token": "wrong"})
+	c.must(204, "POST", "/setup/token", map[string]string{"token": " " + tok + " "})
+
+	// Field validation, before anything is stored.
+	bad := func(edit func(b map[string]any)) map[string]any {
+		b := setupBody(tok, adminUser, adminPass)
+		edit(b)
+		return b
+	}
+	cases := map[string]map[string]any{
+		"organization.ad_domain": bad(func(b map[string]any) { b["organization"].(map[string]any)["ad_domain"] = "localhost" }),
+		"organization.login_format": bad(func(b map[string]any) {
+			b["organization"].(map[string]any)["login_format"] = "nope"
+		}),
+		"controllers[1].address": bad(func(b map[string]any) {
+			b["controllers"].([]map[string]any)[1]["address"] = "10.0.0.10"
+		}),
+		"controllers[0].hostname": bad(func(b map[string]any) {
+			b["controllers"].([]map[string]any)[0]["hostname"] = "DC_1"
+		}),
+		"controllers": bad(func(b map[string]any) { b["controllers"] = []map[string]any{} }),
+	}
+	for field, body := range cases {
+		r := c.do("POST", "/setup", body)
+		if r.status != 422 || r.errCode() != "validation_failed" {
+			t.Fatalf("%s: status %d %s", field, r.status, r.body)
+		}
+		e, _ := r.body["error"].(map[string]any)
+		d, _ := e["details"].(map[string]any)
+		if f, _ := d["fields"].(map[string]any); f[field] == nil {
+			t.Fatalf("%s: field not reported: %v", field, r.body)
+		}
+	}
+	if b := c.must(200, "GET", "/setup", nil); b["required"] != true {
+		t.Fatal("a rejected setup must not initialise the instance")
+	}
+
+	acc := c.must(201, "POST", "/setup", setupBody(tok, "j.dupont", adminPass))
+	if acc["given_name"] != "Jean" || acc["family_name"] != "Dupont" || acc["display_name"] != "Jean Dupont" || acc["email"] != "jean.dupont@entreprise.fr" {
+		t.Fatalf("account = %v", acc)
+	}
+	c.expectErr(409, "setup_done", "POST", "/setup/token", map[string]string{"token": tok})
+
+	// The session carries the organisation; the TOTP label uses it.
+	c.must(200, "POST", "/auth/login", map[string]string{"username": "j.dupont", "password": adminPass})
+	sess := c.must(200, "GET", "/auth/session", nil)
+	o, _ := sess["organization"].(map[string]any)
+	if o["name"] != "Entreprise" || o["realm"] != "ENTREPRISE.LAN" || o["netbios_name"] != "ENTREPRISE" || o["login_format"] != "p.nom" {
+		t.Fatalf("organization = %v", sess["organization"])
+	}
+	enr := c.must(200, "POST", "/me/totp", nil)
+	if uri := enr["otpauth_uri"].(string); !strings.HasPrefix(uri, "otpauth://totp/Entreprise:j.dupont@entreprise.lan?") {
+		t.Fatalf("otpauth uri = %s", uri)
+	}
+
+	// Stored controllers and audit trail.
+	ctx := context.Background()
+	dcs, err := org.Controllers(ctx, env.server.pool)
+	if err != nil || len(dcs) != 2 || dcs[0].Role != "primary" || dcs[0].Hostname != "dc1" || dcs[1].Address != "10.0.0.11" || dcs[1].Status != "planned" {
+		t.Fatalf("controllers = %v, %v", dcs, err)
+	}
+	var orgEvents, tokenFailures int
+	if err := env.server.pool.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE action = 'setup.organization' AND actor_name = 'j.dupont'),
+       count(*) FILTER (WHERE action = 'setup.token' AND outcome = 'failure')
+FROM audit_events`).Scan(&orgEvents, &tokenFailures); err != nil {
+		t.Fatal(err)
+	}
+	if orgEvents != 1 || tokenFailures != 1 {
+		t.Fatalf("audit: setup.organization = %d, setup.token failures = %d", orgEvents, tokenFailures)
 	}
 }

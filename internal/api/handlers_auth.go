@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 )
 
@@ -30,11 +32,60 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) error {
 }
 
 type setupRequest struct {
-	Token       string `json:"token"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	Email       string `json:"email"`
-	Password    string `json:"password"`
+	Token        string                  `json:"token"`
+	Organization setupOrganization       `json:"organization"`
+	Controllers  []setupDomainController `json:"controllers"`
+	Admin        setupAdmin              `json:"admin"`
+}
+
+type setupOrganization struct {
+	Name        string `json:"name"`
+	ADDomain    string `json:"ad_domain"`
+	MailDomain  string `json:"mail_domain"`
+	LoginFormat string `json:"login_format"`
+}
+
+type setupDomainController struct {
+	Role     string `json:"role"`
+	Hostname string `json:"hostname"`
+	Address  string `json:"address"`
+}
+
+type setupAdmin struct {
+	GivenName  string `json:"given_name"`
+	FamilyName string `json:"family_name"`
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+}
+
+// setupTokenError maps setup token failures, auditing rejected tokens.
+func (s *Server) setupTokenError(r *http.Request, err error) error {
+	switch {
+	case errors.Is(err, auth.ErrSetupDone):
+		return errorf(http.StatusConflict, "setup_done", "setup has already been completed")
+	case errors.Is(err, auth.ErrSetupTokenInvalid):
+		if aerr := audit.Record(r.Context(), s.pool, audit.Entry{
+			Action: "setup.token", Outcome: audit.Failure, Details: map[string]string{"reason": "invalid_token"},
+		}); aerr != nil {
+			return aerr //nolint:wrapcheck // already wrapped.
+		}
+		return errorf(http.StatusForbidden, "invalid_setup_token", "the setup token is invalid")
+	}
+	return err
+}
+
+func (s *Server) checkSetupToken(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Token string `json:"token"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	if err := s.auth.CheckSetupToken(r.Context(), s.cfg.DataDir, req.Token); err != nil {
+		return s.setupTokenError(r, err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
@@ -42,19 +93,30 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
+	dcs := make([]org.DomainController, len(req.Controllers))
+	for i, dc := range req.Controllers {
+		dcs[i] = org.DomainController{Role: dc.Role, Hostname: dc.Hostname, Address: dc.Address}
+	}
 	acc, err := s.auth.Setup(r.Context(), s.cfg.DataDir, auth.SetupRequest{
-		Token: req.Token, Username: req.Username, DisplayName: req.DisplayName,
-		Email: req.Email, Password: req.Password,
+		Token: req.Token,
+		Organization: org.Organization{
+			Name: req.Organization.Name, ADDomain: req.Organization.ADDomain,
+			MailDomain: req.Organization.MailDomain, LoginFormat: req.Organization.LoginFormat,
+		},
+		Controllers: dcs,
+		Username:    req.Admin.Username, GivenName: req.Admin.GivenName, FamilyName: req.Admin.FamilyName,
+		Password: req.Admin.Password,
 	})
+	var fe org.FieldErrors
 	switch {
-	case errors.Is(err, auth.ErrSetupDone):
-		return errorf(http.StatusConflict, "setup_done", "setup has already been completed")
-	case errors.Is(err, auth.ErrSetupTokenInvalid):
-		return errorf(http.StatusForbidden, "invalid_setup_token", "the setup token is invalid")
+	case errors.Is(err, auth.ErrSetupDone), errors.Is(err, auth.ErrSetupTokenInvalid):
+		return s.setupTokenError(r, err)
+	case errors.As(err, &fe):
+		return fieldErrors(fe).err()
 	case err != nil:
 		return accountError(err)
 	}
-	s.log.Info("first administrator created", "username", acc.Username)
+	s.log.Info("instance initialised", "organization", req.Organization.Name, "username", acc.Username)
 	writeJSON(w, http.StatusCreated, acc)
 	return nil
 }
@@ -120,6 +182,7 @@ type sessionResponse struct {
 	Account                auth.Account      `json:"account"`
 	Permissions            []rbac.Permission `json:"permissions"`
 	RecoveryCodesRemaining *int              `json:"recovery_codes_remaining,omitempty"`
+	Organization           *org.Organization `json:"organization,omitempty"`
 }
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) error {
@@ -128,6 +191,12 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) error {
 		Stage: p.session.Stage, ExpiresAt: p.session.ExpiresAt,
 		IdleTimeoutSeconds: int(s.auth.Config().IdleTimeout.Seconds()),
 		Account:            p.account, Permissions: []rbac.Permission{},
+	}
+	switch o, err := org.Get(r.Context(), s.pool); {
+	case err == nil:
+		resp.Organization = &o
+	case !errors.Is(err, org.ErrNotConfigured):
+		return err //nolint:wrapcheck // already wrapped.
 	}
 	if p.session.Stage == auth.StageFull {
 		resp.Permissions = p.perms.List()

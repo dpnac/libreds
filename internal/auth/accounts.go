@@ -20,6 +20,8 @@ type Account struct {
 	ID                 string     `json:"id"`
 	Username           string     `json:"username"`
 	DisplayName        string     `json:"display_name"`
+	GivenName          string     `json:"given_name"`
+	FamilyName         string     `json:"family_name"`
 	Email              string     `json:"email"`
 	Source             string     `json:"source"`
 	TOTPEnabled        bool       `json:"totp_enabled"`
@@ -36,6 +38,8 @@ func (a Account) AuditView() map[string]any {
 	return map[string]any{
 		"username":             a.Username,
 		"display_name":         a.DisplayName,
+		"given_name":           a.GivenName,
+		"family_name":          a.FamilyName,
 		"email":                a.Email,
 		"totp_enabled":         a.TOTPEnabled,
 		"must_change_password": a.MustChangePassword,
@@ -73,18 +77,20 @@ func NormalizeUsername(u string) string { return strings.ToLower(strings.TrimSpa
 type NewAccount struct {
 	Username           string
 	DisplayName        string
+	GivenName          string
+	FamilyName         string
 	Email              string
 	Password           string
 	MustChangePassword bool
 }
 
-const accountColumns = `a.id, a.username, a.display_name, a.email, a.source, a.totp_enabled,
+const accountColumns = `a.id, a.username, a.display_name, a.given_name, a.family_name, a.email, a.source, a.totp_enabled,
     a.must_change_password, a.disabled, a.locked_until, a.last_login_at, a.created_at,
     coalesce((SELECT array_agg(role_id ORDER BY role_id) FROM role_assignments ra WHERE ra.account_id = a.id), '{}')`
 
 func scanAccount(row pgx.Row) (Account, error) {
 	var a Account
-	err := row.Scan(&a.ID, &a.Username, &a.DisplayName, &a.Email, &a.Source, &a.TOTPEnabled,
+	err := row.Scan(&a.ID, &a.Username, &a.DisplayName, &a.GivenName, &a.FamilyName, &a.Email, &a.Source, &a.TOTPEnabled,
 		&a.MustChangePassword, &a.Disabled, &a.LockedUntil, &a.LastLoginAt, &a.CreatedAt, &a.Roles)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Account{}, ErrNotFound
@@ -100,6 +106,11 @@ func CreateAccount(ctx context.Context, q db.Querier, n NewAccount, minPasswordL
 	n.Username = NormalizeUsername(n.Username)
 	n.Email = strings.TrimSpace(n.Email)
 	n.DisplayName = strings.TrimSpace(n.DisplayName)
+	n.GivenName = strings.TrimSpace(n.GivenName)
+	n.FamilyName = strings.TrimSpace(n.FamilyName)
+	if n.DisplayName == "" {
+		n.DisplayName = strings.TrimSpace(n.GivenName + " " + n.FamilyName)
+	}
 	if !usernameRe.MatchString(n.Username) {
 		return Account{}, ErrInvalidUsername
 	}
@@ -115,9 +126,9 @@ func CreateAccount(ctx context.Context, q db.Querier, n NewAccount, minPasswordL
 	}
 	var id string
 	err = q.QueryRow(ctx, `
-INSERT INTO accounts (username, display_name, email, password_hash, must_change_password)
-VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		n.Username, n.DisplayName, n.Email, hash, n.MustChangePassword).Scan(&id)
+INSERT INTO accounts (username, display_name, given_name, family_name, email, password_hash, must_change_password)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		n.Username, n.DisplayName, n.GivenName, n.FamilyName, n.Email, hash, n.MustChangePassword).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {

@@ -71,7 +71,7 @@
 		<label class="field">Mot de passe actuel<input class="inp" type="password" bind:value={current} autocomplete="current-password" /></label>
 		<label class="field">Nouveau mot de passe<input class="inp" type="password" bind:value={password} autocomplete="new-password" /></label>
 		<label class="field">Confirmation<input class="inp" type="password" bind:value={confirm} autocomplete="new-password" /></label>
-		<PasswordChecks {password} username={account.username} />
+		<PasswordChecks {password} username={account.username} {confirm} />
 		{#if pwdMsg}<div class="alert {pwdMsg.ok ? 'ok' : 'error'}">{pwdMsg.text}</div>{/if}
 		<div><button type="submit" class="btnp" disabled={!valid}>Modifier le mot de passe</button></div>
 	</form>

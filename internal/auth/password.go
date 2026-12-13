@@ -90,8 +90,10 @@ type PasswordProblem string
 const (
 	PasswordTooShort    PasswordProblem = "too_short"
 	PasswordTooLong     PasswordProblem = "too_long"
-	PasswordNoLetter    PasswordProblem = "no_letter"
+	PasswordNoUpper     PasswordProblem = "no_upper"
+	PasswordNoLower     PasswordProblem = "no_lower"
 	PasswordNoDigit     PasswordProblem = "no_digit"
+	PasswordNoSpecial   PasswordProblem = "no_special"
 	PasswordHasUsername PasswordProblem = "contains_username"
 )
 
@@ -107,20 +109,30 @@ func CheckPassword(password, username string, minLength int) []PasswordProblem {
 	if len(password) > maxPasswordBytes {
 		probs = append(probs, PasswordTooLong)
 	}
-	var letter, digit bool
+	var upper, lower, digit, special bool
 	for _, r := range password {
 		switch {
-		case unicode.IsLetter(r):
-			letter = true
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsLower(r):
+			lower = true
 		case unicode.IsDigit(r):
 			digit = true
+		case !unicode.IsLetter(r):
+			special = true
 		}
 	}
-	if !letter {
-		probs = append(probs, PasswordNoLetter)
+	if !upper {
+		probs = append(probs, PasswordNoUpper)
+	}
+	if !lower {
+		probs = append(probs, PasswordNoLower)
 	}
 	if !digit {
 		probs = append(probs, PasswordNoDigit)
+	}
+	if !special {
+		probs = append(probs, PasswordNoSpecial)
 	}
 	if username != "" && len(username) >= 3 && strings.Contains(strings.ToLower(password), strings.ToLower(username)) {
 		probs = append(probs, PasswordHasUsername)
@@ -132,8 +144,10 @@ func CheckPassword(password, username string, minLength int) []PasswordProblem {
 // for one-time initial passwords shown to an administrator.
 func RandomPassword() string {
 	for {
-		// 26 base32 characters, 128 bits of entropy.
-		s := rand.Text()
+		// 26 base32 characters (128 bits of entropy), half lower-cased and
+		// split by a dash so that every character class is present.
+		t := rand.Text()
+		s := t[:13] + "-" + strings.ToLower(t[13:])
 		if len(CheckPassword(s, "", 12)) == 0 {
 			return s
 		}

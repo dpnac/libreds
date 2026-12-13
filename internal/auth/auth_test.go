@@ -53,12 +53,16 @@ func TestCheckPassword(t *testing.T) {
 		want                     []PasswordProblem
 	}{
 		{"ok", "Tr0ub4dor-and-more", "admin", nil},
-		{"short", "abc123", "", []PasswordProblem{PasswordTooShort}},
-		{"no digit", "only-letters-here", "", []PasswordProblem{PasswordNoDigit}},
-		{"no letter", "1234567890123", "", []PasswordProblem{PasswordNoLetter}},
-		{"username", "xx-jdoe-2024-yy", "jdoe", []PasswordProblem{PasswordHasUsername}},
-		{"too long", strings.Repeat("a1", 200), "", []PasswordProblem{PasswordTooLong}},
-		{"unicode length", "éééééééééé1é", "", nil},
+		{"short", "Ab-123", "", []PasswordProblem{PasswordTooShort}},
+		{"no upper", "tr0ub4dor-and-more", "", []PasswordProblem{PasswordNoUpper}},
+		{"no lower", "TR0UB4DOR-AND-MORE", "", []PasswordProblem{PasswordNoLower}},
+		{"no digit", "Only-letters-here", "", []PasswordProblem{PasswordNoDigit}},
+		{"no special", "Tr0ub4dorAndMore", "", []PasswordProblem{PasswordNoSpecial}},
+		{"only digits", "1234567890123", "", []PasswordProblem{PasswordNoUpper, PasswordNoLower, PasswordNoSpecial}},
+		{"username", "Xx-jdoe-2024-yy", "jdoe", []PasswordProblem{PasswordHasUsername}},
+		{"too long", strings.Repeat("Ab1-", 100), "", []PasswordProblem{PasswordTooLong}},
+		{"unicode", "Éléphant rosé 1", "", nil},
+		{"unicode length", "Éééééééééé1!", "", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

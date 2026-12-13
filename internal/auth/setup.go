@@ -15,6 +15,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 )
 
@@ -69,35 +70,54 @@ func RemoveSetupToken(dataDir string) error {
 	return nil
 }
 
-// SetupRequest creates the first administrator.
+// SetupRequest carries what the setup wizard collects: the organisation,
+// the planned domain controllers and the first administrator.
 type SetupRequest struct {
-	Token       string
-	Username    string
-	DisplayName string
-	Email       string
-	Password    string
+	Token        string
+	Organization org.Organization
+	Controllers  []org.DomainController
+	Username     string
+	GivenName    string
+	FamilyName   string
+	Password     string
 }
 
-// Setup creates the first administrator with the global administrator
-// role. It fails with ErrSetupDone once any account exists.
-func (s *Service) Setup(ctx context.Context, dataDir string, r SetupRequest) (Account, error) {
+// CheckSetupToken reports whether token is the current setup token. It
+// fails with ErrSetupDone once any account exists.
+func (s *Service) CheckSetupToken(ctx context.Context, dataDir, token string) error {
 	want, err := os.ReadFile(filepath.Join(dataDir, SetupTokenFile))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			// No token: either setup is done or the server never created one.
 			n, cerr := CountAccounts(ctx, s.pool)
 			if cerr == nil && n > 0 {
-				return Account{}, ErrSetupDone
+				return ErrSetupDone
 			}
-			return Account{}, ErrSetupTokenInvalid
+			return ErrSetupTokenInvalid
 		}
-		return Account{}, fmt.Errorf("read setup token: %w", err)
+		return fmt.Errorf("read setup token: %w", err)
 	}
-	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(string(want))), []byte(strings.TrimSpace(r.Token))) != 1 {
-		return Account{}, ErrSetupTokenInvalid
+	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(string(want))), []byte(strings.TrimSpace(token))) != 1 {
+		return ErrSetupTokenInvalid
+	}
+	return nil
+}
+
+// Setup stores the organisation and its planned controllers and creates
+// the first administrator with the global administrator role, in one
+// transaction. It fails with ErrSetupDone once any account exists.
+func (s *Service) Setup(ctx context.Context, dataDir string, r SetupRequest) (Account, error) {
+	if err := s.CheckSetupToken(ctx, dataDir, r.Token); err != nil {
+		return Account{}, err
+	}
+	o := r.Organization
+	o.Normalize()
+	dcs := org.NormalizeControllers(r.Controllers)
+	if err := org.Validate(o, dcs); err != nil {
+		return Account{}, err //nolint:wrapcheck // field errors are returned as is.
 	}
 	var acc Account
-	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		// Serialise concurrent setup attempts.
 		if _, err := tx.Exec(ctx, `LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return fmt.Errorf("lock accounts: %w", err)
@@ -109,8 +129,20 @@ func (s *Service) Setup(ctx context.Context, dataDir string, r SetupRequest) (Ac
 		if n > 0 {
 			return ErrSetupDone
 		}
+		// The organisation of an instance whose first account was created
+		// from the command line is replaced: no account can depend on it yet.
+		if _, err := tx.Exec(ctx, `DELETE FROM domain_controllers`); err != nil {
+			return fmt.Errorf("reset domain controllers: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM organization`); err != nil {
+			return fmt.Errorf("reset organization: %w", err)
+		}
+		if err := org.Create(ctx, tx, o, dcs); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
 		acc, err = CreateAccount(ctx, tx, NewAccount{
-			Username: r.Username, DisplayName: r.DisplayName, Email: r.Email, Password: r.Password,
+			Username: r.Username, GivenName: r.GivenName, FamilyName: r.FamilyName,
+			Email: org.MailAddress(r.GivenName, r.FamilyName, o.MailDomain), Password: r.Password,
 		}, s.cfg.MinPasswordLength)
 		if err != nil {
 			return err
@@ -120,6 +152,12 @@ func (s *Service) Setup(ctx context.Context, dataDir string, r SetupRequest) (Ac
 		}
 		acc.Roles = []string{rbac.GlobalAdmin}
 		actx := withAccountActor(ctx, acc.ID, acc.Username)
+		if err := audit.Record(actx, tx, audit.Entry{
+			Action: "setup.organization", TargetType: "organization", TargetName: o.Name,
+			After: map[string]any{"organization": o.AuditView(), "controllers": dcs},
+		}); err != nil {
+			return err
+		}
 		return audit.Record(actx, tx, audit.Entry{
 			Action: "setup.first_admin", TargetType: "account", TargetID: acc.ID, TargetName: acc.Username,
 			After: acc.AuditView(),

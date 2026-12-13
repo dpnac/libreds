@@ -39,7 +39,9 @@ export const actionLabels: Record<string, string> = {
 	'auth.mfa.enroll': 'Activation de la double authentification',
 	'auth.mfa.recovery_codes': 'Nouveaux codes de secours',
 	'auth.password.change': 'Changement de mot de passe',
+	'setup.organization': 'Initialisation de l’organisation',
 	'setup.first_admin': 'Création du premier administrateur',
+	'setup.token': 'Jeton d’initialisation',
 	'admin.create': 'Création d’un administrateur',
 	'admin.update': 'Modification d’un administrateur',
 	'admin.roles': 'Modification des rôles',
@@ -53,14 +55,18 @@ export const failureReasons: Record<string, string> = {
 	locked: 'compte verrouillé',
 	disabled: 'compte désactivé',
 	bad_totp: 'code TOTP incorrect',
-	bad_recovery_code: 'code de secours incorrect'
+	bad_recovery_code: 'code de secours incorrect',
+	invalid_token: 'jeton incorrect'
 };
 
+// Same order and wording as the reference mock-up.
 export const passwordRules = [
 	{ key: 'too_short', label: '12 caractères minimum' },
-	{ key: 'no_letter', label: 'Au moins une lettre' },
-	{ key: 'no_digit', label: 'Au moins un chiffre' },
-	{ key: 'contains_username', label: 'Ne contient pas l’identifiant' }
+	{ key: 'no_upper', label: 'Une majuscule' },
+	{ key: 'no_lower', label: 'Une minuscule' },
+	{ key: 'no_digit', label: 'Un chiffre' },
+	{ key: 'no_special', label: 'Un caractère spécial' },
+	{ key: 'contains_username', label: 'Sans l’identifiant' }
 ];
 
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
