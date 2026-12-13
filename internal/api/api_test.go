@@ -14,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -34,6 +37,7 @@ type testEnv struct {
 	t       *testing.T
 	srv     *httptest.Server
 	server  *Server
+	pool    *pgxpool.Pool
 	dataDir string
 }
 
@@ -52,9 +56,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	queue := tasks.New(pool, log)
+	dcSvc := dc.NewService(pool, box, queue)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
-		DC: dc.NewService(pool, box, queue), Queue: queue, Log: log, Version: "test",
+		DC: dcSvc, Queue: queue, Log: log, Version: "test",
+		Dir: dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +68,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	s.authRate = newLimiter(100000, 100000)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, server: s, dataDir: cfg.DataDir}
+	return &testEnv{t: t, srv: srv, server: s, pool: pool, dataDir: cfg.DataDir}
 }
 
 // client is a browser-like client with its own cookie jar.

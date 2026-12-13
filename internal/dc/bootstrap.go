@@ -10,6 +10,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/samba"
 )
 
@@ -36,6 +37,14 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 		if err := d.EnsureOU(ctx, ou); err != nil {
 			return fmt.Errorf("create %s: %w", ou, err)
 		}
+	}
+	o, err := org.Get(ctx, s.pool)
+	if err != nil {
+		return fmt.Errorf("load organization: %w", err)
+	}
+	// Accounts sign in as login@mail-domain: declare it as a UPN suffix.
+	if err := d.EnsureUPNSuffix(ctx, o.MailDomain); err != nil {
+		return fmt.Errorf("UPN suffix %s: %w", o.MailDomain, err)
 	}
 	password := auth.RandomPassword()
 	svc, err := ensureServiceAccount(ctx, d, password)

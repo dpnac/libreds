@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/tasks"
 )
@@ -37,6 +38,7 @@ type Options struct {
 	Pool    *pgxpool.Pool
 	Auth    *auth.Service
 	DC      *dc.Service
+	Dir     *dirsvc.Service
 	Queue   *tasks.Queue
 	Log     *slog.Logger
 	Version string
@@ -51,6 +53,7 @@ type Server struct {
 	pool     *pgxpool.Pool
 	auth     *auth.Service
 	dc       *dc.Service
+	dir      *dirsvc.Service
 	queue    *tasks.Queue
 	log      *slog.Logger
 	version  string
@@ -64,7 +67,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, queue: o.Queue, log: o.Log,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log,
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
@@ -156,6 +159,32 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/controllers/{id}/enrollment", access: full, perm: rbac.SettingsWrite, handler: s.controllerEnrollment},
 		{method: "POST", path: "/controllers/{id}/install", access: full, perm: rbac.SettingsWrite, handler: s.installController},
 		{method: "POST", path: "/directory/admin-password", access: full, perm: rbac.SettingsWrite, handler: s.revealAdminPassword},
+
+		{method: "GET", path: "/users", access: full, perm: rbac.UsersRead, handler: s.listUsers},
+		{method: "POST", path: "/users", access: full, perm: rbac.UsersWrite, handler: s.createUser},
+		{method: "GET", path: "/users/proposal", access: full, perm: rbac.UsersWrite, handler: s.proposeUser},
+		{method: "POST", path: "/users/import", access: full, perm: rbac.UsersWrite, handler: s.importUsers},
+		{method: "GET", path: "/users/{id}", access: full, perm: rbac.UsersRead, handler: s.getUser},
+		{method: "PATCH", path: "/users/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateUser},
+		{method: "DELETE", path: "/users/{id}", access: full, perm: rbac.UsersWrite, handler: s.deleteUser},
+		{method: "POST", path: "/users/{id}/password", access: full, perm: rbac.UsersPassword, handler: s.resetUserPassword},
+		{method: "POST", path: "/users/{id}/unlock", access: full, perm: rbac.UsersPassword, handler: s.unlockUser},
+		{method: "POST", path: "/users/{id}/move", access: full, perm: rbac.UsersWrite, handler: s.moveUser},
+		{method: "POST", path: "/users/{id}/offboard", access: full, perm: rbac.UsersWrite, handler: s.offboardUser},
+		{method: "GET", path: "/groups", access: full, perm: rbac.UsersRead, handler: s.listGroups},
+		{method: "POST", path: "/groups", access: full, perm: rbac.GroupsWrite, handler: s.createGroup},
+		{method: "GET", path: "/groups/{id}", access: full, perm: rbac.UsersRead, handler: s.getGroup},
+		{method: "PATCH", path: "/groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.updateGroup},
+		{method: "DELETE", path: "/groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.deleteGroup},
+		{method: "POST", path: "/groups/{id}/members", access: full, perm: rbac.GroupsWrite, handler: s.changeGroupMembers},
+		{method: "GET", path: "/ous", access: full, perm: rbac.UsersRead, handler: s.listOUs},
+		{method: "POST", path: "/ous", access: full, perm: rbac.UsersWrite, handler: s.createOU},
+		{method: "PATCH", path: "/ous/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateOU},
+		{method: "DELETE", path: "/ous/{id}", access: full, perm: rbac.UsersWrite, handler: s.deleteOU},
+		{method: "GET", path: "/user-templates", access: full, perm: rbac.UsersRead, handler: s.listTemplates},
+		{method: "POST", path: "/user-templates", access: full, perm: rbac.UsersWrite, handler: s.createTemplate},
+		{method: "PUT", path: "/user-templates/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateTemplate},
+		{method: "DELETE", path: "/user-templates/{id}", access: full, perm: rbac.UsersWrite, handler: s.deleteTemplate},
 
 		{method: "POST", path: "/dc/enroll", access: public, limited: true, handler: s.dcEnroll},
 		{method: "POST", path: "/dc/poll", access: controller, handler: s.dcPoll},

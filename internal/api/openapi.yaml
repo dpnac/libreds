@@ -22,6 +22,11 @@ tags:
   - name: me
   - name: audit
   - name: admins
+  - name: directory
+    description: >
+      Users, groups, organisational units and account templates of the
+      Samba AD domain. 409 directory_not_ready until the domain is installed;
+      503 directory_unavailable when no controller answers.
   - name: controllers
   - name: companion
     description: >
@@ -761,6 +766,532 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /users:
+    get:
+      tags: [directory]
+      operationId: listUsers
+      summary: List directory users
+      x-permission: users.read
+      responses:
+        "200":
+          description: Users (the accounts LibreDS uses itself are not listed)
+          content:
+            application/json:
+              schema: { type: object, required: [users], properties: { users: { type: array, items: { $ref: "#/components/schemas/User" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createUser
+      summary: Create a user
+      description: >
+        Only the names are required. The login follows the organisation's format, with a numeric suffix for namesakes; the mail and UPN use the mail domain; a temporary password is generated unless one is given. warning reports groups that could not be joined.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewUser" }
+      responses:
+        "201":
+          description: Created; the password is shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserWithPassword" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/proposal:
+    get:
+      tags: [directory]
+      operationId: proposeUser
+      summary: Preview the login and addresses of a new user
+      x-permission: users.write
+      parameters:
+        - { name: given_name, in: query, schema: { type: string } }
+        - { name: family_name, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Proposal
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Identity" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/import:
+    post:
+      tags: [directory]
+      operationId: importUsers
+      summary: Create users from CSV (prenom;nom;ou)
+      description: >
+        A failed line does not stop the others. The ou column names an OU or gives its DN. At most 500 lines.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [csv], properties: { csv: { type: string }, template: { type: [integer, "null"] } } }
+      responses:
+        "200":
+          description: One result per line; passwords are shown once
+          content:
+            application/json:
+              schema: { type: object, properties: { results: { type: array, items: { $ref: "#/components/schemas/ImportResult" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [directory]
+      operationId: getUser
+      summary: Get a user
+      x-permission: users.read
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [directory]
+      operationId: updateUser
+      summary: Update a user
+      description: >
+        Setting enabled to false disables the account (refused for built-in accounts).
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteUser
+      summary: Delete a user
+      x-permission: users.write
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/password:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    post:
+      tags: [directory]
+      operationId: resetUserPassword
+      summary: Reset a user's password
+      x-permission: users.password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { password: { type: string, description: "Generated when empty" }, must_change_password: { type: boolean, default: true } } }
+      responses:
+        "200":
+          description: The new password, shown once
+          content:
+            application/json:
+              schema: { type: object, required: [password], properties: { password: { type: string } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/unlock:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    post:
+      tags: [directory]
+      operationId: unlockUser
+      summary: Clear a lockout
+      x-permission: users.password
+      responses:
+        "200":
+          description: Unlocked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/move:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    post:
+      tags: [directory]
+      operationId: moveUser
+      summary: Move a user to another OU
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ou], properties: { ou: { type: string, description: "DN" } } }
+      responses:
+        "200":
+          description: Moved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/offboard:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    post:
+      tags: [directory]
+      operationId: offboardUser
+      summary: Apply departure actions
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { disable: { type: boolean }, remove_groups: { type: boolean } } }
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema: { type: object, properties: { user: { $ref: "#/components/schemas/User" }, actions: { type: integer } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /groups:
+    get:
+      tags: [directory]
+      operationId: listGroups
+      summary: List groups
+      x-permission: users.read
+      responses:
+        "200":
+          description: Groups (built-in ones flagged)
+          content:
+            application/json:
+              schema: { type: object, required: [groups], properties: { groups: { type: array, items: { $ref: "#/components/schemas/Group" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createGroup
+      summary: Create a group
+      description: >
+        Distribution groups receive an address on the mail domain unless mail is given.
+      x-permission: groups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewGroup" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /groups/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [directory]
+      operationId: getGroup
+      summary: Get a group
+      x-permission: users.read
+      responses:
+        "200":
+          description: Group
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [directory]
+      operationId: updateGroup
+      summary: Update a group
+      x-permission: groups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteGroup
+      summary: Delete a group
+      x-permission: groups.write
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /groups/{id}/members:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    post:
+      tags: [directory]
+      operationId: changeGroupMembers
+      summary: Add or remove members
+      x-permission: groups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { add: { type: array, items: { type: string } }, remove: { type: array, items: { type: string } } }, description: "Member DNs (users or groups)" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Group" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /ous:
+    get:
+      tags: [directory]
+      operationId: listOUs
+      summary: List organisational units and built-in containers
+      x-permission: users.read
+      responses:
+        "200":
+          description: OUs
+          content:
+            application/json:
+              schema: { type: object, required: [ous], properties: { ous: { type: array, items: { $ref: "#/components/schemas/OU" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createOU
+      summary: Create an organisational unit
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [name], properties: { name: { type: string }, parent: { type: string, description: "DN; the domain when empty" }, description: { type: string } } }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OU" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /ous/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    patch:
+      tags: [directory]
+      operationId: updateOU
+      summary: Rename, describe or move an organisational unit
+      description: >
+        Built-in containers and the Utilisateurs and Groupes OUs are protected.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { name: { type: string }, description: { type: string }, parent: { type: string } } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OU" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteOU
+      summary: Delete an empty organisational unit
+      description: >
+        not_empty when it still holds objects; protected for the default OUs.
+      x-permission: users.write
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /user-templates:
+    get:
+      tags: [directory]
+      operationId: listTemplates
+      summary: List account templates
+      x-permission: users.read
+      responses:
+        "200":
+          description: Templates
+          content:
+            application/json:
+              schema: { type: object, required: [templates], properties: { templates: { type: array, items: { $ref: "#/components/schemas/Template" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createTemplate
+      summary: Create an account template
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /user-templates/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer } }
+    put:
+      tags: [directory]
+      operationId: updateTemplate
+      summary: Replace an account template
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TemplateInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteTemplate
+      summary: Delete an account template
+      x-permission: users.write
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -777,6 +1308,12 @@ components:
       name: id
       in: path
       required: true
+      schema: { type: string, format: uuid }
+    ObjectID:
+      name: id
+      in: path
+      required: true
+      description: objectGUID of the directory object
       schema: { type: string, format: uuid }
     AccountID:
       name: id
@@ -796,6 +1333,157 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid, description: objectGUID }
+        dn: { type: string }
+        login: { type: string, description: sAMAccountName }
+        upn: { type: string }
+        given_name: { type: string }
+        family_name: { type: string }
+        display_name: { type: string }
+        mail: { type: string }
+        title: { type: string }
+        department: { type: string }
+        phone: { type: string }
+        mobile: { type: string }
+        description: { type: string }
+        manager: { type: string, description: DN }
+        ou: { type: string, description: DN of the parent container }
+        member_of: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        locked: { type: boolean }
+        must_change_password: { type: boolean }
+        password_last_set: { type: string, format: date-time }
+        last_logon: { type: string, format: date-time }
+        expires: { type: string, format: date-time }
+        created: { type: string, format: date-time }
+        changed: { type: string, format: date-time }
+        builtin: { type: boolean }
+    UserWithPassword:
+      type: object
+      required: [user, password]
+      properties:
+        user: { $ref: "#/components/schemas/User" }
+        password: { type: string }
+        warning: { type: string }
+    NewUser:
+      type: object
+      required: [given_name, family_name]
+      properties:
+        given_name: { type: string }
+        family_name: { type: string }
+        login: { type: string, description: Generated when empty }
+        ou: { type: string, description: DN; OU=Utilisateurs by default }
+        groups: { type: array, items: { type: string }, description: Group DNs }
+        template: { type: [integer, "null"] }
+        title: { type: string }
+        department: { type: string }
+        phone: { type: string }
+        mobile: { type: string }
+        description: { type: string }
+        password: { type: string, description: Generated (temporary) when empty }
+        must_change_password: { type: boolean, default: true }
+    UserUpdate:
+      type: object
+      properties:
+        given_name: { type: string }
+        family_name: { type: string }
+        display_name: { type: string }
+        mail: { type: string }
+        title: { type: string }
+        department: { type: string }
+        phone: { type: string }
+        mobile: { type: string }
+        description: { type: string }
+        manager: { type: string }
+        enabled: { type: boolean }
+    Identity:
+      type: object
+      properties:
+        login: { type: string }
+        mail: { type: string }
+        upn: { type: string }
+    ImportResult:
+      type: object
+      properties:
+        line: { type: integer }
+        name: { type: string }
+        login: { type: string }
+        mail: { type: string }
+        password: { type: string }
+        error: { type: string }
+    Group:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        dn: { type: string }
+        name: { type: string }
+        description: { type: string }
+        mail: { type: string }
+        type: { type: string, enum: [security, distribution] }
+        scope: { type: string, enum: [global, domain_local, universal] }
+        ou: { type: string }
+        managed_by: { type: string }
+        members: { type: array, items: { type: string } }
+        member_of: { type: array, items: { type: string } }
+        created: { type: string, format: date-time }
+        changed: { type: string, format: date-time }
+        builtin: { type: boolean }
+    NewGroup:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [security, distribution], default: security }
+        scope: { type: string, enum: [global, domain_local, universal] }
+        description: { type: string }
+        mail: { type: string }
+        ou: { type: string }
+        managed_by: { type: string }
+    GroupUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        type: { type: string, enum: [security, distribution] }
+        scope: { type: string, enum: [global, domain_local, universal] }
+        description: { type: string }
+        mail: { type: string }
+        managed_by: { type: string }
+    OU:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        dn: { type: string }
+        name: { type: string }
+        description: { type: string }
+        parent: { type: string }
+        created: { type: string, format: date-time }
+        container: { type: boolean }
+        builtin: { type: boolean }
+    Template:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string }
+        ou: { type: string }
+        groups: { type: array, items: { type: string } }
+        title: { type: string }
+        department: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TemplateInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        ou: { type: string }
+        groups: { type: array, items: { type: string } }
+        title: { type: string }
+        department: { type: string }
     Controller:
       type: object
       required: [id, role, hostname, address, status, facts, health, has_ca_cert, jobs]

@@ -260,3 +260,33 @@ func under(dn, base string) bool {
 	}
 	return b.AncestorOfFold(d) || b.EqualFold(d)
 }
+
+// EnsureUPNSuffix registers suffix as an alternative UPN suffix of the
+// forest (uPNSuffixes on CN=Partitions), so that accounts can sign in as
+// login@suffix from Windows as well. The AD domain itself needs no entry.
+func (d *Directory) EnsureUPNSuffix(ctx context.Context, suffix string) error {
+	suffix = strings.ToLower(strings.TrimSpace(suffix))
+	if suffix == "" || strings.EqualFold(suffix, d.cfg.Domain) {
+		return nil
+	}
+	c, err := d.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	dn := "CN=Partitions,CN=Configuration," + d.base
+	es, err := search(c, dn, ldap.ScopeBaseObject, "(objectClass=*)", []string{"uPNSuffixes"})
+	if err != nil {
+		return err
+	}
+	if len(es) == 1 {
+		for _, v := range es[0].GetAttributeValues("uPNSuffixes") {
+			if strings.EqualFold(v, suffix) {
+				return nil
+			}
+		}
+	}
+	m := ldap.NewModifyRequest(dn, nil)
+	m.Add("uPNSuffixes", []string{suffix})
+	return mapErr(c.Modify(m))
+}

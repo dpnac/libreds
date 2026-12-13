@@ -25,6 +25,11 @@ const (
 	AdminsWrite Permission = "admins.write"
 	RolesRead   Permission = "roles.read"
 	RolesAssign Permission = "roles.assign"
+	// Directory: users, groups, organisational units and templates.
+	UsersRead     Permission = "users.read"
+	UsersWrite    Permission = "users.write"
+	UsersPassword Permission = "users.password"
+	GroupsWrite   Permission = "groups.write"
 	// SettingsWrite covers instance settings and the domain controllers.
 	SettingsWrite Permission = "settings.write"
 )

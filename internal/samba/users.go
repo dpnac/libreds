@@ -369,8 +369,17 @@ func (d *Directory) MoveUser(ctx context.Context, id, ou string) (directory.User
 	}
 	if !sameDN(parentDN(e.DN), ou) {
 		p, _ := ldap.ParseDN(e.DN)
-		req := ldap.NewModifyDNRequest(e.DN, rdnString(p.RDNs[0]), true, ou)
-		if err := c.ModifyDN(req); err != nil {
+		err := c.ModifyDN(ldap.NewModifyDNRequest(e.DN, rdnString(p.RDNs[0]), true, ou))
+		// A namesake already lives there: fall back to "Name (login)".
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultEntryAlreadyExists) {
+			cn := attr(e, "displayName")
+			if cn == "" {
+				cn = attr(e, "cn")
+			}
+			cn += " (" + attr(e, "sAMAccountName") + ")"
+			err = c.ModifyDN(ldap.NewModifyDNRequest(e.DN, "CN="+ldap.EscapeDN(cn), true, ou))
+		}
+		if err != nil {
 			return directory.User{}, mapErr(err)
 		}
 	}
@@ -406,4 +415,21 @@ func addIf(req *ldap.AddRequest, name, v string) {
 	if v != "" {
 		req.Attribute(name, []string{v})
 	}
+}
+
+// AddressTaken reports whether an object already uses addr as its mail,
+// one of its SMTP proxy addresses or its UPN.
+func (d *Directory) AddressTaken(ctx context.Context, addr string) (bool, error) {
+	c, err := d.conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer c.Close()
+	e := ldap.EscapeFilter(addr)
+	es, err := search(c, d.base, ldap.ScopeWholeSubtree,
+		"(|(mail="+e+")(proxyAddresses=smtp:"+e+")(userPrincipalName="+e+"))", []string{"objectGUID"})
+	if err != nil {
+		return false, err
+	}
+	return len(es) > 0, nil
 }
