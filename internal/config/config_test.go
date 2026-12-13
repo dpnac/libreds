@@ -86,3 +86,17 @@ func TestSecureCookies(t *testing.T) {
 		t.Error("automatic TLS must force Secure cookies")
 	}
 }
+
+// The packaged configuration file must load and validate as shipped.
+func TestPackagedConfig(t *testing.T) {
+	c, err := Load("../../packaging/libreds.example.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.HTTP.Listen != ":443" || !c.HTTP.TLS.Auto || !c.SecureCookies() {
+		t.Fatalf("packaged http = %+v", c.HTTP)
+	}
+}

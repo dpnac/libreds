@@ -27,21 +27,12 @@ sudo apt install libreds        # crée l'utilisateur, la base locale, migre et 
 sudo libreds setup-token        # jeton à usage unique pour créer le premier administrateur
 ```
 
-La console écoute sur `127.0.0.1:8080` (tunnel SSH : `ssh -L 8080:127.0.0.1:8080 serveur`).
-Pour l'ouvrir au réseau en HTTPS sans fournir de certificat, dans `/etc/libreds/libreds.yaml` :
-
-```yaml
-http:
-  listen: 0.0.0.0:8443
-  public_url: https://libreds.entreprise.lan:8443
-  tls:
-    auto: true
-```
-
-puis `sudo systemctl restart libreds`. LibreDS crée une autorité interne (`/var/lib/libreds/tls/ca.crt`,
-à importer dans les navigateurs pour supprimer l'avertissement) et un certificat pour le nom et les
-adresses de la machine, renouvelé automatiquement. Les contrôleurs reconnaissent cette autorité par son
-empreinte, incluse dans la commande d'enrôlement. Sinon : `cert_file`/`key_file`, ou reverse proxy.
+La console est servie en HTTPS sur le port 443 (`https://<serveur>`), avec un certificat émis par
+l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, à importer dans les navigateurs pour
+supprimer l'avertissement), couvrant le nom et les adresses de la machine et renouvelé automatiquement.
+Les contrôleurs reconnaissent cette autorité par son empreinte, incluse dans la commande d'enrôlement.
+Pour un certificat existant : `http.tls.auto: false` et `cert_file`/`key_file` ; pour une console
+locale seulement : `listen: 127.0.0.1:8080` puis tunnel SSH (`/etc/libreds/libreds.yaml`).
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 

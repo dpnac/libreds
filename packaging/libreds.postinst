@@ -45,7 +45,8 @@ if [ -z "$previous" ] && [ "$start" = 1 ]; then
 
 LibreDS is installed. To create the first administrator:
   1. get the one-time setup token:  sudo libreds setup-token
-  2. open the console (http://127.0.0.1:8080 by default, see /etc/libreds/libreds.yaml)
+  2. open the console: https://<this server> (see /etc/libreds/libreds.yaml);
+     the certificate comes from LibreDS's internal CA, /var/lib/libreds/tls/ca.crt
 
 MSG
 fi

@@ -7,27 +7,23 @@
 data_dir: /var/lib/libreds
 
 http:
-  # The console listens on the loopback interface by default. Until it is
-  # published, reach it with an SSH tunnel:
-  #   ssh -L 8080:127.0.0.1:8080 <server>  then open http://127.0.0.1:8080
-  #
-  # To reach it from the network, in HTTPS, without any certificate to
-  # provide (internal CA in data_dir/tls; browsers warn until ca.crt is
-  # trusted, the controllers pin it at enrollment):
-  #   listen: 0.0.0.0:8443
-  #   public_url: https://libreds.entreprise.lan:8443
-  #   tls:
-  #     auto: true
-  # Or set cert_file/key_file, or publish it through a reverse proxy.
-  listen: 127.0.0.1:8080
+  # The console is served in HTTPS on every interface, with a certificate
+  # issued by LibreDS's internal CA (data_dir/tls; browsers warn until
+  # ca.crt is trusted, the controllers pin it at enrollment). The service
+  # may bind port 443 (CAP_NET_BIND_SERVICE) and nothing more.
+  # Local only instead: listen: 127.0.0.1:8080 and tls.auto: false, then
+  #   ssh -L 8080:127.0.0.1:8080 <server>  and open http://127.0.0.1:8080
+  listen: ":443"
   # External URL of the console (https:// makes cookies Secure and
-  # enables HSTS). Also used in the controllers' enrollment command.
+  # enables HSTS), e.g. https://libreds.entreprise.lan. Also used in
+  # the controllers' enrollment command; empty: the address in use.
   public_url: ""
   tls:
+    # Certificate issued by the internal CA (see above). Set to false to
+    # use cert_file/key_file, or behind a TLS reverse proxy.
+    auto: true
     cert_file: ""
     key_file: ""
-    # Certificate issued by LibreDS's internal CA (see above).
-    auto: false
   # Reverse proxies allowed to set X-Forwarded-For (IP or CIDR).
   trusted_proxies: []
 
