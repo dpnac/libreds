@@ -60,6 +60,8 @@ nfpms:
       - adduser
       - ca-certificates
     recommends:
+      # This server is the primary domain controller by default (wizard).
+      - libreds-dc
       - libreds-hydra
     contents:
       - src: packaging/libreds.service
@@ -117,6 +119,8 @@ nfpms:
         dst: /lib/systemd/system/libreds-dc.service
       - src: packaging/libreds-dc-rsyncd.service
         dst: /lib/systemd/system/libreds-dc-rsyncd.service
+      - src: packaging/libreds-dc-enroll.path
+        dst: /lib/systemd/system/libreds-dc-enroll.path
       - src: LICENSE
         dst: /usr/share/doc/libreds-dc/copyright
         file_info: {mode: 0644}

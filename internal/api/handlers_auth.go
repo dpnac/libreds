@@ -28,7 +28,12 @@ func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"required": n == 0})
+	resp := map[string]any{"required": n == 0}
+	if n == 0 {
+		// Prefills the wizard: this machine as the primary controller.
+		resp["host"] = localHost()
+	}
+	writeJSON(w, http.StatusOK, resp)
 	return nil
 }
 
@@ -119,6 +124,17 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.log.Info("instance initialised", "organization", req.Organization.Name, "username", acc.Username)
 	s.syncDirectoryAdmin(r.Context(), acc.ID, req.Admin.Password)
+	// Controllers declared here install by themselves once enrolled; this
+	// machine's companion enrolls without a token to copy.
+	actor := audit.ActorFrom(r.Context())
+	actor.ID, actor.Name = acc.ID, acc.Username
+	ctx := audit.WithActor(r.Context(), actor)
+	if err := s.dc.EnableAutoInstall(ctx); err != nil {
+		s.log.Warn("automatic controller installation", "err", err)
+	}
+	if err := s.prepareLocalController(ctx); err != nil {
+		s.log.Warn("local controller enrollment", "err", err)
+	}
 	writeJSON(w, http.StatusCreated, acc)
 	return nil
 }

@@ -2,14 +2,24 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/dcproto"
 )
 
 func TestControllersAPI(t *testing.T) {
 	env := newTestEnv(t)
 	admin := env.setupAdmin()
+	// The manual flow: installation started from the console.
+	if _, err := env.pool.Exec(context.Background(), `UPDATE domain_controllers SET auto_install = false`); err != nil {
+		t.Fatal(err)
+	}
 	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 	admin.enroll()
 
@@ -176,4 +186,51 @@ SELECT count(*) FILTER (WHERE action = 'dc.create'), count(*) FILTER (WHERE acti
 	ro.must(200, "POST", "/me/password", map[string]string{"current_password": pw, "new_password": "Lecteur-passw0rd"})
 	ro.must(200, "GET", "/controllers", nil)
 	ro.expectErr(403, "forbidden", "POST", "/controllers", map[string]any{"hostname": "dc4", "address": "10.0.0.14"})
+}
+
+// TestLocalAutoInstall: the wizard declares this machine as the primary;
+// its companion enrolls with the local file and the domain is created
+// without a click.
+func TestLocalAutoInstall(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.client()
+	st := c.must(200, "GET", "/setup", nil)
+	host, _ := st["host"].(map[string]any)
+	me, _ := host["hostname"].(string)
+	if me == "" {
+		t.Skip("no host name")
+	}
+	tok, err := auth.EnsureSetupToken(env.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := setupBody(tok, adminUser, adminPass)
+	body["controllers"] = []map[string]any{{"role": "primary", "hostname": me, "address": "10.0.0.10"}}
+	c.must(201, "POST", "/setup", body)
+	if b := c.must(200, "GET", "/setup", nil); b["host"] != nil {
+		t.Fatalf("host after setup = %v", b)
+	}
+
+	data, err := os.ReadFile(filepath.Join(env.dataDir, dcproto.LocalEnrollmentFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var le dcproto.LocalEnrollment
+	if err := json.Unmarshal(data, &le); err != nil || le.Token == "" || !strings.HasPrefix(le.URL, "http") {
+		t.Fatalf("local enrollment = %+v, %v", le, err)
+	}
+
+	comp := env.client()
+	e := comp.must(200, "POST", "/dc/enroll", map[string]any{"token": le.Token, "hostname": me})
+	bearer := []string{"Authorization", "Bearer " + e["secret"].(string)}
+	r := comp.do("POST", "/dc/poll", nil, bearer...)
+	if r.status != 200 || r.body["kind"] != "provision" {
+		t.Fatalf("poll after local enrollment = %d %v", r.status, r.body)
+	}
+	c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	c.enroll()
+	ctl := c.must(200, "GET", "/controllers", nil)["controllers"].([]any)[0].(map[string]any)
+	if ctl["status"] != "installing" || ctl["auto_install"] != true {
+		t.Fatalf("controller = %v", ctl)
+	}
 }

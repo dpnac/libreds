@@ -88,7 +88,9 @@ type Controller struct {
 	Facts           dcproto.Facts  `json:"facts"`
 	Health          dcproto.Health `json:"health"`
 	HasCACert       bool           `json:"has_ca_cert"`
-	Jobs            []Job          `json:"jobs"`
+	// AutoInstall: provision or join as soon as the companion enrolls.
+	AutoInstall bool  `json:"auto_install"`
+	Jobs        []Job `json:"jobs"`
 
 	caCert string
 }
@@ -125,13 +127,13 @@ func newSecret() (string, error) {
 }
 
 const controllerColumns = `id, role, hostname, host(address), status, error, enrolled_at, last_seen_at,
-CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert`
+CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install`
 
 func scanController(r pgx.Row) (Controller, error) {
 	var c Controller
 	var facts, health []byte
 	err := r.Scan(&c.ID, &c.Role, &c.Hostname, &c.Address, &c.Status, &c.Error, &c.EnrolledAt, &c.LastSeenAt,
-		&c.EnrollExpiresAt, &facts, &health, &c.caCert)
+		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -266,6 +268,39 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 			Before: c.AuditView(),
 		})
 	})
+}
+
+// EnableAutoInstall marks every controller still to install for
+// automatic installation (setup wizard).
+func (s *Service) EnableAutoInstall(ctx context.Context) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET auto_install = true WHERE status IN ('planned', 'enrolled')`); err != nil {
+		return fmt.Errorf("enable automatic installation: %w", err)
+	}
+	return nil
+}
+
+// AutoInstall starts the installation of the enrolled controllers marked
+// for it: the primary first, replicas once the directory is bootstrapped.
+// It runs after an enrollment and after the bootstrap.
+func (s *Service) AutoInstall(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `
+SELECT id FROM domain_controllers WHERE auto_install AND status = 'enrolled' ORDER BY role <> 'primary'`)
+	if err != nil {
+		return fmt.Errorf("list controllers to install: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("scan controllers to install: %w", err)
+	}
+	var errs error
+	for _, id := range ids {
+		err := s.Install(ctx, id)
+		if errors.Is(err, ErrPrimaryNotReady) || errors.Is(err, ErrState) {
+			continue // later: after the bootstrap
+		}
+		errs = errors.Join(errs, err)
+	}
+	return errs
 }
 
 // CreateEnrollToken returns a one-time token the companion uses to enroll.

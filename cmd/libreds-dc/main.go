@@ -13,9 +13,11 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/dpnac/libreds/internal/dcagent"
+	"github.com/dpnac/libreds/internal/dcproto"
 )
 
 // version is set at build time (-X main.version=...).
@@ -49,7 +51,14 @@ func main() {
 		err = enroll(ctx, a, os.Args[2:])
 	case "run":
 		if err = requireRoot(); err == nil {
-			if err = a.LoadState(); err == nil {
+			err = a.LoadState()
+			if errors.Is(err, dcagent.ErrNotEnrolled) {
+				// The console on this machine declared it as a controller.
+				if err = a.EnrollLocal(ctx, localEnrollmentPath()); err == nil {
+					err = a.LoadState()
+				}
+			}
+			if err == nil {
 				err = a.Run(ctx)
 			}
 		}
@@ -74,6 +83,16 @@ func requireRoot() error {
 		return errors.New("must run as root (sudo)")
 	}
 	return nil
+}
+
+// localEnrollmentPath is the file the console on this machine leaves for
+// the companion (LIBREDS_DATA_DIR overrides /var/lib/libreds).
+func localEnrollmentPath() string {
+	dir := os.Getenv("LIBREDS_DATA_DIR")
+	if dir == "" {
+		dir = "/var/lib/libreds"
+	}
+	return filepath.Join(dir, dcproto.LocalEnrollmentFile)
 }
 
 func enroll(ctx context.Context, a *dcagent.Agent, args []string) error {

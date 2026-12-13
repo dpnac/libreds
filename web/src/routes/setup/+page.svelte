@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { onMount } from 'svelte';
 	import { api, ApiError, type Account, type Stage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
 	import { passwordProblems } from '#lib/password.ts';
@@ -17,32 +18,50 @@
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 
-	// Setup wizard, as in the reference mock-up. Steps 1–3 only collect;
-	// "Continuer" on step 3 initialises the instance (POST /setup) and signs
-	// in. Steps 4–5 then enroll TOTP and show the recovery codes. The global
-	// sign-in state is refreshed only at the end, so the wizard stays on
-	// screen until then.
-	const steps = ['Organisation', 'Contrôleurs', 'Administrateur', 'Double authentification', 'Terminé'];
+	// Setup wizard. Step 1 chooses the role of this server: create the
+	// domain (primary controller) or join an existing one (replica). For a
+	// primary, steps 2–4 only collect; "Continuer" on step 4 initialises the
+	// instance (POST /setup) and signs in, then steps 5–6 enroll TOTP and
+	// show the recovery codes. The domain is then created on this machine
+	// by itself. The global sign-in state is refreshed only at the end, so
+	// the wizard stays on screen until then.
+	const steps = ['Rôle', 'Organisation', 'Contrôleur', 'Administrateur', 'Double authentification', 'Terminé'];
 	let step = $state(1);
 	let error = $state('');
 	let busy = $state(false);
 
+	// This machine, to prefill the primary controller.
+	let host = $state<{ hostname: string; addresses: string[] }>({ hostname: '', addresses: [] });
+	onMount(async () => {
+		try {
+			const r = await api<{ required: boolean; host?: { hostname: string; addresses: string[] } }>('GET', '/setup');
+			if (r.host) {
+				host = r.host;
+				dc1 ||= r.host.hostname;
+				ip1 ||= r.host.addresses[0] ?? '';
+			}
+		} catch {
+			// Prefill only.
+		}
+	});
+
 	// Step 1.
 	let token = $state('');
+	let role = $state<'primary' | 'replica'>('primary');
+
+	// Step 2.
 	let orgName = $state('');
 	let adDomain = $state('');
 	let mailDomain = $state('');
 	const domain = $derived(adDomain.trim().toLowerCase());
 	const mail = $derived(mailDomain.trim().toLowerCase());
 
-	// Step 2.
+	// Step 3.
 	let dc1 = $state('');
 	let ip1 = $state('');
-	let replica = $state(true);
-	let dc2 = $state('');
-	let ip2 = $state('');
+	const local = $derived(!!host.hostname && dc1.trim().toLowerCase() === host.hostname);
 
-	// Step 3.
+	// Step 4.
 	let given = $state('');
 	let family = $state('');
 	let loginFmt = $state('p.nom');
@@ -53,7 +72,7 @@
 	const username = $derived(loginEdited ? loginTyped : formatLogin(loginFmt, given, family));
 	const dupExample = $derived(formatLogin(loginFmt, 'Jean', 'Dupont') + '2');
 
-	// Steps 4 and 5.
+	// Steps 5 and 6.
 	let enrollment = $state<{ secret: string; otpauth_uri: string } | null>(null);
 	let code = $state('');
 	let verified = $state(false);
@@ -61,16 +80,13 @@
 	let codes = $state<string[]>([]);
 	let copied = $state(false);
 
-	const controllers = $derived([
-		{ role: 'primary', hostname: dc1.trim().toLowerCase(), address: ip1.trim() },
-		...(replica ? [{ role: 'replica', hostname: dc2.trim().toLowerCase(), address: ip2.trim() }] : [])
-	]);
+	const controllers = $derived([{ role: 'primary', hostname: dc1.trim().toLowerCase(), address: ip1.trim() }]);
 
 	const recap = $derived([
 		{ k: 'Organisation', v: orgName.trim() },
 		{ k: 'Domaine · royaume', v: `${domain} · ${realm(domain)}` },
 		{ k: 'Messagerie', v: `prenom.nom@${mail}` },
-		{ k: 'Contrôleurs', v: controllers.map((d) => `${d.hostname} (${d.address})`).join(' + ') },
+		{ k: 'Contrôleur principal', v: `${controllers[0].hostname} (${controllers[0].address})${local ? ' · cette machine' : ''}` },
 		{ k: 'Format des identifiants', v: loginFmt },
 		{ k: 'Administrateur', v: `${username} · Administrateur global` },
 		{ k: 'Double authentification', v: 'TOTP activé' }
@@ -78,19 +94,19 @@
 
 	// Server field names mapped to the wizard step and message.
 	const fieldInfo: Record<string, [number, string]> = {
-		'organization.name': [1, 'Indiquez le nom de l’organisation.'],
-		'organization.ad_domain': [1, 'Domaine invalide (ex. entreprise.lan).'],
-		'organization.mail_domain': [1, 'Domaine de messagerie invalide (ex. entreprise.fr).'],
-		'organization.login_format': [3, 'Format des identifiants inconnu.'],
-		controllers: [2, 'Indiquez un contrôleur principal et au plus un réplica.'],
-		username: [3, 'Identifiant invalide (minuscules, chiffres, . _ -).']
+		'organization.name': [2, 'Indiquez le nom de l’organisation.'],
+		'organization.ad_domain': [2, 'Domaine invalide (ex. entreprise.lan).'],
+		'organization.mail_domain': [2, 'Domaine de messagerie invalide (ex. entreprise.fr).'],
+		'organization.login_format': [4, 'Format des identifiants inconnu.'],
+		controllers: [3, 'Indiquez le contrôleur principal.'],
+		username: [4, 'Identifiant invalide (minuscules, chiffres, . _ -).']
 	};
 
 	function showApiError(err: unknown) {
 		if (err instanceof ApiError && err.code === 'validation_failed') {
 			const fields = Object.keys((err.details?.fields as Record<string, string>) ?? {});
 			const f = fields[0] ?? '';
-			const info = fieldInfo[f] ?? (f.startsWith('controllers') ? [2, 'Nom ou adresse IP de contrôleur invalide, ou en double.'] : null);
+			const info = fieldInfo[f] ?? (f.startsWith('controllers') ? [3, 'Nom ou adresse IP du contrôleur invalide.'] : null);
 			if (info) {
 				step = info[0] as number;
 				error = info[1] as string;
@@ -105,9 +121,6 @@
 		error = '';
 		if (step === 1) {
 			if (!token.trim()) return (error = 'Saisissez le jeton d’initialisation affiché par « sudo libreds setup-token ».');
-			if (!orgName.trim()) return (error = 'Indiquez le nom de l’organisation.');
-			if (!domainRe.test(domain)) return (error = 'Domaine invalide (ex. entreprise.lan).');
-			if (!domainRe.test(mail)) return (error = 'Domaine de messagerie invalide (ex. entreprise.fr).');
 			busy = true;
 			try {
 				await api('POST', '/setup/token', { token: token.trim() });
@@ -120,14 +133,19 @@
 			return;
 		}
 		if (step === 2) {
-			const [p, r] = controllers;
-			if (!hostnameRe.test(p.hostname) || !looksLikeIp(p.address)) return (error = 'Nom ou adresse IP du contrôleur principal invalide.');
-			if (r && (!hostnameRe.test(r.hostname) || !looksLikeIp(r.address))) return (error = 'Nom ou adresse IP du réplica invalide.');
-			if (r && (r.hostname === p.hostname || r.address === p.address)) return (error = 'Le réplica doit avoir un nom et une IP différents.');
+			if (!orgName.trim()) return (error = 'Indiquez le nom de l’organisation.');
+			if (!domainRe.test(domain)) return (error = 'Domaine invalide (ex. entreprise.lan).');
+			if (!domainRe.test(mail)) return (error = 'Domaine de messagerie invalide (ex. entreprise.fr).');
 			step = 3;
 			return;
 		}
 		if (step === 3) {
+			const [p] = controllers;
+			if (!hostnameRe.test(p.hostname) || !looksLikeIp(p.address)) return (error = 'Nom ou adresse IP du contrôleur principal invalide.');
+			step = 4;
+			return;
+		}
+		if (step === 4) {
 			if (!given.trim() || !family.trim()) return (error = 'Prénom et nom sont obligatoires.');
 			if (!usernameRe.test(username)) return (error = 'Identifiant invalide (minuscules, chiffres, . _ -).');
 			if (passwordProblems(password, username).length > 0 || password !== confirm)
@@ -143,7 +161,7 @@
 				await api('POST', '/auth/login', { username, password });
 				enrollment = await api<{ secret: string; otpauth_uri: string }>('POST', '/me/totp');
 				password = confirm = '';
-				step = 4;
+				step = 5;
 			} catch (err) {
 				showApiError(err);
 			} finally {
@@ -151,12 +169,12 @@
 			}
 			return;
 		}
-		if (step === 4) {
+		if (step === 5) {
 			if (!verified) return (error = 'Saisissez le code à 6 chiffres de votre application, puis « Vérifier ».');
-			step = 5;
+			step = 6;
 			return;
 		}
-		// Step 5: hand over to the console.
+		// Step 6: hand over to the console.
 		busy = true;
 		await refresh();
 		goto('/', { replaceState: true });
@@ -183,7 +201,7 @@
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
-		if (step === 4 && !verified) verify();
+		if (step === 5 && !verified) verify();
 		else next();
 	}
 
@@ -236,14 +254,29 @@
 	<form class="card wcard" onsubmit={submit} novalidate>
 		{#if step === 1}
 			<div>
-				<h1>Votre organisation</h1>
-				<p class="lead">Ces informations nomment l'annuaire et le domaine Active Directory.</p>
+				<h1>Rôle de ce serveur</h1>
+				<p class="lead">LibreDS s'installe sur chaque contrôleur de domaine. Le premier crée le domaine, les suivants le rejoignent.</p>
 			</div>
 			<label class="field"
 				>Jeton d’initialisation
 				<input class="inp mono" bind:value={token} autocomplete="off" spellcheck="false" />
 				<span class="hint">Sur le serveur : <code>sudo libreds setup-token</code></span>
 			</label>
+			<div class="roles" role="radiogroup" aria-label="Rôle">
+				<label class="role" class:on={role === 'primary'}>
+					<input type="radio" name="role" value="primary" bind:group={role} />
+					<span><b>Créer un nouveau domaine</b><span class="hint">Ce serveur devient le contrôleur principal (rôles FSMO).</span></span>
+				</label>
+				<label class="role" class:on={role === 'replica'}>
+					<input type="radio" name="role" value="replica" bind:group={role} disabled />
+					<span><b>Rejoindre un domaine existant</b><span class="hint">Ce serveur devient un réplica du contrôleur principal. Bientôt disponible.</span></span>
+				</label>
+			</div>
+		{:else if step === 2}
+			<div>
+				<h1>Votre organisation</h1>
+				<p class="lead">Ces informations nomment l'annuaire et le domaine Active Directory.</p>
+			</div>
 			<label class="field">Nom de l'organisation<input class="inp" bind:value={orgName} autocomplete="organization" /></label>
 			<label class="field">Domaine AD<input class="inp" bind:value={adDomain} placeholder="entreprise.lan" spellcheck="false" /></label>
 			<label class="field"
@@ -258,41 +291,41 @@
 				<div><div class="k">Nom NetBIOS</div><div class="v">{netbiosName(domain) || '—'}</div></div>
 				<div><div class="k">URL de la console</div><div class="v">https://libreds.{domain || '…'}</div></div>
 			</div>
-		{:else if step === 2}
-			<div>
-				<h1>Contrôleurs de domaine</h1>
-				<p class="lead">
-					Le contrôleur principal crée le domaine (samba-tool domain provision). Un réplica le rejoint et réplique annuaire, DNS et SYSVOL.
-				</p>
-			</div>
-			<div class="box">
-				<div class="box-title">Contrôleur principal · rôles FSMO</div>
-				<div class="g2">
-					<label class="field">Nom d'hôte<input class="inp" bind:value={dc1} placeholder="dc1" spellcheck="false" /></label>
-					<label class="field">Adresse IP<input class="inp" bind:value={ip1} placeholder="192.168.1.10" spellcheck="false" /></label>
-				</div>
-			</div>
-			<label class="check"><input type="checkbox" bind:checked={replica} /> Ajouter un contrôleur réplica (recommandé)</label>
-			{#if replica}
-				<div class="box">
-					<div class="box-title">Réplica · samba-tool domain join {domain || '…'} DC</div>
-					<div class="g2">
-						<label class="field">Nom d'hôte<input class="inp" bind:value={dc2} placeholder="dc2" spellcheck="false" /></label>
-						<label class="field">Adresse IP<input class="inp" bind:value={ip2} placeholder="192.168.1.11" spellcheck="false" /></label>
-					</div>
-					<div class="hint">
-						Le SYSVOL n'étant pas répliqué par Samba, LibreDS configure une synchronisation (rsync) du principal vers le réplica.
-					</div>
-				</div>
-			{/if}
-			<div class="alert info">
-				Les contrôleurs sont enregistrés à l'initialisation. Leur installation (provision du domaine, jonction du réplica) sera lancée depuis la
-				console avec le connecteur annuaire, dans une prochaine version.
-			</div>
 		{:else if step === 3}
 			<div>
+				<h1>Contrôleur principal</h1>
+				<p class="lead">Il crée le domaine {domain || '…'} (samba-tool domain provision) et porte les rôles FSMO.</p>
+			</div>
+			<div class="g2">
+				<label class="field">Nom d'hôte<input class="inp" bind:value={dc1} placeholder="dc1" spellcheck="false" /></label>
+				<label class="field"
+					>Adresse IP fixe
+					<input class="inp" bind:value={ip1} placeholder="192.168.1.10" spellcheck="false" list="host-ips" />
+					<datalist id="host-ips">{#each host.addresses as a (a)}<option value={a}></option>{/each}</datalist>
+				</label>
+			</div>
+			{#if local}
+				<div class="alert info">
+					C'est cette machine : à la fin de l'assistant, le domaine y est créé automatiquement (compagnon <code>libreds-dc</code>, installé avec
+					LibreDS). Suivez la progression sur la page Contrôleurs de domaine.
+				</div>
+			{:else}
+				<div class="alert warn">
+					Ce n'est pas cette machine ({host.hostname || 'nom inconnu'}) : installez <code>libreds-dc</code> sur {dc1.trim() || 'le contrôleur'}
+					et enrôlez-le depuis la page Contrôleurs ; le domaine sera créé dès son enrôlement.
+				</div>
+			{/if}
+			<div class="hint">
+				Réplica : installez LibreDS sur la seconde machine et choisissez « Rejoindre un domaine existant » ; annuaire, DNS et SYSVOL y sont
+				répliqués.
+			</div>
+		{:else if step === 4}
+			<div>
 				<h1>Premier administrateur</h1>
-				<p class="lead">Ce compte reçoit le rôle d'administrateur global et administre toute l'instance.</p>
+				<p class="lead">
+					Ce compte reçoit le rôle d'administrateur global. Dès que le domaine existe, il y obtient aussi un compte membre de « Domain Admins »,
+					avec le même mot de passe.
+				</p>
 			</div>
 			<div class="g2">
 				<label class="field">Prénom<input class="inp" bind:value={given} autocomplete="given-name" /></label>
@@ -325,7 +358,7 @@
 				<label class="field">Confirmation<input class="inp" type="password" bind:value={confirm} autocomplete="new-password" /></label>
 			</div>
 			<PasswordChecks {password} {username} {confirm} />
-		{:else if step === 4}
+		{:else if step === 5}
 			<div>
 				<h1>Double authentification</h1>
 				<p class="lead">Scannez ce QR code avec une application TOTP (Aegis, FreeOTP, Google Authenticator…), puis saisissez le code affiché.</p>
@@ -364,6 +397,7 @@
 					L'instance est initialisée. Conservez vos codes de secours en lieu sûr : chacun permet une connexion sans TOTP, une seule fois.
 				</p>
 			</div>
+			{#if local}<div class="alert info">La création du domaine {domain} démarre sur cette machine : suivez-la sur la page Contrôleurs de domaine.</div>{/if}
 			<div class="recap">
 				{#each recap as r (r.k)}<div class="recap-row"><span class="k">{r.k}</span><span class="v">{r.v}</span></div>{/each}
 			</div>
@@ -378,9 +412,9 @@
 
 		{#if error}<div class="err" role="alert">{error}</div>{/if}
 		<div class="nav">
-			{#if step === 2 || step === 3}<button type="button" class="btn" onclick={back} disabled={busy}>Retour</button>{/if}
+			{#if step >= 2 && step <= 4}<button type="button" class="btn" onclick={back} disabled={busy}>Retour</button>{/if}
 			<span style="flex: 1"></span>
-			<button type="submit" class="btnp" disabled={busy || (step === 4 && !verified)}>{step === 5 ? 'Ouvrir la console' : 'Continuer'}</button>
+			<button type="submit" class="btnp" disabled={busy || (step === 5 && !verified)}>{step === 6 ? 'Ouvrir la console' : 'Continuer'}</button>
 		</div>
 	</form>
 </div>
@@ -409,10 +443,12 @@
 	.derived { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; font-size: 13px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 	.k { color: var(--muted); }
 	.v { font-weight: 600; margin-top: 2px; word-break: break-all; }
-	.box { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-	.box-title { font-size: 13px; font-weight: 600; }
-	.check { display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 500; }
-	.check input { width: 18px; height: 18px; accent-color: var(--primary); }
+	.roles { display: flex; flex-direction: column; gap: 10px; }
+	.role { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 14px; cursor: pointer; font-size: 14px; }
+	.role.on { border-color: var(--primary); background: var(--accent-bg); }
+	.role > span { display: flex; flex-direction: column; gap: 2px; }
+	.role input { margin-top: 3px; accent-color: var(--primary); }
+	.role:has(input:disabled) { cursor: default; opacity: .6; }
 
 	.totp { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
 	.totp-info { flex: 1 1 220px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }

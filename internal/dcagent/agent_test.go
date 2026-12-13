@@ -392,3 +392,55 @@ func TestEnrollPinnedCA(t *testing.T) {
 		t.Fatalf("call after reload: %v", err)
 	}
 }
+
+// TestEnrollLocal enrolls with the file left by the console on the same
+// machine, then deletes it.
+func TestEnrollLocal(t *testing.T) {
+	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	files, err := selftls.Ensure(filepath.Join(t.TempDir(), "tls"), []string{"127.0.0.1"}, time.Now())
+	must(t, err)
+	pair, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+	must(t, err)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req dcproto.EnrollRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req.Token != "local-tok" {
+			w.WriteHeader(403)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_token","message":"x"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(dcproto.EnrollResponse{ControllerID: "id1", Role: "primary", Secret: "s3"})
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), dcproto.LocalEnrollmentFile)
+
+	if err := a.EnrollLocal(ctx, path); !errors.Is(err, ErrNotEnrolled) {
+		t.Fatalf("no file = %v", err)
+	}
+	write := func(tok string) {
+		data, _ := json.Marshal(dcproto.LocalEnrollment{URL: srv.URL, Token: tok, CAFile: files.CACert})
+		must(t, os.WriteFile(path, data, 0o640))
+	}
+	// A refused token removes the file: no endless retries.
+	write("bad")
+	if err := a.EnrollLocal(ctx, path); err == nil {
+		t.Fatal("bad token accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("refused enrollment file kept")
+	}
+	write("local-tok")
+	must(t, a.EnrollLocal(ctx, path))
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("enrollment file kept")
+	}
+	b := New(a.Paths, "test", a.Log)
+	b.runner, b.hostname = a.runner, a.hostname
+	must(t, b.LoadState())
+	if b.state.Secret != "s3" || b.state.CAFile != filepath.Join(a.Paths.StateDir, ConsoleCAFile) {
+		t.Fatalf("state = %+v", b.state)
+	}
+}

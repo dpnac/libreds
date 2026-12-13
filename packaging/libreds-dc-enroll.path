@@ -1,0 +1,11 @@
+# LibreDS — DPNAC: starts the companion when the console on this machine
+# declares it as a controller (setup wizard): it enrolls by itself.
+[Unit]
+Description=LibreDS companion: local enrollment requested by the console
+
+[Path]
+PathExists=/var/lib/libreds/dc-enroll.json
+Unit=libreds-dc.service
+
+[Install]
+WantedBy=multi-user.target

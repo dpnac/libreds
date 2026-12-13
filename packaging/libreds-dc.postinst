@@ -5,17 +5,21 @@ if [ "$1" = "configure" ]; then
 	install -d -m 0700 /etc/libreds-dc
 	if [ -d /run/systemd/system ]; then
 		systemctl daemon-reload || true
-		# Restart the companion on upgrade if it was enrolled.
+		# The companion starts once enrolled, or by itself when the console
+		# on this machine declares it as a controller (setup wizard).
+		systemctl enable libreds-dc.service libreds-dc-enroll.path >/dev/null 2>&1 || true
+		systemctl start libreds-dc-enroll.path || true
 		if [ -f /etc/libreds-dc/state.json ]; then
-			systemctl enable libreds-dc.service >/dev/null 2>&1 || true
 			systemctl restart libreds-dc.service || true
 		fi
 	fi
 	if [ ! -f /etc/libreds-dc/state.json ]; then
 		cat <<'MSG'
 
-libreds-dc est installé. Dans la console LibreDS, page Contrôleurs,
-générez un jeton d'enrôlement pour ce contrôleur, puis lancez :
+libreds-dc est installé. Si la console LibreDS tourne sur cette machine,
+le compagnon s'enrôle seul à la fin de l'assistant d'initialisation.
+Sinon, dans la console, page Contrôleurs, générez un jeton d'enrôlement
+pour ce contrôleur, puis lancez :
   sudo libreds-dc enroll --url https://CONSOLE --token JETON
   sudo systemctl enable --now libreds-dc
 

@@ -71,6 +71,13 @@ paths:
                 required: [required]
                 properties:
                   required: { type: boolean }
+                  host:
+                    type: object
+                    description: This machine (only while setup is required), to prefill the primary controller.
+                    required: [hostname, addresses]
+                    properties:
+                      hostname: { type: string }
+                      addresses: { type: array, items: { type: string } }
     post:
       tags: [setup]
       operationId: setup
@@ -80,8 +87,10 @@ paths:
         creates the first administrator (global admin), in one transaction.
         Requires the one-time token stored in `<data_dir>/setup-token`
         (`sudo libreds setup-token`). Refused once any account exists.
-        The controllers stay `planned` until the directory connector
-        provisions them. Rate limited per client IP. Audited as
+        The controllers are installed automatically once their companion
+        enrolls (primary first, replicas after the directory bootstrap); the
+        controller named like this machine gets a local one-time enrollment
+        file that its companion uses by itself. Rate limited per client IP. Audited as
         `setup.organization` and `setup.first_admin`; a rejected token as
         `setup.token` (failure).
       security: []
@@ -1658,6 +1667,9 @@ components:
         facts: { $ref: "#/components/schemas/ControllerFacts" }
         health: { $ref: "#/components/schemas/ControllerHealth" }
         has_ca_cert: { type: boolean }
+        auto_install:
+          type: boolean
+          description: Provision or join as soon as the companion enrolls (controllers declared by a setup wizard).
         jobs:
           type: array
           description: The 10 most recent jobs, newest first.

@@ -202,6 +202,10 @@ func runServe(ctx context.Context, args []string) error {
 		if err := links.LinkPending(ctx); err != nil {
 			log.Warn("linked directory accounts not all created", "err", err)
 		}
+		// Replicas waiting for the directory.
+		if err := dcSvc.AutoInstall(ctx); err != nil {
+			log.Warn("automatic controller installation", "err", err)
+		}
 		return nil
 	})
 

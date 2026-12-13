@@ -153,6 +153,9 @@ func (s *Server) dcEnroll(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return dcError(err)
 	}
+	if err := s.dc.AutoInstall(dc.CompanionContext(r.Context(), req.Hostname)); err != nil {
+		s.log.Warn("automatic controller installation", "err", err)
+	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil
 }

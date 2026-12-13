@@ -70,7 +70,7 @@ func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "sta
 func (a *Agent) LoadState() error {
 	data, err := os.ReadFile(a.statePath())
 	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("not enrolled: run \"libreds-dc enroll --url URL --token TOKEN\"")
+		return ErrNotEnrolled
 	}
 	if err != nil {
 		return fmt.Errorf("read state: %w", err)
@@ -163,6 +163,50 @@ func (a *Agent) call(ctx context.Context, path string, auth bool, body, out any)
 		}
 	}
 	return true, nil
+}
+
+// ErrNotEnrolled means the companion has no state yet.
+var ErrNotEnrolled = errors.New("not enrolled: run \"libreds-dc enroll --url URL --token TOKEN\"")
+
+// EnrollLocal enrolls with the one-time file the console leaves when its
+// setup wizard declares this machine as a controller, then deletes it.
+// It returns ErrNotEnrolled when there is no such file.
+func (a *Agent) EnrollLocal(ctx context.Context, path string) error {
+	data, err := os.ReadFile(path) //nolint:gosec // fixed path under the console's data directory.
+	if errors.Is(err, os.ErrNotExist) {
+		return ErrNotEnrolled
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	var le dcproto.LocalEnrollment
+	if err := json.Unmarshal(data, &le); err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	caFile := ""
+	if le.CAFile != "" {
+		ca, err := os.ReadFile(le.CAFile)
+		if err != nil {
+			return fmt.Errorf("read the console CA: %w", err)
+		}
+		caFile = filepath.Join(a.Paths.StateDir, ConsoleCAFile)
+		if err := writeFile(caFile, ca, 0o644); err != nil {
+			return err
+		}
+	}
+	resp, err := a.Enroll(ctx, le.URL, le.Token, caFile, "")
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) || strings.Contains(err.Error(), "jeton") {
+			_ = os.Remove(path) // refused for good: do not retry forever
+		}
+		return fmt.Errorf("local enrollment: %w", err)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		a.Log.Warn("local enrollment file not deleted", "path", path, "err", err)
+	}
+	a.Log.Info("enrolled with the local console", "role", resp.Role, "url", le.URL)
+	return nil
 }
 
 // ConsoleCAFile is where a CA pinned by fingerprint is saved.

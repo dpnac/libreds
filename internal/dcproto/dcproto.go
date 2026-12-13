@@ -140,3 +140,16 @@ type SysvolStatus struct {
 	OK       bool       `json:"ok"`
 	Error    string     `json:"error,omitempty"`
 }
+
+// LocalEnrollmentFile is written by the console, in its data directory,
+// when the setup wizard declares this very machine as a controller: the
+// companion installed on it enrolls by itself (libreds-dc-enroll.path).
+const LocalEnrollmentFile = "dc-enroll.json"
+
+// LocalEnrollment is the content of LocalEnrollmentFile.
+type LocalEnrollment struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+	// CAFile is the console's internal CA (automatic TLS), if any.
+	CAFile string `json:"ca_file,omitempty"`
+}
