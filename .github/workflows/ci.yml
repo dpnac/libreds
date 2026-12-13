@@ -34,7 +34,13 @@ jobs:
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
-      - name: Tests (unitaires + PostgreSQL)
+      - name: Contrôleur Samba AD de test
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq samba-ad-dc
+          sudo systemctl stop smbd nmbd winbind samba-ad-dc 2>/dev/null || true
+          sudo scripts/samba-testdc.sh /tmp/libreds-testdc | sed -e 's/^export //' -e "s/'//g" >> "$GITHUB_ENV"
+      - name: Tests (unitaires + PostgreSQL + Samba AD)
         env:
           LIBREDS_TEST_DATABASE_URL: postgres://libreds:libreds@127.0.0.1:5432/libreds_test
         run: go test -race ./...
