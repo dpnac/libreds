@@ -3,7 +3,7 @@
 # servi par GitHub Pages sur https://libreds.dpnac.fr/apt
 #
 # Environnement "release" (voir le README de libreds-apt) :
-#   variable APT_APP_CLIENT_ID      Client ID de la GitHub App dpnac installée sur libreds-apt seul
+#   variable APT_APP_CLIENT_ID      (ou secret) Client ID de la GitHub App dpnac installée sur libreds-apt seul
 #                                   (permission Contents : read and write)
 #   secret   APT_APP_PRIVATE_KEY    clé privée (.pem) de cette GitHub App
 #   secret   APT_SIGNING_KEY        sous-clé GPG de signature (armor, exportée avec "!")
@@ -56,7 +56,7 @@ jobs:
   publish-apt:
     needs: build
     runs-on: ubuntu-latest
-    environment: release          # approbation manuelle + secrets de signature
+    environment: release          # secrets de signature, tags v* seulement (+ approbation si disponible)
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -68,7 +68,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ vars.APT_APP_CLIENT_ID }}
+          # Client ID: environment variable, or secret if stored as one.
+          client-id: ${{ vars.APT_APP_CLIENT_ID || secrets.APT_APP_CLIENT_ID }}
           private-key: ${{ secrets.APT_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: libreds-apt
