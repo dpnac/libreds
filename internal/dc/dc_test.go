@@ -321,6 +321,17 @@ func TestInstallAgainstSamba(t *testing.T) {
 	if dc1, job = bindJob(dc1.ID); job != nil || !dc1.sambaBound || dc1.Status != StatusActive {
 		t.Fatalf("after bind: job %+v, controller %+v", job, dc1)
 	}
+	// Bound again after an upgrade (migration resetting samba_bound): at
+	// once, a job that succeeded does not count.
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET samba_bound = false WHERE id = $1`, dc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if dc1, job = bindJob(dc1.ID); job == nil || job.Kind != dcproto.JobBindAddress {
+		t.Fatalf("rebind job = %+v", job)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
 	// A failure (older companion) is retried an hour later, not at once.
 	dc2, job = bindJob(dc2.ID)
 	if job == nil || job.Kind != dcproto.JobBindAddress {
