@@ -61,7 +61,7 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 	case line == "samba-tool fsmo show":
 		return "SchemaMasterRole owner: CN=NTDS Settings,CN=DC1,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=entreprise,DC=lan\n" +
 			"PdcEmulationMasterRole owner: CN=NTDS Settings,CN=DC1,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=entreprise,DC=lan\n", nil
-	case line == "samba-tool drs showrepl --json":
+	case line == "samba-tool drs showrepl --json 127.0.0.1":
 		return `WARNING: x
 {"repsFrom": [
  {"NC dn": "DC=entreprise,DC=lan", "DSA": "Default-First-Site-Name\\DC2", "last attempt message": "was successful", "consecutive failures": 0, "last success": "Sat Dec  6 05:46:40 2025 UTC", "is deleted": false},

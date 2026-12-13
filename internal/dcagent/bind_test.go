@@ -64,6 +64,9 @@ func TestBindAddress(t *testing.T) {
 			t.Errorf("missing %q in %v", want, f.calls)
 		}
 	}
+	if hosts := read(t, a.Paths.Hosts); strings.Contains(hosts, "127.0.1.1") || !strings.Contains(hosts, "127.0.0.1\tdc1.entreprise.lan dc1 # libreds-dc") {
+		t.Errorf("hosts =\n%s", hosts)
+	}
 	if f.has("samba-tool dns delete 127.0.0.1 entreprise.lan @ A 127.0.0.1") {
 		t.Error("the declared address was removed from DNS")
 	}

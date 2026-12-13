@@ -1,23 +1,39 @@
 <script lang="ts">
-	import { api, type AuditEvent, type SystemInfo } from '#lib/api.ts';
+	import { api, type AuditEvent, type Controller, type SystemInfo } from '#lib/api.ts';
 	import { actionLabels, errorMessage, relative } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 
 	let sys = $state<SystemInfo | null>(null);
 	let recent = $state<AuditEvent[]>([]);
 	let error = $state('');
+	let controllers = $state<Controller[] | null>(null);
 
 	$effect(() => {
-		if (can('system.read')) api<SystemInfo>('GET', '/system').then((r) => (sys = r)).catch((e) => (error = errorMessage(e)));
+		if (can('system.read')) {
+			api<SystemInfo>('GET', '/system').then((r) => (sys = r)).catch((e) => (error = errorMessage(e)));
+			api<{ controllers: Controller[] }>('GET', '/controllers')
+				.then((r) => (controllers = r.controllers))
+				.catch(() => (controllers = null));
+		}
 		if (can('audit.read'))
 			api<{ events: AuditEvent[] }>('GET', '/audit?limit=6')
 				.then((r) => (recent = r.events))
 				.catch((e) => (error = errorMessage(e)));
 	});
 
+	// Samba AD DC: from the controllers and their last health report.
+	const samba = $derived.by(() => {
+		const active = (controllers ?? []).filter((c) => c.status === 'active');
+		if (!controllers) return { label: 'Inconnu', cls: '' };
+		if (active.length === 0)
+			return controllers.some((c) => c.status === 'installing') ? { label: 'Installation', cls: 'warn' } : { label: 'Non configuré', cls: '' };
+		if (active.some((c) => c.health.samba_running === false)) return { label: 'Arrêté', cls: 'bad' };
+		if (active.some((c) => (c.health.errors?.length ?? 0) > 0 || c.health.replication?.some((r) => !r.ok))) return { label: 'À vérifier', cls: 'warn' };
+		return { label: 'Opérationnel', cls: 'ok' };
+	});
+
 	// Building blocks LibreDS drives; connectors arrive with later phases.
 	const modules = [
-		{ name: 'Samba AD DC', detail: 'Annuaire, Kerberos, DNS, GPO', phase: 2 },
 		{ name: 'Ory Hydra', detail: 'OIDC / OAuth 2.0', phase: 3 },
 		{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 },
 		{ name: 'NetBird', detail: 'Réseau overlay', phase: 4 }
@@ -58,6 +74,10 @@
 				<div class="row" style="justify-content: space-between"><b>PostgreSQL</b><span class="chip ok">Opérationnel</span></div>
 				<span class="muted small">État LibreDS et file de tâches</span>
 			</div>
+			<a class="mod" href="/controllers">
+				<div class="row" style="justify-content: space-between"><b>Samba AD DC</b><span class="chip {samba.cls}">{samba.label}</span></div>
+				<span class="muted small">Annuaire, Kerberos, DNS, GPO — {(controllers ?? []).filter((c) => c.status === 'active').length} contrôleur(s) actif(s)</span>
+			</a>
 			{#each modules as m (m.name)}
 				<div class="mod">
 					<div class="row" style="justify-content: space-between"><b>{m.name}</b><span class="chip">Non configuré</span></div>
@@ -94,6 +114,8 @@
 	.kpi b.bad { color: var(--danger); }
 	.modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 	.mod { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+	a.mod { color: inherit; text-decoration: none; }
+	a.mod:hover { border-color: var(--link); }
 	.act { padding: 11px 0; border-bottom: 1px solid var(--line); }
 	.act:last-child { border-bottom: 0; }
 </style>

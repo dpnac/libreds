@@ -690,11 +690,19 @@ func (s *Service) Heartbeat(ctx context.Context, c Controller, h dcproto.Health)
 	if h.CheckedAt.IsZero() {
 		h.CheckedAt = s.now()
 	}
+	var facts []byte // NULL keeps the stored facts
+	if h.Facts != nil {
+		var err error
+		if facts, err = json.Marshal(h.Facts); err != nil {
+			return fmt.Errorf("marshal facts: %w", err)
+		}
+		h.Facts = nil
+	}
 	body, err := json.Marshal(h)
 	if err != nil {
 		return fmt.Errorf("marshal health: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET health = $2, last_seen_at = now() WHERE id = $1`, c.ID, body); err != nil {
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET health = $2, facts = COALESCE($3, facts), last_seen_at = now() WHERE id = $1`, c.ID, body, facts); err != nil {
 		return fmt.Errorf("store health: %w", err)
 	}
 	return nil

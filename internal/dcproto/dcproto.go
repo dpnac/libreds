@@ -131,6 +131,9 @@ type Health struct {
 	Replication []ReplLink    `json:"replication,omitempty"`
 	Sysvol      *SysvolStatus `json:"sysvol,omitempty"`
 	Errors      []string      `json:"errors,omitempty"`
+	// Facts refresh the ones sent at enrollment (versions after an
+	// upgrade); they are stored apart from the health.
+	Facts *Facts `json:"facts,omitempty"`
 }
 
 // ReplLink is one inbound replication link (samba-tool drs showrepl).

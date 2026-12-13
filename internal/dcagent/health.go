@@ -3,6 +3,9 @@ package dcagent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -15,10 +18,14 @@ func (a *Agent) Health(ctx context.Context) dcproto.Health {
 	if out, err := a.runner.Run(ctx, nil, "samba", "--version"); err == nil {
 		h.SambaVersion = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "Version "))
 	}
-	if a.provisionedRealm(ctx) == "" {
+	realm := a.provisionedRealm(ctx)
+	if realm == "" {
 		h.Errors = append(h.Errors, "aucun domaine installé")
 		h.Sysvol = a.getSysvol()
 		return h
+	}
+	if err := a.reconcileHosts(realm); err != nil {
+		h.Errors = append(h.Errors, err.Error())
 	}
 	out, err := a.runner.Run(ctx, nil, "systemctl", "is-active", "samba-ad-dc")
 	h.SambaRunning = err == nil && strings.TrimSpace(out) == "active"
@@ -34,7 +41,9 @@ func (a *Agent) Health(ctx context.Context) dcproto.Health {
 	} else {
 		h.Errors = append(h.Errors, "samba-tool fsmo show : "+firstLine(out))
 	}
-	if out, err := a.runner.Run(ctx, nil, "samba-tool", "drs", "showrepl", "--json"); err == nil {
+	// Over the loopback: Samba listens on the controller's address and the
+	// loopback only, and the host name may resolve elsewhere.
+	if out, err := a.runner.Run(ctx, nil, "samba-tool", "drs", "showrepl", "--json", "127.0.0.1"); err == nil {
 		links, perr := parseShowrepl(out)
 		if perr != nil {
 			h.Errors = append(h.Errors, "samba-tool drs showrepl : "+perr.Error())
@@ -47,8 +56,64 @@ func (a *Agent) Health(ctx context.Context) dcproto.Health {
 	return h
 }
 
+// reconcileHosts keeps this host's name on the address Samba listens on in
+// /etc/hosts: cloud images rewrite the file at boot, and Samba (DRS, KCC)
+// reaches itself by name.
+func (a *Agent) reconcileHosts(realm string) error {
+	addr := a.boundAddress()
+	if addr == "" || realm == "?" {
+		return nil
+	}
+	host, err := a.hostname()
+	if err != nil {
+		return fmt.Errorf("nom d'hôte : %w", err)
+	}
+	short, _, _ := strings.Cut(strings.ToLower(host), ".")
+	fqdn := short + "." + strings.ToLower(realm)
+	l := &log{}
+	changed, err := a.ensureHosts(l, map[string]string{fqdn: addr}, short)
+	if changed {
+		a.Log.Info("/etc/hosts corrected", "name", fqdn, "address", addr, "log", l.String())
+	}
+	if err != nil {
+		return fmt.Errorf("%s : %s ne pointe pas vers %s (%w)", a.Paths.Hosts, fqdn, addr, err)
+	}
+	return nil
+}
+
+// boundAddress is the address Samba is limited to ("interfaces = lo ADDR"
+// in smb.conf), or "" when it listens everywhere.
+func (a *Agent) boundAddress() string {
+	data, err := os.ReadFile(a.Paths.SambaConf)
+	if err != nil {
+		return ""
+	}
+	section := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			section = strings.ToLower(strings.Trim(t, "[] "))
+			continue
+		}
+		k, v, ok := smbKey(t)
+		if section != "global" || !ok || k != "interfaces" {
+			continue
+		}
+		for _, f := range strings.Fields(v) {
+			if ip, err := netip.ParseAddr(f); err == nil && !ip.IsLoopback() {
+				return ip.String()
+			}
+		}
+	}
+	return ""
+}
+
 func (a *Agent) reportHealth(ctx context.Context) error {
-	_, err := a.call(ctx, "/dc/heartbeat", true, a.Health(ctx), nil)
+	h := a.Health(ctx)
+	// Facts too: the companion and Samba versions change with upgrades.
+	f := a.facts(ctx)
+	h.Facts = &f
+	_, err := a.call(ctx, "/dc/heartbeat", true, h, nil)
 	return err
 }
 

@@ -73,33 +73,69 @@ func (a *Agent) prepareHost(ctx context.Context, l *log) error {
 	return nil
 }
 
-// ensureHosts makes each fqdn resolve to its address in /etc/hosts, and
-// drops the Debian 127.0.1.1 alias of this host (Samba must not register
-// a loopback address).
-func (a *Agent) ensureHosts(l *log, entries map[string]string, self string) error {
+// ensureHosts makes each fqdn resolve to its address in /etc/hosts. It
+// drops every other mapping of these names and of this host's short name,
+// and the Debian 127.0.1.1 alias of this host: Samba must neither register
+// nor reach itself on a loopback or another address. Other names on the
+// same lines are kept. It reports whether the file changed.
+func (a *Agent) ensureHosts(l *log, entries map[string]string, self string) (bool, error) {
 	data, err := os.ReadFile(a.Paths.Hosts)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("lire %s : %w", a.Paths.Hosts, err)
+		return false, fmt.Errorf("lire %s : %w", a.Paths.Hosts, err)
 	}
+	want := hostsContent(string(data), entries, self)
+	if want == string(data) {
+		return false, nil
+	}
+	if err := backup(l, a.Paths.Hosts); err != nil {
+		return false, err
+	}
+	names := make([]string, 0, len(entries))
+	for fqdn, addr := range entries {
+		names = append(names, fqdn+" → "+addr)
+	}
+	slices.Sort(names)
+	l.printf("%s : %s", a.Paths.Hosts, strings.Join(names, ", "))
+	if err := writeFile(a.Paths.Hosts, []byte(want), 0o644); err != nil {
+		return true, err
+	}
+	a.keepHosts(l)
+	return true, nil
+}
+
+// hostsContent is /etc/hosts with the entries of ensureHosts.
+func hostsContent(data string, entries map[string]string, self string) string {
+	self = strings.ToLower(self)
 	var out []string
-	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && !strings.HasPrefix(fields[0], "#") {
-			drop := false
-			for _, name := range fields[1:] {
-				short, _, _ := strings.Cut(strings.ToLower(name), ".")
-				if _, ok := entries[strings.ToLower(name)]; ok {
-					drop = true
-				}
-				if fields[0] == "127.0.1.1" && short == self {
-					drop = true
-				}
+	for _, line := range strings.Split(strings.TrimRight(data, "\n"), "\n") {
+		body, comment, _ := strings.Cut(line, "#")
+		fields := strings.Fields(body)
+		if len(fields) < 2 {
+			if line != "" || len(out) > 0 {
+				out = append(out, line)
 			}
-			if drop {
+			continue
+		}
+		var keep []string
+		for _, name := range fields[1:] {
+			lower := strings.ToLower(name)
+			short, _, _ := strings.Cut(lower, ".")
+			_, managed := entries[lower]
+			if managed || lower == self || (fields[0] == "127.0.1.1" && short == self) {
 				continue
 			}
+			keep = append(keep, name)
 		}
-		out = append(out, line)
+		switch {
+		case len(keep) == len(fields)-1:
+			out = append(out, line)
+		case len(keep) > 0:
+			kept := fields[0] + "\t" + strings.Join(keep, " ")
+			if c := strings.TrimSpace(comment); c != "" {
+				kept += " # " + c
+			}
+			out = append(out, kept)
+		}
 	}
 	names := make([]string, 0, len(entries))
 	for fqdn := range entries {
@@ -110,11 +146,25 @@ func (a *Agent) ensureHosts(l *log, entries map[string]string, self string) erro
 		short, _, _ := strings.Cut(fqdn, ".")
 		out = append(out, entries[fqdn]+"\t"+fqdn+" "+short+" # libreds-dc")
 	}
-	if err := backup(l, a.Paths.Hosts); err != nil {
-		return err
+	return strings.Join(out, "\n") + "\n"
+}
+
+// keepHosts stops cloud-init from rewriting /etc/hosts at boot: cloud
+// images regenerate it with the 127.0.1.1 alias.
+func (a *Agent) keepHosts(l *log) {
+	if a.Paths.CloudCfgD == "" || !exists(a.Paths.CloudCfgD) {
+		return
 	}
-	l.printf("%s : %s", a.Paths.Hosts, strings.Join(names, ", "))
-	return writeFile(a.Paths.Hosts, []byte(strings.Join(out, "\n")+"\n"), 0o644)
+	path := filepath.Join(a.Paths.CloudCfgD, "99-libreds-dc.cfg")
+	const conf = "# libreds-dc: /etc/hosts is managed by libreds-dc.\nmanage_etc_hosts: false\n"
+	if cur, err := os.ReadFile(path); err == nil && string(cur) == conf {
+		return
+	}
+	if err := writeFile(path, []byte(conf), 0o644); err != nil {
+		l.printf("cloud-init : %v", err)
+		return
+	}
+	l.printf("%s : cloud-init ne réécrit plus /etc/hosts", path)
 }
 
 // nameservers returns the resolvers of resolv.conf.
@@ -277,7 +327,7 @@ func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayloa
 	if err := a.prepareHost(ctx, l); err != nil {
 		return "", err
 	}
-	if err := a.ensureHosts(l, map[string]string{fqdn: p.Address}, p.Hostname); err != nil {
+	if _, err := a.ensureHosts(l, map[string]string{fqdn: p.Address}, p.Hostname); err != nil {
 		return "", err
 	}
 	args := []string{"domain", "provision",
@@ -343,7 +393,7 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 		return "", err
 	}
 	primary := p.PrimaryHostname + "." + p.DNSDomain
-	if err := a.ensureHosts(l, map[string]string{
+	if _, err := a.ensureHosts(l, map[string]string{
 		p.Hostname + "." + p.DNSDomain: p.Address,
 		primary:                        p.PrimaryAddress,
 	}, p.Hostname); err != nil {

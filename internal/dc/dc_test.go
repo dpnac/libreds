@@ -149,6 +149,17 @@ func TestEnrollmentAndJobs(t *testing.T) {
 	if c, _ := s.Get(ctx, dc1.ID); !c.Health.SambaRunning || c.LastSeenAt == nil {
 		t.Fatalf("health = %+v", c.Health)
 	}
+	// Facts sent with the health replace the enrollment ones; a health
+	// without facts keeps them.
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true, Facts: &dcproto.Facts{Companion: "0.2.0", OS: "Debian GNU/Linux 13 (trixie)"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(ctx, dc1.ID); c.Facts.Companion != "0.2.0" || c.Health.Facts != nil {
+		t.Fatalf("facts = %+v, health = %+v", c.Facts, c.Health)
+	}
 	if _, err := s.Directory(ctx); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("Directory before install = %v", err)
 	}

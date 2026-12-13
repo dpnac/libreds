@@ -28,6 +28,7 @@ type Paths struct {
 	ChronyConfD string // /etc/chrony/conf.d
 	NTPSignd    string // /var/lib/samba/ntp_signd
 	SystemdDir  string // /etc/systemd/system
+	CloudCfgD   string // /etc/cloud/cloud.cfg.d (used only if it exists)
 }
 
 // DefaultPaths are the Debian locations.
@@ -43,6 +44,7 @@ func DefaultPaths() Paths {
 		ChronyConfD: "/etc/chrony/conf.d",
 		NTPSignd:    "/var/lib/samba/ntp_signd",
 		SystemdDir:  "/etc/systemd/system",
+		CloudCfgD:   "/etc/cloud/cloud.cfg.d",
 	}
 }
 
