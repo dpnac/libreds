@@ -47,6 +47,11 @@ présente (interface NetBird lancée après lui, par exemple). Les contrôleurs 
 sont mis à jour par le compagnon dès sa mise à jour, et les enregistrements DNS de leurs autres adresses
 sont supprimés.
 
+Avec NetBird, le résolveur DNS de NetBird prend par défaut le port 53 de l'adresse NetBird, celui du DNS
+du domaine. Sur chaque contrôleur, déplacez-le avant d'installer ou de joindre le domaine
+(`netbird down`, puis `netbird up --dns-resolver-address 127.0.0.153:53`). La page Contrôleurs de domaine
+signale ce conflit, ainsi qu'un Samba qui n'écoute pas sur l'adresse déclarée.
+
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
 À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP

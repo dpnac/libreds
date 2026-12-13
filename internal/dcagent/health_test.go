@@ -2,6 +2,7 @@ package dcagent
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,8 +81,9 @@ func TestHealthReconcilesHosts(t *testing.T) {
 	if !f.has("samba-tool drs showrepl --json 127.0.0.1") || len(h.Replication) != 2 {
 		t.Fatalf("showrepl not over the loopback: %v / %+v", f.calls, h)
 	}
-	for _, e := range h.Errors {
-		t.Errorf("health error: %s", e)
+	// Nothing listens on 10.0.0.10 here.
+	if len(h.Errors) != 1 || !strings.Contains(h.Errors[0], "Samba n'écoute pas sur 10.0.0.10") {
+		t.Errorf("health errors = %q", h.Errors)
 	}
 	hosts := read(t, a.Paths.Hosts)
 	if strings.Contains(hosts, "127.0.1.1") || !strings.Contains(hosts, "10.0.0.10\tdc1.entreprise.lan dc1 # libreds-dc") {
@@ -95,5 +97,42 @@ func TestHealthReconcilesHosts(t *testing.T) {
 	a.Health(ctx)
 	if backups, _ := filepath.Glob(a.Paths.Hosts + ".libreds-*"); len(backups) != 1 {
 		t.Errorf("hosts backups = %v", backups)
+	}
+}
+
+func TestIfaceSpec(t *testing.T) {
+	a := &Agent{prefixes: func() []netip.Prefix {
+		return []netip.Prefix{
+			netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("10.199.1.6/16"),
+			netip.MustParsePrefix("100.64.0.7/32"), netip.MustParsePrefix("fd00::5/128"),
+		}
+	}}
+	for addr, want := range map[string]string{
+		"10.199.1.6":  "10.199.1.6/16", // NetBird
+		"100.64.0.7":  "100.64.0.7/28", // a /32 would read as a broadcast address
+		"fd00::5":     "fd00::5/126",
+		"192.0.2.10":  "192.0.2.10/24", // not present: a default length
+		"2001:db8::9": "2001:db8::9/64",
+		"pas-une-ip":  "pas-une-ip",
+	} {
+		if got := a.ifaceSpec(addr); got != want {
+			t.Errorf("ifaceSpec(%s) = %s, want %s", addr, got, want)
+		}
+	}
+}
+
+func TestCheckListening(t *testing.T) {
+	a, f := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	ctx := context.Background()
+	// The LDAPS stand-in listens on 127.0.0.1; Samba holds port 53.
+	f.out["ss -Hlntup src 127.0.0.1:53"] = `udp UNCONN 0 0 127.0.0.1:53 0.0.0.0:* users:(("dns[master]",pid=995335,fd=49))` + "\n"
+	if errs := a.checkListening(ctx, "127.0.0.1"); len(errs) != 0 {
+		t.Fatalf("errors = %q", errs)
+	}
+	// NetBird's resolver took the port.
+	f.out["ss -Hlntup src 127.0.0.1:53"] = `tcp LISTEN 0 4096 127.0.0.1:53 0.0.0.0:* users:(("netbird",pid=995094,fd=30))` + "\n"
+	errs := a.checkListening(ctx, "127.0.0.1")
+	if len(errs) != 1 || !strings.Contains(errs[0], "pris par netbird") || !strings.Contains(errs[0], "--dns-resolver-address 127.0.0.153:53") {
+		t.Fatalf("errors = %q", errs)
 	}
 }

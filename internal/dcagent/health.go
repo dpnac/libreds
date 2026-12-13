@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"strings"
@@ -33,6 +34,9 @@ func (a *Agent) Health(ctx context.Context) dcproto.Health {
 		h.Errors = append(h.Errors, "le service samba-ad-dc n'est pas actif")
 		h.Sysvol = a.getSysvol()
 		return h
+	}
+	if addr := a.boundAddress(); addr != "" {
+		h.Errors = append(h.Errors, a.checkListening(ctx, addr)...)
 	}
 	host, _ := a.hostname()
 	short, _, _ := strings.Cut(strings.ToUpper(host), ".")
@@ -81,6 +85,42 @@ func (a *Agent) reconcileHosts(realm string) error {
 	return nil
 }
 
+// checkListening reports what keeps the domain from being served on addr:
+// Samba not listening there, or another program holding its DNS port.
+func (a *Agent) checkListening(ctx context.Context, addr string) []string {
+	var errs []string
+	d := net.Dialer{Timeout: 3 * time.Second}
+	if conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(addr, a.ldapsPort)); err != nil {
+		errs = append(errs, fmt.Sprintf("Samba n'écoute pas sur %s (port %s) : les autres contrôleurs et les postes ne peuvent pas le joindre", addr, a.ldapsPort))
+	} else {
+		_ = conn.Close()
+	}
+	if owner := a.dnsPortOwner(ctx, addr); owner != "" {
+		msg := fmt.Sprintf("le port 53 de %s est pris par %s : le DNS du domaine n'y répond pas", addr, owner)
+		if owner == "netbird" {
+			msg += " ; sur cette machine : netbird down, puis netbird up --dns-resolver-address 127.0.0.153:53, puis systemctl restart samba-ad-dc"
+		}
+		errs = append(errs, msg)
+	}
+	return errs
+}
+
+// dnsPortOwner names the program other than Samba listening on addr:53.
+func (a *Agent) dnsPortOwner(ctx context.Context, addr string) string {
+	out, err := a.runner.Run(ctx, nil, "ss", "-Hlntup", "src", net.JoinHostPort(addr, "53"))
+	if err != nil {
+		return ""
+	}
+	for _, field := range strings.Split(out, `(("`)[1:] {
+		name, _, _ := strings.Cut(field, `"`)
+		// Samba's processes: samba, "dns[master]", "dns(0)"…
+		if name != "" && name != "samba" && !strings.HasPrefix(name, "dns") {
+			return name
+		}
+	}
+	return ""
+}
+
 // boundAddress is the address Samba is limited to ("interfaces = lo ADDR"
 // in smb.conf), or "" when it listens everywhere.
 func (a *Agent) boundAddress() string {
@@ -100,6 +140,7 @@ func (a *Agent) boundAddress() string {
 			continue
 		}
 		for _, f := range strings.Fields(v) {
+			f, _, _ = strings.Cut(f, "/")
 			if ip, err := netip.ParseAddr(f); err == nil && !ip.IsLoopback() {
 				return ip.String()
 			}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,7 @@ type fakeRunner struct {
 	calls []string
 	envs  [][]string
 	fail  map[string]string // command prefix → error output
+	out   map[string]string // command prefix → output
 	realm string
 	caPEM []byte
 }
@@ -43,6 +45,11 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 	for prefix, out := range f.fail {
 		if strings.HasPrefix(line, prefix) {
 			return out, errors.New("exit status 1")
+		}
+	}
+	for prefix, out := range f.out {
+		if strings.HasPrefix(line, prefix) {
+			return out, nil
 		}
 	}
 	switch {
@@ -111,12 +118,15 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 	ldaps := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(ldaps.Close)
 	_, port, _ := net.SplitHostPort(ldaps.Listener.Addr().String())
-	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{},
+	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{}, out: map[string]string{},
 		caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ldaps.Certificate().Raw})}
 	a := &Agent{
 		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port,
 		addresses: func() []string { return []string{"203.0.113.7", "127.0.0.1", "2001:db8::7"} },
+		prefixes: func() []netip.Prefix {
+			return []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("203.0.113.7/24")}
+		},
 	}
 	return a, f
 }

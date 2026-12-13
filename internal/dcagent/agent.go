@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	neturl "net/url"
 	"os"
 	"path/filepath"
@@ -52,6 +53,7 @@ type Agent struct {
 	runner    Runner
 	hostname  func() (string, error)
 	addresses func() []string
+	prefixes  func() []netip.Prefix
 	ldapsPort string
 	client    *http.Client
 	state     State
@@ -62,7 +64,7 @@ type Agent struct {
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, ldapsPort: "636"}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636"}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }

@@ -339,7 +339,7 @@ func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayloa
 	if fwd != "" {
 		args = append(args, "--option=dns forwarder = "+fwd)
 	}
-	args = append(args, bindOptions(p.Address)...)
+	args = append(args, a.bindOptions(p.Address)...)
 	if _, err := a.run(ctx, l, nil, "samba-tool", args...); err != nil {
 		return "", fmt.Errorf("samba-tool domain provision : %w", err)
 	}
@@ -417,7 +417,7 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 	if fwd != "" {
 		args = append(args, "--option=dns forwarder = "+fwd)
 	}
-	args = append(args, bindOptions(p.Address)...)
+	args = append(args, a.bindOptions(p.Address)...)
 	// The password goes through the environment, not the command line.
 	if _, err := a.run(ctx, l, []string{"PASSWD=" + p.Password}, "samba-tool", args...); err != nil {
 		return "", fmt.Errorf("samba-tool domain join : %w", err)
@@ -539,14 +539,25 @@ func (a *Agent) getSysvol() *dcproto.SysvolStatus {
 
 // localAddresses lists the host's global unicast addresses.
 func localAddresses() []string {
+	var out []string
+	for _, p := range localPrefixes() {
+		if p.Addr().IsGlobalUnicast() {
+			out = append(out, p.Addr().String())
+		}
+	}
+	return out
+}
+
+// localPrefixes are the host's addresses with their prefix length.
+func localPrefixes() []netip.Prefix {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var out []netip.Prefix
 	for _, ad := range addrs {
-		if p, err := netip.ParsePrefix(ad.String()); err == nil && p.Addr().IsGlobalUnicast() {
-			out = append(out, p.Addr().String())
+		if p, err := netip.ParsePrefix(ad.String()); err == nil {
+			out = append(out, p)
 		}
 	}
 	return out

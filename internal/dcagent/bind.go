@@ -17,8 +17,57 @@ import (
 // registered in DNS under the public address.
 
 // bindOptions are the smb.conf options passed at provision and join.
-func bindOptions(address string) []string {
-	return []string{"--option=interfaces = lo " + address, "--option=bind interfaces only = yes"}
+func (a *Agent) bindOptions(address string) []string {
+	return []string{"--option=interfaces = lo " + a.ifaceSpec(address), "--option=bind interfaces only = yes"}
+}
+
+// ifaceSpec is the "interfaces" entry for address: with its prefix length.
+// Samba matches a bare address against the interfaces it detects, and it
+// skips point-to-point interfaces without a peer address (WireGuard, so
+// NetBird's wt0): it would then listen on the loopback only. Given as
+// address/length, the interface is taken as is.
+func (a *Agent) ifaceSpec(address string) string {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return address
+	}
+	bits := -1
+	if a.prefixes != nil {
+		for _, p := range a.prefixes() {
+			if p.Addr() == addr {
+				bits = p.Bits()
+			}
+		}
+	}
+	if bits < 0 {
+		bits = 24
+		if addr.Is6() {
+			bits = 64
+		}
+	}
+	// Samba reads an address that is its network's first or last one as a
+	// broadcast address and looks for a detected interface again (a /32,
+	// for instance): use a wider network then. The length only sizes
+	// NetBIOS broadcasts.
+	for ; bits > 0; bits-- {
+		if usableIn(addr, bits) {
+			break
+		}
+	}
+	return netip.PrefixFrom(addr, bits).String()
+}
+
+// usableIn reports whether addr is neither the first nor the last address
+// of its network of length bits.
+func usableIn(addr netip.Addr, bits int) bool {
+	b := addr.AsSlice()
+	allZero, allOne := true, true
+	for i := bits; i < len(b)*8; i++ {
+		bit := b[i/8]>>(7-uint(i%8))&1 == 1
+		allZero = allZero && !bit
+		allOne = allOne && bit
+	}
+	return !allZero && !allOne
 }
 
 // dropInPath is the systemd drop-in that makes samba-ad-dc wait for the
@@ -98,7 +147,7 @@ func (a *Agent) ensureBindConf(l *log, address string) (bool, error) {
 	if global < 0 {
 		return false, fmt.Errorf("%s : section [global] introuvable", a.Paths.SambaConf)
 	}
-	want := "lo " + address
+	want := "lo " + a.ifaceSpec(address)
 	if strings.Join(strings.Fields(ifaces), " ") == want && (bindOnly == "yes" || bindOnly == "true") {
 		return false, nil
 	}
@@ -111,7 +160,7 @@ func (a *Agent) ensureBindConf(l *log, address string) (bool, error) {
 	if err := writeFile(a.Paths.SambaConf, []byte(strings.Join(out, "\n")+"\n"), 0o644); err != nil {
 		return false, err
 	}
-	l.printf("%s : Samba n'écoute plus que sur %s et la boucle locale", a.Paths.SambaConf, address)
+	l.printf("%s : Samba n'écoute plus que sur %s et la boucle locale (interfaces = %s)", a.Paths.SambaConf, address, want)
 	return true, nil
 }
 
@@ -138,15 +187,29 @@ func (a *Agent) bindAddress(ctx context.Context, l *log, p dcproto.BindPayload) 
 			return err
 		}
 	}
-	if !confChanged && !unitChanged {
-		l.printf("Samba écoute déjà sur %s uniquement", p.Address)
-	} else {
+	restart := confChanged || unitChanged
+	if !restart {
+		pem, err := os.ReadFile(filepath.Join(a.Paths.SambaPriv, "tls", "ca.pem"))
+		if err == nil {
+			err = a.checkTLS(ctx, p.Address, pem)
+		}
+		if err == nil {
+			l.printf("Samba écoute déjà sur %s uniquement", p.Address)
+		} else {
+			l.printf("Samba ne répond pas sur %s (%v) : on le relance", p.Address, err)
+			restart = true
+		}
+	}
+	if restart {
 		if _, err := a.run(ctx, l, nil, "systemctl", "restart", "samba-ad-dc"); err != nil {
 			return err
 		}
 		if _, err := a.waitForTLS(ctx, l, p.Address); err != nil {
 			return err
 		}
+	}
+	for _, msg := range a.checkListening(ctx, p.Address) {
+		l.printf("Attention : %s", msg)
 	}
 	a.removeOtherRecords(ctx, l, p)
 	return nil

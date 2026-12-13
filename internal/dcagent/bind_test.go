@@ -20,7 +20,7 @@ func TestProvisionBindsToAddress(t *testing.T) {
 		t.Fatalf("provision = %+v", res)
 	}
 	all := strings.Join(f.calls, "\n")
-	if !strings.Contains(all, "--option=interfaces = lo 127.0.0.1 --option=bind interfaces only = yes") {
+	if !strings.Contains(all, "--option=interfaces = lo 127.0.0.1/8 --option=bind interfaces only = yes") {
 		t.Errorf("provision not bound to the address: %v", f.calls)
 	}
 	unit := read(t, a.dropInPath())
@@ -49,7 +49,7 @@ func TestBindAddress(t *testing.T) {
 		t.Fatalf("bind = %+v", res)
 	}
 	conf := read(t, a.Paths.SambaConf)
-	if !strings.Contains(conf, "[global]\n\tinterfaces = lo 127.0.0.1\n\tbind interfaces only = yes\n\tnetbios name = DC1") ||
+	if !strings.Contains(conf, "[global]\n\tinterfaces = lo 127.0.0.1/8\n\tbind interfaces only = yes\n\tnetbios name = DC1") ||
 		strings.Contains(conf, "eth0") || !strings.Contains(conf, "[sysvol]\n\tpath") {
 		t.Errorf("smb.conf =\n%s", conf)
 	}
