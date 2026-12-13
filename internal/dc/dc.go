@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -901,6 +902,47 @@ func (s *Service) TakeAdminPassword(ctx context.Context) (string, error) {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: "directory.admin_password", TargetType: "directory", TargetName: "Administrator"})
+	})
+	if err != nil {
+		return "", err //nolint:wrapcheck // wrapped in the callback.
+	}
+	return pw, nil
+}
+
+// AdminAccount is the domain's built-in administrator, the way in when
+// LibreDS or its service account no longer works.
+const AdminAccount = "Administrator"
+
+// RotateAdminPassword gives the domain Administrator a new random
+// password and returns it, to be shown once: it is not kept. A password
+// still waiting to be shown is dropped (it no longer works).
+func (s *Service) RotateAdminPassword(ctx context.Context) (string, error) {
+	d, err := s.Directory(ctx)
+	if err != nil {
+		return "", err
+	}
+	var pw string
+	for attempt := 0; ; attempt++ {
+		pw = auth.RandomPassword()
+		err = d.SetPasswordByLogin(ctx, AdminAccount, pw)
+		if errors.Is(err, directory.ErrPasswordPolicy) && attempt < 3 {
+			continue
+		}
+		break
+	}
+	entry := audit.Entry{Action: "directory.admin_password_rotate", TargetType: "directory", TargetName: AdminAccount}
+	if err != nil {
+		entry.Outcome, entry.Details = audit.Failure, map[string]string{"error": err.Error()}
+		if aerr := audit.Record(ctx, s.pool, entry); aerr != nil {
+			return "", errors.Join(err, aerr)
+		}
+		return "", fmt.Errorf("reset the Administrator password: %w", err)
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := s.storeSecret(ctx, tx, "admin_password", ""); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, entry)
 	})
 	if err != nil {
 		return "", err //nolint:wrapcheck // wrapped in the callback.

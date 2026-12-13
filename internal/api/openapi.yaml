@@ -878,6 +878,33 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
 
+  /directory/admin-password/rotate:
+    post:
+      tags: [controllers]
+      operationId: rotateAdminPassword
+      summary: Give the domain Administrator a new password, shown once
+      description: |
+        Resets the built-in Administrator account (the way in when LibreDS
+        no longer works) to a new random password, returned once and not
+        kept; a password still waiting to be shown is dropped. Audited as
+        `directory.admin_password_rotate` (failures included).
+      x-permission: settings.write
+      responses:
+        "200":
+          description: The new password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, password]
+                properties:
+                  user: { type: string }
+                  password: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /dc/enroll:
     post:
       tags: [companion]

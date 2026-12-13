@@ -15,7 +15,7 @@
 	let error = $state('');
 	let busy = $state('');
 	let enrollment = $state<{ id: string; token: string; expires_at: string; url: string; ca_sha256?: string } | null>(null);
-	let adminPassword = $state<{ user: string; password: string } | null>(null);
+	let adminPassword = $state<{ user: string; password: string; rotated?: boolean } | null>(null);
 	let copied = $state('');
 
 	const org = $derived(auth.session?.organization);
@@ -114,6 +114,26 @@
 			adminPasswordAvailable = false;
 		} catch (e) {
 			error = errorMessage(e);
+		}
+	}
+
+	async function rotateAdmin() {
+		if (
+			!confirm(
+				'Le compte Administrator du domaine reçoit un nouveau mot de passe, affiché une seule fois ; l’ancien cesse de fonctionner immédiatement. Continuer ?'
+			)
+		)
+			return;
+		busy = 'rotate';
+		try {
+			const r = await api<{ user: string; password: string }>('POST', '/directory/admin-password/rotate');
+			adminPassword = { ...r, rotated: true };
+			adminPasswordAvailable = false;
+			toast('Mot de passe Administrator renouvelé.');
+		} catch (e) {
+			error = errorMessage(e);
+		} finally {
+			busy = '';
 		}
 	}
 
@@ -220,6 +240,13 @@ sudo apt update && sudo apt install libreds-dc`);
 		<span>Le mot de passe du compte <b>Administrator</b> du domaine peut être affiché <b>une seule fois</b>. Conservez-le dans un coffre-fort : c’est l’accès de secours au domaine.</span>
 		<button class="btn sm" onclick={revealAdmin}>Afficher le mot de passe</button>
 	</div>
+{:else if canWrite && primary?.status === 'active'}
+	<section class="card pad row admin-acc">
+		<span class="small"
+			>Compte <b>Administrator</b> du domaine : l’accès de secours si LibreDS ne fonctionne plus. Son mot de passe a été exposé ou doit changer ?</span
+		>
+		<button class="btn sm" disabled={busy === 'rotate'} onclick={rotateAdmin}>Renouveler le mot de passe</button>
+	</section>
 {/if}
 
 {#if canWrite && primary}
@@ -363,7 +390,11 @@ sudo apt update && sudo apt install libreds-dc`);
 {#if adminPassword}
 	<Modal title="Mot de passe du compte Administrator" onclose={() => (adminPassword = null)}>
 		<div class="stack">
-			<div class="alert warn small">Affiché une seule fois : LibreDS vient de l’effacer. Rangez-le dans un coffre-fort.</div>
+			<div class="alert warn small">
+				{adminPassword.rotated
+					? 'Nouveau mot de passe, affiché une seule fois : LibreDS ne le conserve pas et l’ancien ne fonctionne plus. Rangez-le dans un coffre-fort.'
+					: 'Affiché une seule fois : LibreDS vient de l’effacer. Rangez-le dans un coffre-fort.'}
+			</div>
 			<dl class="kv">
 				<dt>Compte</dt><dd class="mono">{org?.netbios_name ?? ''}\{adminPassword.user}</dd>
 				<dt>Mot de passe</dt><dd class="mono">{adminPassword.password}</dd>
@@ -376,6 +407,7 @@ sudo apt update && sudo apt install libreds-dc`);
 {/if}
 
 <style>
+	.admin-acc { justify-content: space-between; gap: 12px; }
 	.join summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 	.join p { margin: 10px 0; }
 	.fp { font-weight: 600; font-size: 13px; letter-spacing: .04em; word-break: break-word; margin-top: 4px; }

@@ -127,6 +127,17 @@ func (s *Server) revealAdminPassword(w http.ResponseWriter, r *http.Request) err
 
 type controllerKey struct{}
 
+// rotateAdminPassword gives the domain Administrator a new password,
+// shown once (not kept).
+func (s *Server) rotateAdminPassword(w http.ResponseWriter, r *http.Request) error {
+	pw, err := s.dc.RotateAdminPassword(r.Context())
+	if err != nil {
+		return dirError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"user": dc.AdminAccount, "password": pw})
+	return nil
+}
+
 func controllerFrom(ctx context.Context) dc.Controller {
 	c, _ := ctx.Value(controllerKey{}).(dc.Controller)
 	return c

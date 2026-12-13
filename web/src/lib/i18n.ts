@@ -94,7 +94,8 @@ export const actionLabels: Record<string, string> = {
 	'dc.job': 'Tâche d’un contrôleur',
 	'dc.status': 'État d’un contrôleur',
 	'directory.bootstrap': 'Préparation de l’annuaire',
-	'directory.admin_password': 'Affichage du mot de passe Administrator'
+	'directory.admin_password': 'Affichage du mot de passe Administrator',
+	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'
 };
 
 export const failureReasons: Record<string, string> = {

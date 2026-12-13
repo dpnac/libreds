@@ -90,6 +90,7 @@ func TestControllersAPI(t *testing.T) {
 		t.Fatalf("health = %v", c["health"])
 	}
 	admin.expectErr(409, "directory_not_ready", "POST", "/directory/admin-password", nil)
+	admin.expectErr(409, "directory_not_ready", "POST", "/directory/admin-password/rotate", nil)
 
 	// Audit: enrollment (with the failed attempt), install, job.
 	for action, n := range map[string]int{"dc.enroll": 3, "dc.enroll_token": 2, "dc.install": 1, "dc.job": 1} {
@@ -112,6 +113,7 @@ func TestControllersAPI(t *testing.T) {
 	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/enrollment", nil)
 	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/install", nil)
 	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password", nil)
+	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password/rotate", nil)
 	// A console session is no companion credential.
 	ro.expectErr(401, "unauthorized", "POST", "/dc/poll", nil)
 }

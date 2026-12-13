@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -226,6 +227,30 @@ func TestInstallAgainstSamba(t *testing.T) {
 	}
 	if _, err := s.TakeAdminPassword(ctx); !errors.Is(err, ErrNoAdminPassword) {
 		t.Fatalf("second TakeAdminPassword = %v", err)
+	}
+
+	// A new Administrator password, shown once; then the test DC's own
+	// password is put back.
+	rotated, err := s.RotateAdminPassword(ctx)
+	if err != nil || rotated == "" || rotated == pw {
+		t.Fatalf("RotateAdminPassword = %v", err)
+	}
+	asAdmin, err := s.connector(ctx, AdminAccount, rotated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := asAdmin.Ping(ctx); err != nil {
+		t.Fatalf("bind with the new Administrator password: %v", err)
+	}
+	if err := d.SetPasswordByLogin(ctx, AdminAccount, pw); err != nil {
+		t.Fatalf("restore the test DC password: %v", err)
+	}
+	var rotations int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = 'directory.admin_password_rotate' AND outcome = 'success'`).Scan(&rotations); err != nil || rotations != 1 {
+		t.Fatalf("rotation audited %d times, %v", rotations, err)
+	}
+	if err := d.SetPasswordByLogin(ctx, "no-such-account", pw); !errors.Is(err, directory.ErrNotFound) {
+		t.Fatalf("unknown account = %v", err)
 	}
 
 	// Replica: join with the service account, then SYSVOL jobs on both.

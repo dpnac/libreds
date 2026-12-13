@@ -337,6 +337,28 @@ func (d *Directory) SetPassword(ctx context.Context, id, password string, mustCh
 	return nil
 }
 
+// SetPasswordByLogin resets the password of the account with this
+// sAMAccountName: for built-in accounts LibreDS does not list
+// (Administrator).
+func (d *Directory) SetPasswordByLogin(ctx context.Context, login, password string) error {
+	c, err := d.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	es, err := search(c, d.base, ldap.ScopeWholeSubtree,
+		"(&(objectClass=user)(sAMAccountName="+ldap.EscapeFilter(login)+"))", []string{"objectGUID"})
+	if err != nil {
+		return err
+	}
+	if len(es) != 1 {
+		return fmt.Errorf("samba: %s: %w", login, directory.ErrNotFound)
+	}
+	m := ldap.NewModifyRequest(es[0].DN, nil)
+	m.Replace("unicodePwd", []string{unicodePwd(password)})
+	return mapErr(c.Modify(m))
+}
+
 // Unlock implements directory.UserProvider.
 func (d *Directory) Unlock(ctx context.Context, id string) error {
 	c, err := d.conn(ctx)
