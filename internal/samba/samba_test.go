@@ -360,3 +360,15 @@ func TestSambaRejectsWrongHost(t *testing.T) {
 		t.Fatalf("Ping with a wrong password = %v", err)
 	}
 }
+
+// Samba generates certificates with negative serial numbers about half of
+// the time: go.mod must keep x509negativeserial=1 for them to parse.
+func TestNegativeSerialCertificate(t *testing.T) {
+	pemCert, err := os.ReadFile("testdata/negative-serial.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !x509.NewCertPool().AppendCertsFromPEM(pemCert) {
+		t.Fatal("certificate with a negative serial number rejected: check the godebug line in go.mod")
+	}
+}

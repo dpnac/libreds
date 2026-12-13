@@ -25,7 +25,14 @@ const errors: Record<string, string> = {
 	self_reset: 'Utilisez « Mon espace » pour votre propre compte.',
 	not_found: 'Élément introuvable.',
 	cross_origin: 'Requête refusée (origine différente).',
-	invalid_json: 'Requête invalide.'
+	invalid_json: 'Requête invalide.',
+	invalid_state: 'Action impossible dans l’état actuel du contrôleur.',
+	primary_not_ready: 'Installez d’abord le contrôleur principal.',
+	directory_not_ready: 'Le domaine n’est pas encore installé.',
+	already_shown: 'Ce mot de passe a déjà été affiché.',
+	already_installed: 'Un domaine est déjà installé.',
+	hostname_mismatch: 'Ce jeton est destiné à un autre contrôleur.',
+	invalid_token: 'Jeton invalide ou expiré.'
 };
 
 export function errorMessage(err: unknown): string {
@@ -46,7 +53,14 @@ export const actionLabels: Record<string, string> = {
 	'admin.update': 'Modification d’un administrateur',
 	'admin.roles': 'Modification des rôles',
 	'admin.reset_password': 'Réinitialisation du mot de passe',
-	'admin.reset_mfa': 'Réinitialisation de la double authentification'
+	'admin.reset_mfa': 'Réinitialisation de la double authentification',
+	'dc.enroll_token': 'Jeton d’enrôlement d’un contrôleur',
+	'dc.enroll': 'Enrôlement d’un contrôleur',
+	'dc.install': 'Installation d’un contrôleur',
+	'dc.job': 'Tâche d’un contrôleur',
+	'dc.status': 'État d’un contrôleur',
+	'directory.bootstrap': 'Préparation de l’annuaire',
+	'directory.admin_password': 'Affichage du mot de passe Administrator'
 };
 
 export const failureReasons: Record<string, string> = {
@@ -56,7 +70,8 @@ export const failureReasons: Record<string, string> = {
 	disabled: 'compte désactivé',
 	bad_totp: 'code TOTP incorrect',
 	bad_recovery_code: 'code de secours incorrect',
-	invalid_token: 'jeton incorrect'
+	invalid_token: 'jeton incorrect',
+	hostname_mismatch: 'nom d’hôte différent'
 };
 
 // Same order and wording as the reference mock-up.

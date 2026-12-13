@@ -3,6 +3,7 @@ package dcagent
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -27,6 +28,7 @@ type fakeRunner struct {
 	envs  [][]string
 	fail  map[string]string // command prefix → error output
 	realm string
+	caPEM []byte
 }
 
 func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...string) (string, error) {
@@ -47,7 +49,7 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 		must(f.t, os.WriteFile(filepath.Join(priv, "sam.ldb"), nil, 0o600))
 		must(f.t, os.WriteFile(filepath.Join(priv, "krb5.conf"), []byte("[libdefaults]\n\tdefault_realm = "+f.realm+"\n"), 0o644))
 		must(f.t, os.WriteFile(f.paths.SambaConf, []byte("[global]\n\trealm = "+f.realm+"\n"), 0o644))
-		must(f.t, os.WriteFile(filepath.Join(priv, "tls", "ca.pem"), []byte("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"), 0o644))
+		must(f.t, os.WriteFile(filepath.Join(priv, "tls", "ca.pem"), f.caPEM, 0o644))
 		return "WARNING: Using passwords on command line is insecure.\nprovisioned", nil
 	case line == "systemctl is-active samba-ad-dc":
 		return "active\n", nil
@@ -102,20 +104,12 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 	must(t, os.WriteFile(p.Hosts, []byte("127.0.0.1\tlocalhost\n127.0.1.1\t"+hostname+".entreprise.lan "+hostname+"\n"), 0o644))
 	must(t, os.WriteFile(p.ResolvConf, []byte("nameserver 192.0.2.53\n"), 0o644))
 	must(t, os.WriteFile(p.SambaConf, []byte("[global]\n\tworkgroup = WORKGROUP\n"), 0o644))
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	must(t, err)
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			c.Close()
-		}
-	}()
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
-	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{}}
+	// Stand-in LDAPS listener: any TLS server whose certificate is the CA.
+	ldaps := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(ldaps.Close)
+	_, port, _ := net.SplitHostPort(ldaps.Listener.Addr().String())
+	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{},
+		caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ldaps.Certificate().Raw})}
 	a := &Agent{
 		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port,

@@ -2,6 +2,10 @@ module github.com/dpnac/libreds
 
 go 1.26.0
 
+// Samba's auto-generated LDAPS certificates use a random serial number that
+// is negative about half of the time; Go rejects those unless asked not to.
+godebug x509negativeserial=1
+
 require (
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/jackc/pgx/v5 v5.13.0

@@ -3,6 +3,8 @@ package dcagent
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -196,17 +198,19 @@ func (a *Agent) waitForTLS(ctx context.Context, l *log, address string) (string,
 	ca := filepath.Join(a.Paths.SambaPriv, "tls", "ca.pem")
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
+		// Samba opens the port before it has finished writing its
+		// certificates: only a handshake verified against a complete CA
+		// file proves both are ready.
 		pem, err := os.ReadFile(ca)
 		if err == nil {
-			conn, derr := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(address, a.ldapsPort))
-			if derr == nil {
-				conn.Close()
+			err = a.checkTLS(ctx, address, pem)
+			if err == nil {
 				l.printf("LDAPS disponible sur %s:%s", address, a.ldapsPort)
 				return string(pem), nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("LDAPS n'a pas démarré (certificat %s, port %s sur %s)", ca, a.ldapsPort, address)
+			return "", fmt.Errorf("LDAPS n'a pas démarré (certificat %s, port %s sur %s) : %w", ca, a.ldapsPort, address, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -214,6 +218,41 @@ func (a *Agent) waitForTLS(ctx context.Context, l *log, address string) (string,
 		case <-time.After(2 * time.Second):
 		}
 	}
+}
+
+// checkTLS completes a TLS handshake with the local LDAPS listener and
+// verifies its certificate chain against caPEM. Samba's certificates carry
+// the host name in the CN only, so the name itself is not checked here.
+func (a *Agent) checkTLS(ctx context.Context, address string, caPEM []byte) error {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("certificat d'autorité incomplet")
+	}
+	d := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 3 * time.Second},
+		Config: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, //nolint:gosec // the chain is verified in VerifyConnection.
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return errors.New("aucun certificat présenté")
+				}
+				inter := x509.NewCertPool()
+				for _, c := range cs.PeerCertificates[1:] {
+					inter.AddCert(c)
+				}
+				_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter})
+				return err //nolint:wrapcheck // reported as is.
+			},
+		},
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(address, a.ldapsPort))
+	if err != nil {
+		return fmt.Errorf("connexion LDAPS : %w", err)
+	}
+	return conn.Close() //nolint:wrapcheck // nothing to add.
 }
 
 // provision creates the domain on the primary. A host already provisioned
