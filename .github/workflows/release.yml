@@ -2,10 +2,12 @@
 # Build des paquets à chaque tag vX.Y.Z, puis publication dans le dépôt APT
 # servi par GitHub Pages sur https://libreds.dpnac.fr/apt
 #
-# Secrets requis (environnement "release") :
-#   APT_SIGNING_KEY        sous-clé GPG de signature (armor, exportée avec "!")
-#   APT_SIGNING_PASSPHRASE phrase de passe de cette sous-clé
-#   APT_REPO_DEPLOY_KEY    clé SSH privée, déclarée en "Deploy key" (écriture) sur le dépôt libreds-apt
+# Environnement "release" (voir le README de libreds-apt) :
+#   variable APT_APP_CLIENT_ID      Client ID de la GitHub App dpnac installée sur libreds-apt seul
+#                                   (permission Contents : read and write)
+#   secret   APT_APP_PRIVATE_KEY    clé privée (.pem) de cette GitHub App
+#   secret   APT_SIGNING_KEY        sous-clé GPG de signature (armor, exportée avec "!")
+#   secret   APT_SIGNING_PASSPHRASE phrase de passe de cette sous-clé
 
 name: release
 
@@ -61,11 +63,22 @@ jobs:
           name: packages
           path: incoming
 
+      # Jeton d'une heure, limité à l'écriture dans libreds-apt.
+      - name: Jeton de la GitHub App
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.APT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: libreds-apt
+          permission-contents: write
+
       - name: Récupérer le dépôt APT (libreds-apt)
         uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/libreds-apt
-          ssh-key: ${{ secrets.APT_REPO_DEPLOY_KEY }}
+          token: ${{ steps.app-token.outputs.token }}
           path: site
 
       - name: Importer la sous-clé de signature
@@ -83,8 +96,8 @@ jobs:
         run: |
           # v1.2.0 -> stable ; v1.2.0-rc1 / -beta -> test
           case "${GITHUB_REF_NAME}" in
-            *-*) COMPONENT=test ;;
-            *)   COMPONENT=stable ;;
+            *-*) COMPONENT="test" ;;
+            *)   COMPONENT="stable" ;;
           esac
           echo "Composant : ${COMPONENT}"
           for deb in ../../incoming/*.deb; do
