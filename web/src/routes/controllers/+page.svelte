@@ -380,7 +380,7 @@ sudo apt update && sudo apt install libreds-dc`);
 		<form class="stack" onsubmit={add}>
 			<p class="muted small" style="margin: 0">Le réplica rejoint le domaine {org?.ad_domain ?? ''} une fois le contrôleur principal actif. Il héberge une copie de l’annuaire, du DNS et de SYSVOL.</p>
 			<label class="field">Nom d’hôte<input class="inp mono" bind:value={aHost} placeholder="dc2" autocomplete="off" oninput={() => (aError = '')} /></label>
-			<label class="field">Adresse IP fixe<input class="inp mono" bind:value={aAddr} placeholder="10.199.1.11" autocomplete="off" oninput={() => (aError = '')} /></label>
+			<label class="field">Adresse IP fixe<input class="inp mono" bind:value={aAddr} placeholder="192.168.1.11" autocomplete="off" oninput={() => (aError = '')} /></label>
 			{#if aError}<div class="alert error">{aError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (adding = false)}>Annuler</button>

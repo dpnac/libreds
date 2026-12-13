@@ -17,7 +17,7 @@ export interface NavGroup {
 export const phases: Record<number, string> = {
 	2: 'Annuaire (connecteur Samba AD, utilisateurs, groupes, OU, DNS)',
 	3: 'SSO (Ory Hydra, clients OIDC, comptes de service, self-service)',
-	4: 'Appareils (agent, enrôlement, inventaire, sudo AD, certificats, NetBird)',
+	4: 'Appareils (agent, enrôlement, inventaire, sudo AD, certificats)',
 	5: 'Sécurité avancée (accès conditionnel, élévation temporaire, LAPS, passkeys)',
 	6: 'Exploitation (supervision avancée, sauvegardes, webhooks, mises à jour)'
 };
@@ -40,8 +40,7 @@ export const nav: NavGroup[] = [
 			{ path: '/enroll-tokens', label: 'Enrôlement', phase: 4 },
 			{ path: '/apps', label: 'Applications', phase: 4 },
 			{ path: '/shares', label: 'Partages & imprimantes', phase: 4 },
-			{ path: '/laps', label: 'Secrets (LAPS, chiffrement)', phase: 5 },
-			{ path: '/netbird', label: 'Réseau NetBird', phase: 4 }
+			{ path: '/laps', label: 'Secrets (LAPS, chiffrement)', phase: 5 }
 		]
 	},
 	{

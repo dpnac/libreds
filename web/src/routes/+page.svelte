@@ -35,8 +35,7 @@
 	// Building blocks LibreDS drives; connectors arrive with later phases.
 	const modules = [
 		{ name: 'Ory Hydra', detail: 'OIDC / OAuth 2.0', phase: 3 },
-		{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 },
-		{ name: 'NetBird', detail: 'Réseau overlay', phase: 4 }
+		{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 }
 	];
 </script>
 

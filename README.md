@@ -1,7 +1,7 @@
 # LibreDS
 
 Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote des briques existantes** :
-Samba AD DC, Ory Hydra, step-ca, SSSD/realmd, NetBird. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
+Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
 ## État : phase 1 (socle)
@@ -42,15 +42,13 @@ tout seul ; sa console relaie l'API vers celle du principal (mêmes données, m�
 indique « serveur principal injoignable » quand celui-ci ne répond pas.
 
 Samba n'est servi que sur l'adresse déclarée pour chaque contrôleur (plus la boucle locale) : choisissez
-une adresse privée (réseau local, VPN, NetBird). Au démarrage, Samba attend que cette adresse soit
-présente (interface NetBird lancée après lui, par exemple). Les contrôleurs installés avant la 0.1.0-rc6
+une adresse privée (réseau local, VPN). Au démarrage, Samba attend que cette adresse soit
+présente (interface d'un VPN lancée après lui, par exemple). Les contrôleurs installés avant la 0.1.0-rc6
 sont mis à jour par le compagnon dès sa mise à jour, et les enregistrements DNS de leurs autres adresses
 sont supprimés.
 
-Avec NetBird, le résolveur DNS de NetBird prend par défaut le port 53 de l'adresse NetBird, celui du DNS
-du domaine. Sur chaque contrôleur, déplacez-le avant d'installer ou de joindre le domaine
-(`netbird down`, puis `netbird up --dns-resolver-address 127.0.0.153:53`). La page Contrôleurs de domaine
-signale ce conflit, ainsi qu'un Samba qui n'écoute pas sur l'adresse déclarée.
+La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse déclarée, et un autre
+programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cette adresse.
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 

@@ -69,7 +69,7 @@
 	// ------------------------------------------------------------ creation
 	const types = ['A', 'AAAA', 'CNAME', 'TXT', 'SRV', 'MX', 'PTR'];
 	const hints: Record<string, [string, string]> = {
-		A: ['10.199.1.30', 'Adresse IPv4.'],
+		A: ['192.168.1.30', 'Adresse IPv4.'],
 		AAAA: ['2001:db8::30', 'Adresse IPv6.'],
 		CNAME: ['srv-web-01', 'Nom cible ; sans point, il est pris dans la zone.'],
 		TXT: ['v=spf1 -all', 'Texte libre.'],

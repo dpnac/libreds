@@ -36,8 +36,8 @@ func localHost() hostInfo {
 	return h
 }
 
-// cgnat is the shared address space overlay networks use (NetBird,
-// Tailscale): private in practice.
+// cgnat is the shared address space overlay networks use: private in
+// practice.
 var cgnat = netip.MustParsePrefix("100.64.0.0/10")
 
 // addressRank orders a controller's candidate addresses: the private one

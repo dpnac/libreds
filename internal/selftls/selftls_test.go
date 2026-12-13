@@ -14,7 +14,7 @@ func TestEnsure(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tls")
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
-	f, err := Ensure(dir, []string{"libreds.entreprise.lan", "10.199.1.5", "localhost", "127.0.0.1"}, now)
+	f, err := Ensure(dir, []string{"libreds.entreprise.lan", "10.0.1.5", "localhost", "127.0.0.1"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestEnsure(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
-	for _, name := range []string{"libreds.entreprise.lan", "10.199.1.5", "localhost"} {
+	for _, name := range []string{"libreds.entreprise.lan", "10.0.1.5", "localhost"} {
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name, CurrentTime: now}); err != nil {
 			t.Errorf("verify %s: %v", name, err)
 		}

@@ -53,7 +53,7 @@ func TestDecodeSambaRecords(t *testing.T) {
 func TestDNSDataRoundTrip(t *testing.T) {
 	long := string(slices.Repeat([]byte("a"), 300))
 	cases := []struct{ typ, in, out string }{
-		{directory.DNSTypeA, "10.199.1.30", ""},
+		{directory.DNSTypeA, "10.0.1.30", ""},
 		{directory.DNSTypeAAAA, "2001:db8::1", ""},
 		{directory.DNSTypeCNAME, "srv-web-01.entreprise.lan.", "srv-web-01.entreprise.lan"},
 		{directory.DNSTypeMX, "10 mail.entreprise.fr", ""},
@@ -109,7 +109,7 @@ func TestSambaDNS(t *testing.T) {
 	if !slices.ContainsFunc(zones, func(z directory.DNSZone) bool { return z.Name == zone }) {
 		t.Fatalf("zones = %+v", zones)
 	}
-	rec := directory.DNSRecord{Name: "srv-test-dns", Type: directory.DNSTypeA, Value: "10.199.1.30"}
+	rec := directory.DNSRecord{Name: "srv-test-dns", Type: directory.DNSTypeA, Value: "10.0.1.30"}
 	_ = d.DeleteDNSRecord(ctx, zone, rec) // leftover of an interrupted run
 	t.Cleanup(func() { _ = d.DeleteDNSRecord(ctx, zone, rec) })
 
@@ -126,7 +126,7 @@ func TestSambaDNS(t *testing.T) {
 	if err := d.AddDNSRecord(ctx, zone, rec); !errors.Is(err, directory.ErrExists) {
 		t.Fatalf("duplicate add = %v", err)
 	}
-	second := directory.DNSRecord{Name: rec.Name, Type: directory.DNSTypeA, Value: "10.199.1.31", TTL: 300}
+	second := directory.DNSRecord{Name: rec.Name, Type: directory.DNSTypeA, Value: "10.0.1.31", TTL: 300}
 	if err := d.AddDNSRecord(ctx, zone, second); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestSambaDNS(t *testing.T) {
 	// Samba's DNS server answers from the directory.
 	if ips := resolve(t, os.Getenv("LIBREDS_TEST_SAMBA_ADDRESS"), rec.Name+"."+zone); len(ips) != 0 {
 		slices.Sort(ips)
-		if !slices.Equal(ips, []string{"10.199.1.30", "10.199.1.31"}) {
+		if !slices.Equal(ips, []string{"10.0.1.30", "10.0.1.31"}) {
 			t.Fatalf("resolved %v", ips)
 		}
 	} else {

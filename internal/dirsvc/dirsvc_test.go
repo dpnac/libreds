@@ -99,11 +99,11 @@ func TestNormalizeDNS(t *testing.T) {
 		in   DNSInput
 		want directory.DNSRecord
 	}{
-		{DNSInput{Name: "SRV-Web-01", Type: "a", Value: " 10.199.1.30 "}, directory.DNSRecord{Name: "srv-web-01", Type: "A", Value: "10.199.1.30"}},
+		{DNSInput{Name: "SRV-Web-01", Type: "a", Value: " 10.0.1.30 "}, directory.DNSRecord{Name: "srv-web-01", Type: "A", Value: "10.0.1.30"}},
 		{DNSInput{Name: "intranet.entreprise.lan.", Type: "CNAME", Value: "srv-web-01"}, directory.DNSRecord{Name: "intranet", Type: "CNAME", Value: "srv-web-01.entreprise.lan"}},
 		{DNSInput{Name: "@", Type: "MX", Value: "10 mail.entreprise.fr."}, directory.DNSRecord{Name: "@", Type: "MX", Value: "10 mail.entreprise.fr"}},
 		{DNSInput{Name: "_https._tcp", Type: "SRV", Value: "0 5 443 srv-web-01", TTL: 300}, directory.DNSRecord{Name: "_https._tcp", Type: "SRV", Value: "0 5 443 srv-web-01.entreprise.lan", TTL: 300}},
-		{DNSInput{Name: "*.apps", Type: "A", Value: "10.199.1.31"}, directory.DNSRecord{Name: "*.apps", Type: "A", Value: "10.199.1.31"}},
+		{DNSInput{Name: "*.apps", Type: "A", Value: "10.0.1.31"}, directory.DNSRecord{Name: "*.apps", Type: "A", Value: "10.0.1.31"}},
 	}
 	for _, c := range cases {
 		got, err := normalize(c.in, zone)
@@ -132,7 +132,7 @@ func TestClassifyDNS(t *testing.T) {
 		{Name: "dc1", Type: "A", Value: "10.0.0.10"},
 		{Name: "gc._msdcs", Type: "A", Value: "10.0.0.10"},
 		{Name: "pc-042", Type: "A", Value: "10.0.0.42", Dynamic: true},
-		{Name: "srv-web-01", Type: "A", Value: "10.199.1.30"},
+		{Name: "srv-web-01", Type: "A", Value: "10.0.1.30"},
 	}, "entreprise.lan")
 	want := []string{OriginSamba, OriginSamba, OriginSamba, OriginSamba, OriginDynamic, OriginManual}
 	for i, r := range rs {

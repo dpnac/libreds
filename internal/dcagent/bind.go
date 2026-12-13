@@ -12,7 +12,7 @@ import (
 )
 
 // Samba listens on the controller's declared address only (plus the
-// loopback): on a host with a public address and a private one (NetBird,
+// loopback): on a host with a public address and a private one (overlay,
 // VPN), the directory must not be reachable from the Internet nor
 // registered in DNS under the public address.
 
@@ -24,7 +24,7 @@ func (a *Agent) bindOptions(address string) []string {
 // ifaceSpec is the "interfaces" entry for address: with its prefix length.
 // Samba matches a bare address against the interfaces it detects, and it
 // skips point-to-point interfaces without a peer address (WireGuard, so
-// NetBird's wt0): it would then listen on the loopback only. Given as
+// VPN overlays): it would then listen on the loopback only. Given as
 // address/length, the interface is taken as is.
 func (a *Agent) ifaceSpec(address string) string {
 	addr, err := netip.ParseAddr(address)
@@ -77,11 +77,11 @@ func (a *Agent) dropInPath() string {
 }
 
 // dropIn waits, before Samba starts, for the declared address to be up:
-// it may sit on an interface that comes later (NetBird, VPN), and Samba
+// it may sit on an interface that comes later (a VPN), and Samba
 // binds only to addresses present when it starts.
 func dropIn(address string) string {
 	return "# libreds-dc: Samba listens on " + address + " only; wait for it at boot.\n" +
-		"[Unit]\nWants=network-online.target\nAfter=network-online.target netbird.service\n\n" +
+		"[Unit]\nWants=network-online.target\nAfter=network-online.target\n\n" +
 		"[Service]\nExecStartPre=/bin/sh -c 'for i in $$(seq 60); do [ -n \"$$(ip -o addr show to " + address +
 		")\" ] && exit 0; sleep 1; done; echo \"" + address + " absente : Samba démarre sans elle\" >&2'\n"
 }

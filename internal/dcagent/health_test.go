@@ -103,12 +103,12 @@ func TestHealthReconcilesHosts(t *testing.T) {
 func TestIfaceSpec(t *testing.T) {
 	a := &Agent{prefixes: func() []netip.Prefix {
 		return []netip.Prefix{
-			netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("10.199.1.6/16"),
+			netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("10.0.1.6/16"),
 			netip.MustParsePrefix("100.64.0.7/32"), netip.MustParsePrefix("fd00::5/128"),
 		}
 	}}
 	for addr, want := range map[string]string{
-		"10.199.1.6":  "10.199.1.6/16", // NetBird
+		"10.0.1.6":    "10.0.1.6/16",   // a WireGuard overlay
 		"100.64.0.7":  "100.64.0.7/28", // a /32 would read as a broadcast address
 		"fd00::5":     "fd00::5/126",
 		"192.0.2.10":  "192.0.2.10/24", // not present: a default length
@@ -129,10 +129,10 @@ func TestCheckListening(t *testing.T) {
 	if errs := a.checkListening(ctx, "127.0.0.1"); len(errs) != 0 {
 		t.Fatalf("errors = %q", errs)
 	}
-	// NetBird's resolver took the port.
-	f.out["ss -Hlntup src 127.0.0.1:53"] = `tcp LISTEN 0 4096 127.0.0.1:53 0.0.0.0:* users:(("netbird",pid=995094,fd=30))` + "\n"
+	// A VPN's resolver took the port.
+	f.out["ss -Hlntup src 127.0.0.1:53"] = `tcp LISTEN 0 4096 127.0.0.1:53 0.0.0.0:* users:(("vpnd",pid=995094,fd=30))` + "\n"
 	errs := a.checkListening(ctx, "127.0.0.1")
-	if len(errs) != 1 || !strings.Contains(errs[0], "pris par netbird") || !strings.Contains(errs[0], "--dns-resolver-address 127.0.0.153:53") {
+	if len(errs) != 1 || !strings.Contains(errs[0], "pris par vpnd") {
 		t.Fatalf("errors = %q", errs)
 	}
 }

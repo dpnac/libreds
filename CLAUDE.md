@@ -3,7 +3,8 @@
 LibreDS (open source Directory Services) est une console moderne, façon Microsoft Entra ID,
 qui **pilote des briques existantes** sans réimplémenter leurs protocoles :
 Samba AD DC (annuaire, Kerberos, DNS, GPO), Ory Hydra (OIDC / OAuth 2.0), step-ca (PKI),
-SSSD / realmd (postes Linux), NetBird (réseau overlay).
+SSSD / realmd (postes Linux).
+Le réseau entre sites et postes (VPN, overlay) n'est pas géré par LibreDS.
 
 Maquette interactive de référence (toutes les pages et parcours) :
 https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
@@ -57,7 +58,7 @@ Assistant d'initialisation (organisation, domaine AD + domaine mail public / suf
 format d'identifiants, contrôleur principal + réplica, 1er admin + TOTP + codes de secours) ·
 utilisateurs (DN, e-mail auto prenom.nom@, UPN, clés SSH, mots de passe d'application, sessions,
 départ en un clic, import CSV + modèles) · groupes (sécurité / diffusion, imbrication, propriétaires,
-usages) · OU · appareils (enrôlement par token, inventaire, IP NetBird, actions à distance, LAPS +
+usages) · OU · appareils (enrôlement par token, inventaire, actions à distance, LAPS +
 clés BitLocker/LUKS, certificats machines auto) · adhésion automatique (règles attribut/opérateur/valeur) ·
 partages & imprimantes · politiques (accès conditionnel, HBAC, sudo depuis l'AD, élévation temporaire
 avec approbation, mots de passe) · SSO (clients OIDC/SAML, URLs multiples de redirection/déconnexion,
@@ -74,7 +75,7 @@ recherche Ctrl+K.
 2. **Annuaire** : connecteur Samba AD (users, groupes, OU, DN, mots de passe), assistant d'init
    (provision DC1, join DC2, SYSVOL), DNS.
 3. **SSO** : Hydra (login/consent dans LibreDS), clients OIDC, comptes de service, self-service.
-4. **Appareils** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats, NetBird.
+4. **Appareils** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats.
 5. **Sécurité avancée** : accès conditionnel, élévation temporaire, LAPS, passkeys, journal des connexions.
 6. **Exploitation** : supervision, sauvegardes, webhooks, mises à jour depuis la console.
 

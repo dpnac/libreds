@@ -433,7 +433,7 @@
 				</div>
 				<div class="hint">
 					Si ce réplica est déjà prévu sur le principal sous ce nom, il est repris ; sinon il y est ajouté. Le domaine n'est servi que sur cette
-					adresse : choisissez l'adresse privée (réseau local, VPN, NetBird), jamais une adresse publique.
+					adresse : choisissez l'adresse privée (réseau local, VPN), jamais une adresse publique.
 				</div>
 			{:else}
 				<div>
@@ -482,7 +482,7 @@
 				</label>
 			</div>
 			<div class="hint">
-				Le domaine (annuaire, DNS, Kerberos) n'est servi que sur cette adresse : choisissez l'adresse privée (réseau local, VPN, NetBird) par
+				Le domaine (annuaire, DNS, Kerberos) n'est servi que sur cette adresse : choisissez l'adresse privée (réseau local, VPN) par
 				laquelle les postes joignent ce serveur, jamais une adresse publique.
 			</div>
 			{#if local}

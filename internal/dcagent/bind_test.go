@@ -24,7 +24,7 @@ func TestProvisionBindsToAddress(t *testing.T) {
 		t.Errorf("provision not bound to the address: %v", f.calls)
 	}
 	unit := read(t, a.dropInPath())
-	if !strings.Contains(unit, "ip -o addr show to 127.0.0.1") || !strings.Contains(unit, "After=network-online.target netbird.service") {
+	if !strings.Contains(unit, "ip -o addr show to 127.0.0.1") || !strings.Contains(unit, "After=network-online.target\n") {
 		t.Errorf("drop-in =\n%s", unit)
 	}
 	if !f.has("systemctl daemon-reload") {

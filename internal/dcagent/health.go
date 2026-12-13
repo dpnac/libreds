@@ -96,11 +96,8 @@ func (a *Agent) checkListening(ctx context.Context, addr string) []string {
 		_ = conn.Close()
 	}
 	if owner := a.dnsPortOwner(ctx, addr); owner != "" {
-		msg := fmt.Sprintf("le port 53 de %s est pris par %s : le DNS du domaine n'y répond pas", addr, owner)
-		if owner == "netbird" {
-			msg += " ; sur cette machine : netbird down, puis netbird up --dns-resolver-address 127.0.0.153:53, puis systemctl restart samba-ad-dc"
-		}
-		errs = append(errs, msg)
+		errs = append(errs, fmt.Sprintf("le port 53 de %s est pris par %s : le DNS du domaine n'y répond pas ; "+
+			"faites écouter ce programme ailleurs, puis redémarrez samba-ad-dc", addr, owner))
 	}
 	return errs
 }

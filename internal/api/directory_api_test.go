@@ -268,11 +268,11 @@ func TestDNSAPI(t *testing.T) {
 	}
 	admin.expectErr(404, "not_found", "GET", "/dns/zones/inconnue.lan/records", nil)
 
-	a := admin.must(201, "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.199.1.30"})
+	a := admin.must(201, "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.0.1.30"})
 	if a["origin"] != "manual" || a["ttl"] != float64(900) {
 		t.Fatalf("added = %v", a)
 	}
-	admin.expectErr(409, "exists", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.199.1.30"})
+	admin.expectErr(409, "exists", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.0.1.30"})
 	admin.expectErr(422, "validation_failed", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-02", "type": "A", "value": "2001:db8::1"})
 	admin.expectErr(422, "validation_failed", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "CNAME", "value": "ailleurs"})
 	c := admin.must(201, "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "intranet-api", "type": "CNAME", "value": "srv-api-01"})
