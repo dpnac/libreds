@@ -82,12 +82,28 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           path: site
 
+      # The secret holds the signing subkey only: the master key stays offline
+      # (stub). The passphrase is preset for the keygrips whose secret part is
+      # present, so reprepro can sign without a prompt.
       - name: Importer la sous-clé de signature
         id: gpg
-        uses: crazy-max/ghaction-import-gpg@v6
-        with:
-          gpg_private_key: ${{ secrets.APT_SIGNING_KEY }}
-          passphrase: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_PASSPHRASE: ${{ secrets.APT_SIGNING_PASSPHRASE }}
+        run: |
+          install -d -m 700 ~/.gnupg
+          echo allow-preset-passphrase > ~/.gnupg/gpg-agent.conf
+          gpgconf --kill gpg-agent
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          grips=$(gpg --list-secret-keys --with-colons --with-keygrip |
+            awk -F: '/^(sec|ssb)/ { present = ($15 == "+") } /^grp/ && present { print $10 }')
+          [ -n "$grips" ] || { echo "::error::no usable secret key in APT_SIGNING_KEY"; exit 1; }
+          for grip in $grips; do
+            printf '%s' "$APT_SIGNING_PASSPHRASE" | /usr/lib/gnupg/gpg-preset-passphrase --preset "$grip"
+          done
+          echo test | gpg --batch --pinentry-mode error --clearsign > /dev/null ||
+            { echo "::error::APT_SIGNING_PASSPHRASE does not unlock the signing subkey"; exit 1; }
+          echo "fingerprint=$(gpg --list-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')" >> "$GITHUB_OUTPUT"
 
       - name: Installer reprepro
         run: sudo apt-get update && sudo apt-get install -y reprepro
