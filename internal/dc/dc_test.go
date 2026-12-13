@@ -365,6 +365,7 @@ func TestInstallAgainstSamba(t *testing.T) {
 	if err := s.NoteAddress(ctx, dc2, "198.51.100.20"); err != nil {
 		t.Fatal(err)
 	}
+	dc1, _ = s.Get(ctx, dc1.ID)
 	src, err = s.Poll(ctx, dc1)
 	if err != nil || src == nil || src.Kind != dcproto.JobSysvolSource {
 		t.Fatalf("sysvol source after NAT = %+v, %v", src, err)
