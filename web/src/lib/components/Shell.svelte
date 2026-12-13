@@ -7,6 +7,7 @@
 	import { auth, can, refresh } from '#lib/session.svelte.ts';
 	import { initials } from '#lib/format.ts';
 	import Logo from './Logo.svelte';
+	import { toasts } from '#lib/toast.svelte.ts';
 
 	let { children }: { children: Snippet } = $props();
 
@@ -106,6 +107,10 @@
 	</main>
 </div>
 
+<div class="toasts" role="status" aria-live="polite">
+	{#each toasts as t (t.id)}<div class="toast">{t.text}</div>{/each}
+</div>
+
 {#if paletteOpen}
 	<div class="ovl" role="presentation" onclick={() => (paletteOpen = false)}>
 		<div class="palette card" role="dialog" aria-label="Recherche" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
@@ -128,6 +133,8 @@
 {/if}
 
 <style>
+	.toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 60; width: max-content; max-width: calc(100vw - 32px); }
+	.toast { background: #0f172a; color: #fff; font-size: 14px; border-radius: 10px; padding: 10px 16px; box-shadow: 0 8px 24px rgba(15, 23, 42, .25); }
 	.layout { display: flex; min-height: 100vh; }
 	.side { flex: 0 0 248px; background: var(--side); color: var(--side-text); padding: 20px 14px; display: flex; flex-direction: column; gap: 16px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 	.brand { padding: 4px 8px; color: #fff; }

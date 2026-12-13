@@ -152,3 +152,78 @@ export interface Controller {
 	has_ca_cert: boolean;
 	jobs: ControllerJob[];
 }
+
+export interface DirUser {
+	id: string;
+	dn: string;
+	login: string;
+	upn: string;
+	given_name: string;
+	family_name: string;
+	display_name: string;
+	mail: string;
+	title: string;
+	department: string;
+	phone: string;
+	mobile: string;
+	description: string;
+	manager?: string;
+	ou: string;
+	member_of: string[] | null;
+	enabled: boolean;
+	locked: boolean;
+	must_change_password: boolean;
+	password_last_set?: string;
+	last_logon?: string;
+	expires?: string;
+	created: string;
+	changed: string;
+	builtin: boolean;
+}
+
+export interface DirGroup {
+	id: string;
+	dn: string;
+	name: string;
+	description: string;
+	mail: string;
+	type: 'security' | 'distribution';
+	scope: 'global' | 'domain_local' | 'universal';
+	ou: string;
+	managed_by?: string;
+	members: string[] | null;
+	member_of: string[] | null;
+	created: string;
+	changed: string;
+	builtin: boolean;
+}
+
+export interface DirOU {
+	id: string;
+	dn: string;
+	name: string;
+	description: string;
+	parent: string;
+	created: string;
+	container: boolean;
+	builtin: boolean;
+}
+
+export interface UserTemplate {
+	id: number;
+	name: string;
+	description: string;
+	ou: string;
+	groups: string[];
+	title: string;
+	department: string;
+}
+
+export interface ImportResult {
+	line: number;
+	name: string;
+	login?: string;
+	mail?: string;
+	password?: string;
+	error?: string;
+}

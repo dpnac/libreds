@@ -27,9 +27,9 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Identités',
 		items: [
-			{ path: '/users', label: 'Utilisateurs', phase: 2 },
-			{ path: '/groups', label: 'Groupes', phase: 2 },
-			{ path: '/ous', label: 'Unités d’organisation', phase: 2 }
+			{ path: '/users', label: 'Utilisateurs', phase: 1, perm: 'users.read' },
+			{ path: '/groups', label: 'Groupes', phase: 1, perm: 'users.read' },
+			{ path: '/ous', label: 'Unités d’organisation', phase: 1, perm: 'users.read' }
 		]
 	},
 	{
