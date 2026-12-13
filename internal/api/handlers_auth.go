@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -117,6 +118,7 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 		return accountError(err)
 	}
 	s.log.Info("instance initialised", "organization", req.Organization.Name, "username", acc.Username)
+	s.syncDirectoryAdmin(r.Context(), acc.ID, req.Admin.Password)
 	writeJSON(w, http.StatusCreated, acc)
 	return nil
 }
@@ -171,6 +173,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	setSessionCookie(w, token, s.cfg.SecureCookies())
+	s.syncDirectoryAdmin(r.Context(), sess.AccountID, req.Password)
 	writeJSON(w, http.StatusOK, stageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil
 }
@@ -320,6 +323,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if token != "" {
 		setSessionCookie(w, token, s.cfg.SecureCookies())
 	}
+	s.syncDirectoryAdmin(r.Context(), p.account.ID, req.NewPassword)
 	writeJSON(w, http.StatusOK, map[string]auth.Stage{"stage": sess.Stage})
 	return nil
+}
+
+// syncDirectoryAdmin mirrors a global administrator's password in the
+// directory, in the background: the password is only known in clear here.
+func (s *Server) syncDirectoryAdmin(ctx context.Context, accountID, password string) {
+	if s.links != nil {
+		s.links.SyncAsync(ctx, accountID, password)
+	}
 }

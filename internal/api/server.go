@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dpnac/libreds/internal/adminlink"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
@@ -45,6 +46,8 @@ type Options struct {
 	// Console holds the built web console (index.html at its root). Nil
 	// serves a placeholder page.
 	Console fs.FS
+	// Links mirrors global administrators in the directory (optional).
+	Links *adminlink.Linker
 	// CAFingerprint is the SHA-256 (hex) of the internal CA that issued
 	// the console certificate (automatic TLS); empty otherwise.
 	CAFingerprint string
@@ -61,6 +64,7 @@ type Server struct {
 	log      *slog.Logger
 	version  string
 	caSHA256 string
+	links    *adminlink.Linker
 	started  time.Time
 	proxies  []netip.Prefix
 	origins  map[string]bool
@@ -71,7 +75,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log, caSHA256: o.CAFingerprint,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),

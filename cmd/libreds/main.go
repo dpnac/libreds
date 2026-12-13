@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dpnac/libreds/internal/adminlink"
 	"github.com/dpnac/libreds/internal/api"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
@@ -192,7 +193,17 @@ func runServe(ctx context.Context, args []string) error {
 	dirSvc := dirsvc.New(e.pool, func(ctx context.Context) (dirsvc.Connector, error) {
 		return dcSvc.Directory(ctx)
 	}, dc.ServiceAccount)
-	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error { return dcSvc.Bootstrap(ctx) })
+	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
+	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error {
+		if err := dcSvc.Bootstrap(ctx); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		// Administrators who signed in before the domain existed.
+		if err := links.LinkPending(ctx); err != nil {
+			log.Warn("linked directory accounts not all created", "err", err)
+		}
+		return nil
+	})
 
 	var tlsCfg *tls.Config
 	caFingerprint := ""
@@ -204,7 +215,7 @@ func runServe(ctx context.Context, args []string) error {
 
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
-		Version: version, Console: web.FS(), CAFingerprint: caFingerprint,
+		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 	})
 	if err != nil {
 		return err
@@ -256,6 +267,7 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	stopWorkers()
 	<-workersDone
+	links.Wait()
 	return nil
 }
 

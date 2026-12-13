@@ -302,6 +302,9 @@ func (s *Server) updateAdmin(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return accountError(err)
 	}
+	if s.links != nil {
+		s.links.ReconcileAsync(ctx, after.ID)
+	}
 	writeJSON(w, http.StatusOK, after)
 	return nil
 }
@@ -361,6 +364,9 @@ func (s *Server) setAdminRoles(w http.ResponseWriter, r *http.Request) error {
 	})
 	if err != nil {
 		return accountError(err)
+	}
+	if s.links != nil {
+		s.links.ReconcileAsync(ctx, after.ID)
 	}
 	writeJSON(w, http.StatusOK, after)
 	return nil
