@@ -6,3 +6,8 @@ export function initials(a: Pick<Account, 'display_name' | 'username'>): string 
 	const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
 	return letters.toUpperCase();
 }
+
+// A SHA-256 fingerprint in groups of four, easier to compare by eye.
+export function fingerprint(hex: string): string {
+	return (hex.toUpperCase().match(/.{1,4}/g) ?? []).join(' ');
+}

@@ -17,6 +17,7 @@
 	} from '#lib/org.ts';
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
+	import { fingerprint } from '#lib/format.ts';
 
 	// Setup wizard. Step 1 chooses the role of this server: create the
 	// domain (primary controller) or join an existing one (replica). For a
@@ -25,12 +26,17 @@
 	// show the recovery codes. The domain is then created on this machine
 	// by itself. The global sign-in state is refreshed only at the end, so
 	// the wizard stays on screen until then.
-	const steps = ['Rôle', 'Organisation', 'Contrôleur', 'Administrateur', 'Double authentification', 'Terminé'];
+	// For a replica, step 2 shows the certificate of the primary's console
+	// for the administrator to confirm, step 3 joins it with an
+	// administrator's credentials (POST /setup/replica); this console then
+	// relays the API to the primary's.
+	const primarySteps = ['Rôle', 'Organisation', 'Contrôleur', 'Administrateur', 'Double authentification', 'Terminé'];
+	const replicaSteps = ['Rôle', 'Serveur principal', 'Autorisation', 'Terminé'];
 	let step = $state(1);
 	let error = $state('');
 	let busy = $state(false);
 
-	// This machine, to prefill the primary controller.
+	// This machine, to prefill the controller.
 	let host = $state<{ hostname: string; addresses: string[] }>({ hostname: '', addresses: [] });
 	onMount(async () => {
 		try {
@@ -39,6 +45,8 @@
 				host = r.host;
 				dc1 ||= r.host.hostname;
 				ip1 ||= r.host.addresses[0] ?? '';
+				myHost ||= r.host.hostname;
+				myIp ||= r.host.addresses[0] ?? '';
 			}
 		} catch {
 			// Prefill only.
@@ -48,6 +56,18 @@
 	// Step 1.
 	let token = $state('');
 	let role = $state<'primary' | 'replica'>('primary');
+	const steps = $derived(role === 'replica' ? replicaSteps : primarySteps);
+
+	// Replica steps.
+	let primaryAddr = $state('');
+	let probe = $state<{ url: string; ca_sha256: string; subject: string } | null>(null);
+	let fpOk = $state(false);
+	let joinUser = $state('');
+	let joinPass = $state('');
+	let joinCode = $state('');
+	let myHost = $state('');
+	let myIp = $state('');
+	let joined = $state<{ primary_url: string; organization: string } | null>(null);
 
 	// Step 2.
 	let orgName = $state('');
@@ -117,8 +137,82 @@
 		error = errorMessage(err);
 	}
 
+	async function probePrimary() {
+		error = '';
+		probe = null;
+		fpOk = false;
+		if (!primaryAddr.trim()) return (error = 'Indiquez l’adresse du serveur principal.');
+		busy = true;
+		try {
+			probe = await api<{ url: string; ca_sha256: string; subject: string }>('POST', '/setup/replica/probe', {
+				token: token.trim(),
+				primary: primaryAddr.trim()
+			});
+		} catch (err) {
+			if (err instanceof ApiError && err.code === 'validation_failed') error = 'Adresse invalide (ex. 192.168.1.10 ou dc1.entreprise.lan).';
+			else showApiError(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	const joinFields: Record<string, string> = {
+		username: 'Indiquez votre identifiant.',
+		password: 'Indiquez votre mot de passe.',
+		code: 'Indiquez un code de double authentification.',
+		hostname: 'Nom d’hôte de cette machine invalide ou déjà utilisé par un autre contrôleur.',
+		address: 'Adresse IP de cette machine invalide ou déjà utilisée par un autre contrôleur.'
+	};
+
+	async function nextReplica() {
+		if (step === 2) {
+			if (!probe) return probePrimary();
+			if (!fpOk) return (error = 'Confirmez que l’empreinte est identique à celle de la console principale.');
+			step = 3;
+			return;
+		}
+		if (step === 3) {
+			if (!joinUser.trim() || !joinPass || !joinCode.trim()) return (error = 'Identifiant, mot de passe et code sont obligatoires.');
+			if (!hostnameRe.test(myHost.trim().toLowerCase()) || !looksLikeIp(myIp.trim()))
+				return (error = 'Nom d’hôte ou adresse IP de cette machine invalide.');
+			busy = true;
+			try {
+				joined = await api<{ primary_url: string; organization: string }>('POST', '/setup/replica', {
+					token: token.trim(),
+					primary: primaryAddr.trim(),
+					ca_sha256: probe?.ca_sha256 ?? '',
+					username: joinUser.trim(),
+					password: joinPass,
+					code: joinCode.replace(/\s/g, ''),
+					hostname: myHost.trim().toLowerCase(),
+					address: myIp.trim()
+				});
+				joinPass = joinCode = '';
+				step = 4;
+			} catch (err) {
+				joinCode = '';
+				if (err instanceof ApiError && err.code === 'validation_failed') {
+					const f = Object.keys((err.details?.fields as Record<string, string>) ?? {})[0] ?? '';
+					error = joinFields[f] ?? errorMessage(err);
+				} else if (err instanceof ApiError && err.code === 'fingerprint_mismatch') {
+					probe = null;
+					fpOk = false;
+					step = 2;
+					error = errorMessage(err);
+				} else showApiError(err);
+			} finally {
+				busy = false;
+			}
+			return;
+		}
+		busy = true;
+		await refresh();
+		goto('/', { replaceState: true });
+	}
+
 	async function next() {
 		error = '';
+		if (role === 'replica' && step > 1) return nextReplica();
 		if (step === 1) {
 			if (!token.trim()) return (error = 'Saisissez le jeton d’initialisation affiché par « sudo libreds setup-token ».');
 			busy = true;
@@ -201,7 +295,7 @@
 	function submit(e: SubmitEvent) {
 		e.preventDefault();
 		if (busy) return;
-		if (step === 5 && !verified) verify();
+		if (role === 'primary' && step === 5 && !verified) verify();
 		else next();
 	}
 
@@ -268,10 +362,90 @@
 					<span><b>Créer un nouveau domaine</b><span class="hint">Ce serveur devient le contrôleur principal (rôles FSMO).</span></span>
 				</label>
 				<label class="role" class:on={role === 'replica'}>
-					<input type="radio" name="role" value="replica" bind:group={role} disabled />
-					<span><b>Rejoindre un domaine existant</b><span class="hint">Ce serveur devient un réplica du contrôleur principal. Bientôt disponible.</span></span>
+					<input type="radio" name="role" value="replica" bind:group={role} />
+					<span
+						><b>Rejoindre un domaine existant</b><span class="hint"
+							>Ce serveur devient un réplica du contrôleur principal ; sa console affiche et modifie les mêmes données.</span
+						></span
+					>
 				</label>
 			</div>
+		{:else if role === 'replica'}
+			{#if step === 2}
+				<div>
+					<h1>Serveur principal</h1>
+					<p class="lead">Adresse de la console LibreDS du contrôleur principal, celui qui a créé le domaine.</p>
+				</div>
+				<div class="verify">
+					<label class="field" style="flex: 1 1 240px"
+						>Adresse IP ou nom
+						<input
+							class="inp"
+							bind:value={primaryAddr}
+							oninput={() => {
+								probe = null;
+								fpOk = false;
+							}}
+							placeholder="192.168.1.10"
+							spellcheck="false"
+						/>
+					</label>
+					<button type="button" class="btn" onclick={probePrimary} disabled={busy}>Se connecter</button>
+				</div>
+				{#if probe}
+					<div class="fpbox">
+						<div class="k">Empreinte du certificat présenté par {probe.url}</div>
+						<div class="secret">{fingerprint(probe.ca_sha256)}</div>
+						{#if probe.subject}<div class="hint">Autorité : {probe.subject}</div>{/if}
+					</div>
+					<label class="check">
+						<input type="checkbox" bind:checked={fpOk} />
+						<span>
+							Elle est identique à celle affichée par la console principale (page Contrôleurs de domaine, « Ajouter un réplica depuis sa propre
+							console »).
+						</span>
+					</label>
+					<div class="hint">Si elle diffère, ne continuez pas : un autre serveur pourrait se faire passer pour le principal.</div>
+				{/if}
+			{:else if step === 3}
+				<div>
+					<h1>Autorisation</h1>
+					<p class="lead">
+						Un administrateur du serveur principal autorise ce réplica : son identifiant, son mot de passe et un code de double authentification
+						(application TOTP ou code de secours).
+					</p>
+				</div>
+				<div class="g2">
+					<label class="field">Identifiant<input class="inp" bind:value={joinUser} autocomplete="username" spellcheck="false" /></label>
+					<label class="field">Mot de passe<input class="inp" type="password" bind:value={joinPass} autocomplete="current-password" /></label>
+				</div>
+				<label class="field"
+					>Code de double authentification
+					<input class="inp code" bind:value={joinCode} autocomplete="one-time-code" placeholder="123456" spellcheck="false" />
+				</label>
+				<div class="g2">
+					<label class="field">Nom d'hôte de cette machine<input class="inp" bind:value={myHost} placeholder="dc2" spellcheck="false" /></label>
+					<label class="field"
+						>Adresse IP fixe de cette machine
+						<input class="inp" bind:value={myIp} placeholder="192.168.1.11" spellcheck="false" list="host-ips" />
+						<datalist id="host-ips">{#each host.addresses as a (a)}<option value={a}></option>{/each}</datalist>
+					</label>
+				</div>
+				<div class="hint">Si ce réplica est déjà prévu sur le principal sous ce nom, il est repris ; sinon il y est ajouté.</div>
+			{:else}
+				<div>
+					<h1>Serveur rattaché</h1>
+					<p class="lead">Ce serveur a rejoint {joined?.organization || 'le domaine'} ({joined?.primary_url}).</p>
+				</div>
+				<div class="alert info">
+					Le compagnon <code>libreds-dc</code> de cette machine s'enrôle auprès du principal, puis le réplica s'installe automatiquement : jonction
+					au domaine, DNS et SYSVOL. Suivez la progression sur la page Contrôleurs de domaine.
+				</div>
+				<div class="hint">
+					Cette console affiche désormais les données du serveur principal : une modification faite ici s'applique au principal. Connectez-vous
+					avec votre compte habituel.
+				</div>
+			{/if}
 		{:else if step === 2}
 			<div>
 				<h1>Votre organisation</h1>
@@ -412,9 +586,11 @@
 
 		{#if error}<div class="err" role="alert">{error}</div>{/if}
 		<div class="nav">
-			{#if step >= 2 && step <= 4}<button type="button" class="btn" onclick={back} disabled={busy}>Retour</button>{/if}
+			{#if step >= 2 && step <= (role === 'replica' ? 3 : 4)}<button type="button" class="btn" onclick={back} disabled={busy}>Retour</button>{/if}
 			<span style="flex: 1"></span>
-			<button type="submit" class="btnp" disabled={busy || (step === 5 && !verified)}>{step === 6 ? 'Ouvrir la console' : 'Continuer'}</button>
+			<button type="submit" class="btnp" disabled={busy || (role === 'primary' && step === 5 && !verified)}
+				>{step === steps.length ? 'Ouvrir la console' : role === 'replica' && step === 3 ? 'Rejoindre' : 'Continuer'}</button
+			>
 		</div>
 	</form>
 </div>
@@ -449,6 +625,9 @@
 	.role > span { display: flex; flex-direction: column; gap: 2px; }
 	.role input { margin-top: 3px; accent-color: var(--primary); }
 	.role:has(input:disabled) { cursor: default; opacity: .6; }
+	.fpbox { display: flex; flex-direction: column; gap: 6px; font-size: 13px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+	.check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+	.check input { margin-top: 3px; accent-color: var(--primary); }
 
 	.totp { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
 	.totp-info { flex: 1 1 220px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }

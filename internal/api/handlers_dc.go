@@ -43,6 +43,9 @@ type controllersResponse struct {
 	// AdminPasswordAvailable: the Administrator password can still be
 	// shown (once).
 	AdminPasswordAvailable bool `json:"admin_password_available"`
+	// ConsoleCASHA256 is the fingerprint a replica's setup wizard shows
+	// for this console (automatic TLS).
+	ConsoleCASHA256 string `json:"console_ca_sha256,omitempty"`
 }
 
 func (s *Server) listControllers(w http.ResponseWriter, r *http.Request) error {
@@ -54,7 +57,7 @@ func (s *Server) listControllers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, controllersResponse{Controllers: cs, AdminPasswordAvailable: avail})
+	writeJSON(w, http.StatusOK, controllersResponse{Controllers: cs, AdminPasswordAvailable: avail, ConsoleCASHA256: s.caSHA256})
 	return nil
 }
 

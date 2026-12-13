@@ -43,6 +43,17 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newEnv(t, false)
+}
+
+// newTLSTestEnv serves the API over HTTPS (httptest certificate).
+func newTLSTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newEnv(t, true)
+}
+
+func newEnv(t *testing.T, useTLS bool) *testEnv {
+	t.Helper()
 	pool := testdb.New(t)
 	ctx := context.Background()
 	if err := rbac.SyncBuiltins(ctx, pool); err != nil {
@@ -66,7 +77,12 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	s.authRate = newLimiter(100000, 100000)
-	srv := httptest.NewServer(s.Handler())
+	srv := httptest.NewUnstartedServer(s.Handler())
+	if useTLS {
+		srv.StartTLS()
+	} else {
+		srv.Start()
+	}
 	t.Cleanup(srv.Close)
 	return &testEnv{t: t, srv: srv, server: s, pool: pool, dataDir: cfg.DataDir}
 }
@@ -79,7 +95,7 @@ type client struct {
 
 func (e *testEnv) client() *client {
 	jar, _ := cookiejar.New(nil)
-	return &client{env: e, hc: &http.Client{Jar: jar}}
+	return &client{env: e, hc: &http.Client{Jar: jar, Transport: e.srv.Client().Transport}}
 }
 
 type resp struct {

@@ -34,6 +34,13 @@ Les contrôleurs reconnaissent cette autorité par son empreinte, incluse dans l
 Pour un certificat existant : `http.tls.auto: false` et `cert_file`/`key_file` ; pour une console
 locale seulement : `listen: 127.0.0.1:8080` puis tunnel SSH (`/etc/libreds/libreds.yaml`).
 
+Second contrôleur (réplica) : installez le même paquet sur la seconde machine, ouvrez sa console et
+choisissez « Rejoindre un domaine existant ». L'assistant affiche l'empreinte du certificat du principal,
+à comparer avec celle de la page Contrôleurs de domaine du principal, puis demande un identifiant
+d'administrateur, son mot de passe et un code de double authentification. Le réplica s'installe ensuite
+tout seul ; sa console relaie l'API vers celle du principal (mêmes données, mêmes modifications) et
+indique « serveur principal injoignable » quand celui-ci ne répond pas.
+
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
 À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP

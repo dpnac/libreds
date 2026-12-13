@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/tasks"
 )
 
@@ -51,6 +53,9 @@ type Options struct {
 	// CAFingerprint is the SHA-256 (hex) of the internal CA that issued
 	// the console certificate (automatic TLS); empty otherwise.
 	CAFingerprint string
+	// Replica, when set, makes this console relay the API to the
+	// primary's (replica controller).
+	Replica *replica.Mode
 }
 
 // Server is the HTTP API.
@@ -70,6 +75,10 @@ type Server struct {
 	origins  map[string]bool
 	authRate *limiter
 	console  *console
+	// relay forwards the API to the primary (replica mode).
+	relay atomic.Pointer[http.Handler]
+	// relays: replicas whose console relays the API here.
+	relays atomic.Pointer[relaySet]
 }
 
 // New builds a Server.
@@ -95,6 +104,11 @@ func New(o Options) (*Server, error) {
 		return nil, err
 	}
 	s.console = c
+	if o.Replica != nil {
+		if err := s.setReplica(o.Replica); err != nil {
+			return nil, err
+		}
+	}
 	return s, nil
 }
 
@@ -143,6 +157,8 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/setup", access: public, handler: s.setupStatus},
 		{method: "POST", path: "/setup", access: public, limited: true, handler: s.setup},
 		{method: "POST", path: "/setup/token", access: public, limited: true, handler: s.checkSetupToken},
+		{method: "POST", path: "/setup/replica/probe", access: public, limited: true, handler: s.probePrimary},
+		{method: "POST", path: "/setup/replica", access: public, limited: true, handler: s.setupReplica},
 
 		{method: "POST", path: "/auth/login", access: public, limited: true, handler: s.login},
 		{method: "GET", path: "/auth/session", access: partial, stages: allStages, handler: s.session},
@@ -165,6 +181,7 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/admins/{id}", access: full, perm: rbac.AdminsWrite, handler: s.updateAdmin},
 		{method: "GET", path: "/controllers", access: full, perm: rbac.SystemRead, handler: s.listControllers},
 		{method: "POST", path: "/controllers", access: full, perm: rbac.SettingsWrite, handler: s.addController},
+		{method: "POST", path: "/controllers/join", access: public, limited: true, handler: s.joinController},
 		{method: "DELETE", path: "/controllers/{id}", access: full, perm: rbac.SettingsWrite, handler: s.removeController},
 		{method: "POST", path: "/controllers/{id}/enrollment", access: full, perm: rbac.SettingsWrite, handler: s.controllerEnrollment},
 		{method: "POST", path: "/controllers/{id}/install", access: full, perm: rbac.SettingsWrite, handler: s.installController},
@@ -225,7 +242,13 @@ func (s *Server) Handler() http.Handler {
 		writeError(w, r, s.log, errNotFound)
 	})
 	mux.Handle("/", s.console)
-	return s.middleware(mux)
+	return s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := s.relay.Load(); h != nil && relayed(r.URL.Path) {
+			(*h).ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
 }
 
 // wrap applies access control to one route.
@@ -466,7 +489,7 @@ func (s *Server) resolveClientIP(r *http.Request) string {
 		host = r.RemoteAddr
 	}
 	addr, err := netip.ParseAddr(host)
-	if err != nil || !s.trusted(addr) {
+	if err != nil || r.Header.Get("X-Forwarded-For") == "" || (!s.trusted(addr) && !s.isRelay(r.Context(), addr)) {
 		return host
 	}
 	// Walk X-Forwarded-For from the right, skipping trusted proxies.

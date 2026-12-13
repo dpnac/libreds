@@ -31,6 +31,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/web"
@@ -174,11 +175,17 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	authSvc := auth.NewService(e.pool, box, e.cfg.Auth)
 
+	rep, err := replica.Load(ctx, e.pool)
+	if err != nil {
+		return err
+	}
 	n, err := auth.CountAccounts(ctx, e.pool)
 	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if rep != nil {
+		log.Info("replica console: the API is relayed to the primary", "primary", rep.PrimaryURL)
+	} else if n == 0 {
 		if _, err := auth.EnsureSetupToken(e.cfg.DataDir); err != nil {
 			return err
 		}
@@ -220,6 +227,7 @@ func runServe(ctx context.Context, args []string) error {
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
+		Replica: rep,
 	})
 	if err != nil {
 		return err

@@ -136,6 +136,100 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
 
+  /setup/replica/probe:
+    post:
+      tags: [setup]
+      operationId: probePrimary
+      summary: Show the certificate the primary's console presents
+      description: |
+        Replica setup wizard, first step: connects to the primary's console
+        (`primary` is an IP address, a host name, host:port or an https URL)
+        without trusting it yet, and returns the SHA-256 fingerprint of the
+        last certificate of its chain (LibreDS's internal CA). The
+        administrator compares it with the one shown by the primary's
+        console. Changes nothing. Field error codes: invalid.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, primary]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                primary: { type: string, description: "e.g. 10.0.0.10 or dc1.entreprise.lan" }
+      responses:
+        "200":
+          description: The primary's certificate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url: { type: string, description: "Normalised base URL of the primary" }
+                  ca_sha256: { type: string }
+                  subject: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /setup/replica:
+    post:
+      tags: [setup]
+      operationId: setupReplica
+      summary: Join the primary's LibreDS as a replica controller
+      description: |
+        Replica setup wizard, last step. Checks that the primary still
+        presents the confirmed certificate (fingerprint_mismatch
+        otherwise), then calls its `POST /controllers/join` with an
+        administrator's credentials; its errors (invalid_credentials,
+        invalid_code, account_not_ready, forbidden, field errors on
+        hostname and address) are passed on. On success this instance
+        pins the primary's certificate, leaves a one-time enrollment for
+        its companion (which then installs the replica by itself), removes
+        the setup token and from then on relays every API call, except
+        /health, to the primary: both consoles show and change the same
+        state. Audited here as `setup.replica`. Rate limited per client IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, primary, ca_sha256, username, password, code, hostname, address]
+              additionalProperties: false
+              properties:
+                token: { type: string }
+                primary: { type: string }
+                ca_sha256: { type: string, description: "Fingerprint confirmed by the administrator" }
+                username: { type: string }
+                password: { type: string, format: password }
+                code: { type: string, description: "TOTP or recovery code" }
+                hostname: { type: string, description: "This machine's short host name" }
+                address: { type: string, description: "This machine's IP address" }
+      responses:
+        "201":
+          description: Joined; the API is now relayed to the primary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  primary_url: { type: string }
+                  organization: { type: string }
+                  controller_id: { type: string, format: uuid }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
   /auth/login:
     post:
       tags: [auth]
@@ -598,6 +692,11 @@ paths:
                   admin_password_available:
                     type: boolean
                     description: The domain Administrator password can still be shown, once.
+                  console_ca_sha256:
+                    type: string
+                    description: >
+                      SHA-256 of this console's internal CA (automatic TLS), to
+                      compare in a replica's setup wizard.
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
     post:
@@ -627,6 +726,58 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+
+  /controllers/join:
+    post:
+      tags: [controllers]
+      operationId: joinController
+      summary: Register the replica a LibreDS console joins from
+      description: |
+        Called by a replica's console (`POST /setup/replica`), not by the
+        browser. The caller acts for an administrator: username, password
+        and second factor in one request (they count towards the account
+        lockout), and the account needs `settings.write` (forbidden
+        otherwise); an account without a second factor yet, or with a
+        password to change, gets account_not_ready. The session opened
+        for this is closed before answering. Registers a new replica, or
+        reuses the one declared with this hostname if it is still
+        planned, enrolled or failed (invalid_state otherwise), marks it
+        for automatic installation and returns a one-time enrollment
+        token for its companion. The replica's address is then trusted
+        for X-Forwarded-For (its console relays the API here). Audited as
+        `dc.join`. Rate limited per client IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, code, hostname, address]
+              additionalProperties: false
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+                code: { type: string }
+                hostname: { type: string }
+                address: { type: string }
+      responses:
+        "201":
+          description: Replica registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controller_id: { type: string, format: uuid }
+                  hostname: { type: string }
+                  token: { type: string, description: "One-time enrollment token" }
+                  organization: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /controllers/{id}:
     parameters:

@@ -6,9 +6,11 @@
 	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { onMount } from 'svelte';
+	import { fingerprint } from '#lib/format.ts';
 
 	let controllers = $state<Controller[]>([]);
 	let adminPasswordAvailable = $state(false);
+	let consoleFingerprint = $state('');
 	let loaded = $state(false);
 	let error = $state('');
 	let busy = $state('');
@@ -42,7 +44,8 @@
 
 	async function load() {
 		try {
-			const r = await api<{ controllers: Controller[]; admin_password_available: boolean }>('GET', '/controllers');
+			const r = await api<{ controllers: Controller[]; admin_password_available: boolean; console_ca_sha256?: string }>('GET', '/controllers');
+			consoleFingerprint = r.console_ca_sha256 ?? '';
 			controllers = r.controllers;
 			adminPasswordAvailable = r.admin_password_available;
 			error = '';
@@ -218,6 +221,21 @@ sudo apt update && sudo apt install libreds-dc`);
 	</div>
 {/if}
 
+{#if canWrite && primary}
+	<details class="card pad join">
+		<summary>Ajouter un réplica depuis sa propre console</summary>
+		<p class="small">
+			Installez LibreDS sur la nouvelle machine, ouvrez sa console et choisissez « Rejoindre un domaine existant ». Elle s’enregistre ici avec
+			votre identifiant, votre mot de passe et un code de double authentification ; le réplica s’installe ensuite tout seul, et sa console
+			affiche et modifie les mêmes données que celle-ci.
+		</p>
+		{#if consoleFingerprint}
+			<div class="small muted">Empreinte à comparer dans l’assistant du réplica :</div>
+			<div class="mono fp">{fingerprint(consoleFingerprint)}</div>
+		{/if}
+	</details>
+{/if}
+
 {#if loaded && controllers.length === 0}
 	<section class="card pad muted">Aucun contrôleur n’est déclaré.</section>
 {/if}
@@ -357,6 +375,9 @@ sudo apt update && sudo apt install libreds-dc`);
 {/if}
 
 <style>
+	.join summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+	.join p { margin: 10px 0; }
+	.fp { font-weight: 600; font-size: 13px; letter-spacing: .04em; word-break: break-word; margin-top: 4px; }
 	.dc { overflow: hidden; }
 	.dc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--line); }
 	.dc-body { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; }

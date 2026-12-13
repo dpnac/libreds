@@ -36,7 +36,11 @@ const errors: Record<string, string> = {
 	exists: 'Un objet portant ce nom existe déjà à cet emplacement.',
 	not_empty: 'Cette unité d’organisation n’est pas vide.',
 	protected: 'Objet intégré à l’annuaire : action impossible.',
-	directory_unavailable: 'Aucun contrôleur de domaine ne répond.'
+	directory_unavailable: 'Aucun contrôleur de domaine ne répond.',
+	primary_unreachable: 'Le serveur principal est injoignable.',
+	primary_error: 'Le serveur principal n’a pas pu enregistrer ce contrôleur.',
+	fingerprint_mismatch: 'Le serveur principal présente un autre certificat que celui confirmé : vérifiez de nouveau l’empreinte.',
+	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 
 export function errorMessage(err: unknown): string {
@@ -82,6 +86,8 @@ export const actionLabels: Record<string, string> = {
 	'dns.delete': 'Suppression d’un enregistrement DNS',
 	'dc.create': 'Ajout d’un contrôleur',
 	'dc.delete': 'Retrait d’un contrôleur',
+	'dc.join': 'Rattachement d’un réplica depuis sa console',
+	'setup.replica': 'Initialisation en réplica',
 	'dc.enroll_token': 'Jeton d’enrôlement d’un contrôleur',
 	'dc.enroll': 'Enrôlement d’un contrôleur',
 	'dc.install': 'Installation d’un contrôleur',

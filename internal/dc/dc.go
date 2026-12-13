@@ -270,6 +270,77 @@ func (s *Service) Remove(ctx context.Context, id string) error {
 	})
 }
 
+// Join registers the replica a LibreDS console is joining from (replica
+// setup wizard): a new replica, or the one already declared under this
+// hostname if it holds no domain data yet. It installs by itself once
+// its companion enrolls with the returned one-time token, and its
+// console relays the API here.
+func (s *Service) Join(ctx context.Context, hostname, address string) (Controller, string, error) {
+	hostname = strings.ToLower(strings.TrimSpace(hostname))
+	var c Controller
+	err := s.pool.QueryRow(ctx, `SELECT id FROM domain_controllers WHERE hostname = $1`, hostname).Scan(&c.ID)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		if c, err = s.AddReplica(ctx, hostname, address); err != nil {
+			return Controller{}, "", err
+		}
+	case err != nil:
+		return Controller{}, "", fmt.Errorf("find controller: %w", err)
+	default:
+		if c, err = s.Get(ctx, c.ID); err != nil {
+			return Controller{}, "", err
+		}
+		if c.Role != org.RoleReplica || (c.Status != StatusPlanned && c.Status != StatusEnrolled && c.Status != StatusFailed) {
+			return Controller{}, "", ErrState
+		}
+		addr, ok := org.ControllerAddress(strings.TrimSpace(address))
+		if !ok {
+			return Controller{}, "", org.FieldErrors{"address": "invalid"}
+		}
+		if addr.String() != c.Address {
+			_, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET address = $2, updated_at = now() WHERE id = $1`, c.ID, addr.String())
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return Controller{}, "", org.FieldErrors{"address": "taken"}
+			}
+			if err != nil {
+				return Controller{}, "", fmt.Errorf("update controller address: %w", err)
+			}
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET auto_install = true, console_relay = true WHERE id = $1`, c.ID); err != nil {
+		return Controller{}, "", fmt.Errorf("mark joined replica: %w", err)
+	}
+	tok, _, err := s.CreateEnrollToken(ctx, c.ID)
+	if err != nil {
+		return Controller{}, "", err
+	}
+	if c, err = s.Get(ctx, c.ID); err != nil {
+		return Controller{}, "", err
+	}
+	if err := audit.Record(ctx, s.pool, audit.Entry{
+		Action: "dc.join", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname,
+		After: c.AuditView(),
+	}); err != nil {
+		return Controller{}, "", err //nolint:wrapcheck // already wrapped.
+	}
+	return c, tok, nil
+}
+
+// RelayAddresses lists the addresses of the replicas whose console
+// relays the API here.
+func (s *Service) RelayAddresses(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT host(address) FROM domain_controllers WHERE console_relay`)
+	if err != nil {
+		return nil, fmt.Errorf("list relays: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scan relays: %w", err)
+	}
+	return out, nil
+}
+
 // EnableAutoInstall marks every controller still to install for
 // automatic installation (setup wizard).
 func (s *Service) EnableAutoInstall(ctx context.Context) error {
