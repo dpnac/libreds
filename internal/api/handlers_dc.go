@@ -63,7 +63,11 @@ func (s *Server) controllerEnrollment(w http.ResponseWriter, r *http.Request) er
 	if err != nil {
 		return dcError(err)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_at": exp, "url": s.cfg.HTTP.PublicURL})
+	body := map[string]any{"token": tok, "expires_at": exp, "url": s.cfg.HTTP.PublicURL}
+	if s.caSHA256 != "" {
+		body["ca_sha256"] = s.caSHA256
+	}
+	writeJSON(w, http.StatusOK, body)
 	return nil
 }
 

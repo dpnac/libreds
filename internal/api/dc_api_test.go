@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -138,7 +139,13 @@ func TestAddRemoveController(t *testing.T) {
 		t.Fatalf("controllers = %d", n)
 	}
 	// An enrolled replica can still be removed; the primary cannot.
-	admin.must(200, "POST", "/controllers/"+id3+"/enrollment", nil)
+	if e := admin.must(200, "POST", "/controllers/"+id3+"/enrollment", nil); e["ca_sha256"] != nil {
+		t.Fatalf("ca_sha256 without automatic TLS: %v", e)
+	}
+	env.server.caSHA256 = strings.Repeat("ab", 32)
+	if e := admin.must(200, "POST", "/controllers/"+id3+"/enrollment", nil); e["ca_sha256"] != env.server.caSHA256 {
+		t.Fatalf("enrollment with automatic TLS = %v", e)
+	}
 	admin.expectErr(409, "invalid_state", "DELETE", "/controllers/"+id1, nil)
 	admin.expectErr(404, "not_found", "DELETE", "/controllers/not-a-uuid", nil)
 	if r := admin.do("DELETE", "/controllers/"+id3, nil); r.status != 204 {

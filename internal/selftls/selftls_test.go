@@ -1,0 +1,97 @@
+package selftls
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestEnsure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tls")
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	f, err := Ensure(dir, []string{"libreds.entreprise.lan", "10.199.1.5", "localhost", "127.0.0.1"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Fingerprint) != 64 {
+		t.Fatalf("fingerprint = %q", f.Fingerprint)
+	}
+	if st, err := os.Stat(f.KeyFile); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %v, %v", st, err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "ca.key")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("CA key mode = %v, %v", st, err)
+	}
+
+	// The chain verifies against the CA for every name.
+	pair, err := tls.LoadX509KeyPair(f.CertFile, f.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pair.Certificate) != 2 {
+		t.Fatalf("chain length = %d", len(pair.Certificate))
+	}
+	leaf, _ := x509.ParseCertificate(pair.Certificate[0])
+	ca, err := loadCert(f.CACert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaf.IsCA || !ca.IsCA {
+		t.Fatal("leaf must not be a CA, the CA must be one")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	for _, name := range []string{"libreds.entreprise.lan", "10.199.1.5", "localhost"} {
+		if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name, CurrentTime: now}); err != nil {
+			t.Errorf("verify %s: %v", name, err)
+		}
+	}
+
+	// Same names: nothing re-issued. New name: new leaf, same CA.
+	f2, err := Ensure(dir, []string{"localhost", "libreds.entreprise.lan"}, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf2, _ := loadCert(f2.CertFile)
+	if f2.Fingerprint != f.Fingerprint || !leaf2.Equal(leaf) {
+		t.Fatal("unchanged names must keep the certificate")
+	}
+	f3, err := Ensure(dir, []string{"console.entreprise.lan"}, now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf3, _ := loadCert(f3.CertFile)
+	if f3.Fingerprint != f.Fingerprint || leaf3.Equal(leaf) || leaf3.DNSNames[0] != "console.entreprise.lan" {
+		t.Fatalf("new name: fingerprint %v, names %v", f3.Fingerprint == f.Fingerprint, leaf3.DNSNames)
+	}
+
+	// Renewed before expiry.
+	f4, err := Ensure(dir, []string{"console.entreprise.lan"}, now.Add(leafValidity-renewBefore+2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf4, _ := loadCert(f4.CertFile)
+	if leaf4.Equal(leaf3) {
+		t.Fatal("leaf close to expiry must be renewed")
+	}
+
+	// A half-present CA is an error, never silently replaced.
+	if err := os.Remove(filepath.Join(dir, "ca.key")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Ensure(dir, nil, now); err == nil {
+		t.Fatal("missing CA key must fail")
+	}
+}
+
+func TestSplit(t *testing.T) {
+	dns, ips := split([]string{"A.Example.LAN.", "a.example.lan", "10.0.0.1", "[::1]", "10.0.0.1", " "})
+	if len(dns) != 1 || dns[0] != "a.example.lan" || len(ips) != 2 || !ips[1].Equal(net.IPv6loopback) {
+		t.Fatalf("split = %v %v", dns, ips)
+	}
+}

@@ -41,10 +41,13 @@ type HTTP struct {
 	TrustedProxies []string `yaml:"trusted_proxies"`
 }
 
-// TLS enables HTTPS directly on the listener when both files are set.
+// TLS enables HTTPS directly on the listener: with a certificate and key
+// (CertFile, KeyFile), or with Auto, a certificate issued by an internal
+// CA kept in data_dir/tls.
 type TLS struct {
 	CertFile string `yaml:"cert_file"`
 	KeyFile  string `yaml:"key_file"`
+	Auto     bool   `yaml:"auto"`
 }
 
 // Database configures the PostgreSQL connection.
@@ -168,6 +171,12 @@ func (c Config) Validate() error {
 	if (c.HTTP.TLS.CertFile == "") != (c.HTTP.TLS.KeyFile == "") {
 		errs = append(errs, errors.New("http.tls.cert_file and http.tls.key_file must be set together"))
 	}
+	if c.HTTP.TLS.Auto && c.HTTP.TLS.CertFile != "" {
+		errs = append(errs, errors.New("http.tls.auto cannot be combined with http.tls.cert_file"))
+	}
+	if c.HTTP.TLS.Auto && strings.HasPrefix(c.HTTP.PublicURL, "http://") {
+		errs = append(errs, errors.New("http.public_url must start with https:// when http.tls.auto is on"))
+	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required"))
 	}
@@ -201,7 +210,7 @@ func (c Config) Validate() error {
 
 // SecureCookies reports whether session cookies must carry the Secure flag.
 func (c Config) SecureCookies() bool {
-	if c.HTTP.TLS.CertFile != "" {
+	if c.HTTP.TLS.CertFile != "" || c.HTTP.TLS.Auto {
 		return true
 	}
 	return strings.HasPrefix(c.HTTP.PublicURL, "https://")

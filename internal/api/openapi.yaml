@@ -660,6 +660,12 @@ paths:
                   token: { type: string }
                   expires_at: { type: string, format: date-time }
                   url: { type: string, description: Configured public URL of the console (may be empty). }
+                  ca_sha256:
+                    type: string
+                    description: >
+                      SHA-256 (hex) of the internal CA that issued the console
+                      certificate, with automatic TLS; pass it to the companion
+                      as --ca-sha256.
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }

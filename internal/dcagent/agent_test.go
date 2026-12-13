@@ -2,6 +2,7 @@ package dcagent
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -15,8 +16,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/selftls"
 )
 
 // fakeRunner records commands and simulates samba-tool's effects.
@@ -323,10 +326,10 @@ func TestEnrollAndPoll(t *testing.T) {
 	}))
 	defer srv.Close()
 	ctx := context.Background()
-	if _, err := a.Enroll(ctx, srv.URL, "bad", ""); err == nil || !strings.Contains(err.Error(), "jeton") {
+	if _, err := a.Enroll(ctx, srv.URL, "bad", "", ""); err == nil || !strings.Contains(err.Error(), "jeton") {
 		t.Fatalf("bad token = %v", err)
 	}
-	resp, err := a.Enroll(ctx, srv.URL, "tok", "")
+	resp, err := a.Enroll(ctx, srv.URL, "tok", "", "")
 	if err != nil || resp.Secret != "s3" {
 		t.Fatalf("enroll = %+v, %v", resp, err)
 	}
@@ -345,5 +348,47 @@ func TestEnrollAndPoll(t *testing.T) {
 	defer mu.Unlock()
 	if len(results) != 1 || results[0].OK || !strings.Contains(results[0].Error, "inconnu") || heartbeats != 1 {
 		t.Fatalf("results = %+v, heartbeats = %d", results, heartbeats)
+	}
+}
+
+// TestEnrollPinnedCA trusts the console's internal CA by its fingerprint.
+func TestEnrollPinnedCA(t *testing.T) {
+	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	files, err := selftls.Ensure(filepath.Join(t.TempDir(), "tls"), []string{"127.0.0.1"}, time.Now())
+	must(t, err)
+	pair, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+	must(t, err)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(dcproto.EnrollResponse{ControllerID: "id1", Role: "primary", Secret: "s3"})
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+	ctx := context.Background()
+
+	// Without the CA the console is not trusted.
+	if _, err := a.Enroll(ctx, srv.URL, "tok", "", ""); err == nil {
+		t.Fatal("untrusted console accepted")
+	}
+	wrong := strings.Repeat("ab", 32)
+	if _, err := a.Enroll(ctx, srv.URL, "tok", "", wrong); err == nil || !strings.Contains(err.Error(), "empreinte") {
+		t.Fatalf("wrong fingerprint = %v", err)
+	}
+	if _, err := a.Enroll(ctx, strings.Replace(srv.URL, "https", "http", 1), "tok", "", files.Fingerprint); err == nil {
+		t.Fatal("fingerprint over http accepted")
+	}
+	resp, err := a.Enroll(ctx, srv.URL, "tok", "", "SHA256:"+strings.ToUpper(files.Fingerprint))
+	if err != nil || resp.Secret != "s3" {
+		t.Fatalf("pinned enroll = %+v, %v", resp, err)
+	}
+	if want := filepath.Join(a.Paths.StateDir, ConsoleCAFile); a.state.CAFile != want || read(t, want) != read(t, files.CACert) {
+		t.Fatalf("CA file = %q", a.state.CAFile)
+	}
+	// Reloaded state still trusts the console.
+	b := New(a.Paths, "test", a.Log)
+	b.runner, b.hostname = a.runner, a.hostname
+	must(t, b.LoadState())
+	if _, err := b.call(ctx, "/dc/heartbeat", true, struct{}{}, nil); err != nil {
+		t.Fatalf("call after reload: %v", err)
 	}
 }

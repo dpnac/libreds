@@ -45,6 +45,9 @@ type Options struct {
 	// Console holds the built web console (index.html at its root). Nil
 	// serves a placeholder page.
 	Console fs.FS
+	// CAFingerprint is the SHA-256 (hex) of the internal CA that issued
+	// the console certificate (automatic TLS); empty otherwise.
+	CAFingerprint string
 }
 
 // Server is the HTTP API.
@@ -57,6 +60,7 @@ type Server struct {
 	queue    *tasks.Queue
 	log      *slog.Logger
 	version  string
+	caSHA256 string
 	started  time.Time
 	proxies  []netip.Prefix
 	origins  map[string]bool
@@ -67,7 +71,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log, caSHA256: o.CAFingerprint,
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),

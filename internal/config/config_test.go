@@ -39,6 +39,8 @@ func TestLoad(t *testing.T) {
 		{name: "unknown key", body: "htpp:\n  listen: x\n", wantErr: "field htpp not found"},
 		{name: "bad level", body: "log:\n  level: loud\n", wantErr: "log.level"},
 		{name: "tls half set", body: "http:\n  tls:\n    cert_file: /x\n", wantErr: "cert_file and http.tls.key_file"},
+		{name: "tls auto and files", body: "http:\n  tls:\n    auto: true\n    cert_file: /x\n    key_file: /y\n", wantErr: "cannot be combined"},
+		{name: "tls auto with http url", body: "http:\n  public_url: http://libreds.example.lan\n  tls:\n    auto: true\n", wantErr: "must start with https://"},
 		{name: "bad public url", body: "http:\n  public_url: libreds.lan\n", wantErr: "public_url"},
 	}
 	for _, tt := range tests {
@@ -77,5 +79,10 @@ func TestSecureCookies(t *testing.T) {
 	c.HTTP.PublicURL = "https://libreds.example.lan"
 	if !c.SecureCookies() {
 		t.Error("https public URL must force Secure cookies")
+	}
+	c = Default()
+	c.HTTP.TLS.Auto = true
+	if !c.SecureCookies() {
+		t.Error("automatic TLS must force Secure cookies")
 	}
 }

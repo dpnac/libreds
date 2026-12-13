@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -193,9 +194,17 @@ func runServe(ctx context.Context, args []string) error {
 	}, dc.ServiceAccount)
 	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error { return dcSvc.Bootstrap(ctx) })
 
+	var tlsCfg *tls.Config
+	caFingerprint := ""
+	if e.cfg.HTTP.TLS.Auto {
+		if tlsCfg, caFingerprint, err = autoTLS(ctx, e.cfg, log); err != nil {
+			return err
+		}
+	}
+
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
-		Version: version, Console: web.FS(),
+		Version: version, Console: web.FS(), CAFingerprint: caFingerprint,
 	})
 	if err != nil {
 		return err
@@ -203,6 +212,7 @@ func runServe(ctx context.Context, args []string) error {
 	httpSrv := &http.Server{
 		Addr:              e.cfg.HTTP.Listen,
 		Handler:           srv.Handler(),
+		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -220,9 +230,12 @@ func runServe(ctx context.Context, args []string) error {
 	errc := make(chan error, 1)
 	go func() {
 		var err error
-		if e.cfg.HTTP.TLS.CertFile != "" {
+		switch {
+		case tlsCfg != nil:
+			err = httpSrv.ListenAndServeTLS("", "")
+		case e.cfg.HTTP.TLS.CertFile != "":
 			err = httpSrv.ListenAndServeTLS(e.cfg.HTTP.TLS.CertFile, e.cfg.HTTP.TLS.KeyFile)
-		} else {
+		default:
 			err = httpSrv.ListenAndServe()
 		}
 		errc <- err

@@ -23,7 +23,7 @@ var version = "dev"
 
 const usage = `usage: libreds-dc <command>
 
-  enroll --url URL --token TOKEN [--ca-file FILE]
+  enroll --url URL --token TOKEN [--ca-file FILE | --ca-sha256 HEX]
             enroll this controller (token from the console, valid 24 h)
   run       pull and run jobs, report health (systemd: libreds-dc.service)
   health    print this controller's health as JSON
@@ -81,6 +81,7 @@ func enroll(ctx context.Context, a *dcagent.Agent, args []string) error {
 	url := fs.String("url", "", "console URL, e.g. https://libreds.entreprise.lan")
 	token := fs.String("token", "", "enrollment token shown in the console")
 	ca := fs.String("ca-file", "", "PEM CA certificate of the console, if not publicly trusted")
+	caSum := fs.String("ca-sha256", "", "SHA-256 of the console's internal CA, shown in the console (automatic TLS)")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag already printed it.
 	}
@@ -90,7 +91,7 @@ func enroll(ctx context.Context, a *dcagent.Agent, args []string) error {
 	if err := requireRoot(); err != nil {
 		return err
 	}
-	resp, err := a.Enroll(ctx, *url, *token, *ca)
+	resp, err := a.Enroll(ctx, *url, *token, *ca, *caSum)
 	if err != nil {
 		return err //nolint:wrapcheck // messages are user-facing already.
 	}

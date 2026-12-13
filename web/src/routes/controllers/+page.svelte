@@ -12,7 +12,7 @@
 	let loaded = $state(false);
 	let error = $state('');
 	let busy = $state('');
-	let enrollment = $state<{ id: string; token: string; expires_at: string; url: string } | null>(null);
+	let enrollment = $state<{ id: string; token: string; expires_at: string; url: string; ca_sha256?: string } | null>(null);
 	let adminPassword = $state<{ user: string; password: string } | null>(null);
 	let copied = $state('');
 
@@ -77,7 +77,7 @@
 	async function newToken(c: Controller) {
 		busy = c.id;
 		try {
-			const r = await api<{ token: string; expires_at: string; url: string }>('POST', `/controllers/${c.id}/enrollment`);
+			const r = await api<{ token: string; expires_at: string; url: string; ca_sha256?: string }>('POST', `/controllers/${c.id}/enrollment`);
 			enrollment = { id: c.id, ...r, url: r.url || location.origin };
 			await load();
 		} catch (e) {
@@ -173,8 +173,10 @@
 		}
 	}
 
-	function enrollCommand(e: { url: string; token: string }) {
-		return `sudo libreds-dc enroll --url ${e.url} --token ${e.token}\nsudo systemctl enable --now libreds-dc`;
+	// With automatic TLS the companion pins the console's internal CA.
+	function enrollCommand(e: { url: string; token: string; ca_sha256?: string }) {
+		const pin = e.ca_sha256 && e.url.startsWith('https://') ? ` \\\n  --ca-sha256 ${e.ca_sha256}` : '';
+		return `sudo libreds-dc enroll --url ${e.url} --token ${e.token}${pin}\nsudo systemctl enable --now libreds-dc`;
 	}
 
 	// Release candidates are published in the test channel only: the
