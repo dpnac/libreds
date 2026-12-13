@@ -96,7 +96,9 @@ const fieldLabels: Record<string, string> = {
 	actions: 'Actions',
 	value: 'Valeur',
 	type: 'Type',
-	ttl: 'TTL'
+	ttl: 'TTL',
+	hostname: 'Nom d’hôte',
+	address: 'Adresse IP'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',

@@ -2,6 +2,8 @@
 	import { api, type Controller, type ControllerJob, type SystemInfo } from '#lib/api.ts';
 	import { errorMessage, formatDate, relative } from '#lib/i18n.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
+	import { fieldErrors } from '#lib/directory.ts';
+	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import { onMount } from 'svelte';
 
@@ -121,6 +123,56 @@
 		}
 	}
 
+	// A loopback URL works only when the controller is this very machine.
+	const loopback = (url: string) => /^https?:\/\/(localhost|127\.[0-9.]+|\[::1\])(:|\/|$)/.test(url);
+
+	// ------------------------------------------------------------ replicas
+	let adding = $state(false);
+	let aHost = $state('');
+	let aAddr = $state('');
+	let aError = $state('');
+	let aBusy = $state(false);
+
+	function openAdd() {
+		aHost = aAddr = aError = '';
+		adding = true;
+	}
+
+	async function add(e: SubmitEvent) {
+		e.preventDefault();
+		if (!aHost.trim() || !aAddr.trim()) {
+			aError = 'Nom d’hôte et adresse IP sont obligatoires.';
+			return;
+		}
+		aBusy = true;
+		try {
+			const c = await api<Controller>('POST', '/controllers', { hostname: aHost, address: aAddr });
+			adding = false;
+			toast(`Réplica ${c.hostname} ajouté : installez le compagnon puis enrôlez-le.`);
+			await load();
+		} catch (err) {
+			aError = fieldErrors(err) || errorMessage(err);
+		} finally {
+			aBusy = false;
+		}
+	}
+
+	async function remove(c: Controller) {
+		const extra = c.status === 'failed' ? ' Si la jonction a échoué en cours de route, nettoyez aussi le domaine (samba-tool domain demote --remove-other-dead-server).' : '';
+		if (!confirm(`Retirer ${c.hostname} de LibreDS ? Son compagnon ne pourra plus se connecter.${extra}`)) return;
+		busy = c.id;
+		try {
+			await api('DELETE', `/controllers/${c.id}`);
+			if (enrollment?.id === c.id) enrollment = null;
+			toast(`${c.hostname} retiré`);
+			await load();
+		} catch (err) {
+			error = errorMessage(err);
+		} finally {
+			busy = '';
+		}
+	}
+
 	function enrollCommand(e: { url: string; token: string }) {
 		return `sudo libreds-dc enroll --url ${e.url} --token ${e.token}\nsudo systemctl enable --now libreds-dc`;
 	}
@@ -150,6 +202,9 @@ sudo apt update && sudo apt install libreds-dc`);
 			Chaque contrôleur exécute le compagnon <code>libreds-dc</code>, qui reçoit ses tâches de la console.
 		</p>
 	</div>
+	{#if canWrite && primary}
+		<div class="row"><button type="button" class="btnp" onclick={openAdd}>+ Ajouter un réplica</button></div>
+	{/if}
 </div>
 
 {#if error}<div class="alert error">{error}</div>{/if}
@@ -193,6 +248,7 @@ sudo apt update && sudo apt install libreds-dc`);
 								<button class="lnk" onclick={() => enrollment && copy(enrollCommand(enrollment), 'tok-' + c.id)}>{copied === 'tok-' + c.id ? 'Copié' : 'Copier'}</button>
 								<span class="muted">· expire le {formatDate(enrollment.expires_at)} · affiché une seule fois</span>
 							</div>
+							{#if enrollment && loopback(enrollment.url)}<div class="alert warn small">Cette adresse ne désigne la console que depuis la machine qui l’héberge. Si {c.hostname} est une autre machine, remplacez-la par une adresse de la console joignable depuis {c.hostname}, ou renseignez <code>http.public_url</code> (et <code>http.listen</code>) dans <code>/etc/libreds/libreds.yaml</code>.</div>{/if}
 						{:else if canWrite}
 							<div><button class="btn sm" disabled={busy === c.id} onclick={() => newToken(c)}>Générer un jeton d’enrôlement</button></div>
 							{#if c.enroll_expires_at}<div class="small muted">Un jeton est déjà valide jusqu’au {formatDate(c.enroll_expires_at)} ; en générer un nouveau le remplace.</div>{/if}
@@ -237,10 +293,15 @@ sudo apt update && sudo apt install libreds-dc`);
 					</div>
 					{#if enrollment?.id === c.id}
 						<pre class="json cmd">{enrollCommand(enrollment)}</pre>
+						{#if enrollment && loopback(enrollment.url)}<div class="alert warn small">Cette adresse ne désigne la console que depuis la machine qui l’héberge. Si {c.hostname} est une autre machine, remplacez-la par une adresse de la console joignable depuis {c.hostname}, ou renseignez <code>http.public_url</code> (et <code>http.listen</code>) dans <code>/etc/libreds/libreds.yaml</code>.</div>{/if}
 					{/if}
 				{:else if c.status === 'installing'}
 					<div class="alert info small">Installation en cours sur {c.hostname}… Le journal ci-dessous se met à jour automatiquement.</div>
 				{/if}
+			{/if}
+
+			{#if canWrite && c.role === 'replica' && (c.status === 'planned' || c.status === 'enrolled' || c.status === 'failed')}
+				<div><button type="button" class="btn sm danger" disabled={busy === c.id} onclick={() => remove(c)}>Retirer ce contrôleur</button></div>
 			{/if}
 
 			{#if c.jobs.length}
@@ -262,6 +323,21 @@ sudo apt update && sudo apt install libreds-dc`);
 		</div>
 	</section>
 {/each}
+
+{#if adding}
+	<Modal title="Ajouter un contrôleur réplica" onclose={() => (adding = false)}>
+		<form class="stack" onsubmit={add}>
+			<p class="muted small" style="margin: 0">Le réplica rejoint le domaine {org?.ad_domain ?? ''} une fois le contrôleur principal actif. Il héberge une copie de l’annuaire, du DNS et de SYSVOL.</p>
+			<label class="field">Nom d’hôte<input class="inp mono" bind:value={aHost} placeholder="dc2" autocomplete="off" oninput={() => (aError = '')} /></label>
+			<label class="field">Adresse IP fixe<input class="inp mono" bind:value={aAddr} placeholder="10.199.1.11" autocomplete="off" oninput={() => (aError = '')} /></label>
+			{#if aError}<div class="alert error">{aError}</div>{/if}
+			<div class="row" style="justify-content: flex-end">
+				<button type="button" class="btn" onclick={() => (adding = false)}>Annuler</button>
+				<button type="submit" class="btnp" disabled={aBusy}>Ajouter</button>
+			</div>
+		</form>
+	</Modal>
+{/if}
 
 {#if adminPassword}
 	<Modal title="Mot de passe du compte Administrator" onclose={() => (adminPassword = null)}>

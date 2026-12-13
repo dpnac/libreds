@@ -146,6 +146,16 @@ var (
 	hostnameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
+// ValidHostname reports whether h is a valid short controller host name.
+func ValidHostname(h string) bool { return hostnameRe.MatchString(h) }
+
+// ControllerAddress parses a controller address: a global unicast IP
+// without zone.
+func ControllerAddress(s string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(s)
+	return a, err == nil && a.IsGlobalUnicast() && a.Zone() == ""
+}
+
 // FieldErrors maps a JSON field name to a validation code.
 type FieldErrors map[string]string
 
@@ -193,13 +203,13 @@ func Validate(o Organization, dcs []DomainController) error {
 		default:
 			fe[field+".role"] = "invalid"
 		}
-		if !hostnameRe.MatchString(dc.Hostname) {
+		if !ValidHostname(dc.Hostname) {
 			fe[field+".hostname"] = "invalid"
 		} else if hosts[dc.Hostname] {
 			fe[field+".hostname"] = "duplicate"
 		}
 		hosts[dc.Hostname] = true
-		if a, err := netip.ParseAddr(dc.Address); err != nil || !a.IsGlobalUnicast() || a.Zone() != "" {
+		if a, ok := ControllerAddress(dc.Address); !ok {
 			fe[field+".address"] = "invalid"
 		} else if addrs[a.String()] {
 			fe[field+".address"] = "duplicate"

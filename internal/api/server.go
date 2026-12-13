@@ -156,6 +156,8 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/admins/{id}", access: full, perm: rbac.AdminsRead, handler: s.getAdmin},
 		{method: "PATCH", path: "/admins/{id}", access: full, perm: rbac.AdminsWrite, handler: s.updateAdmin},
 		{method: "GET", path: "/controllers", access: full, perm: rbac.SystemRead, handler: s.listControllers},
+		{method: "POST", path: "/controllers", access: full, perm: rbac.SettingsWrite, handler: s.addController},
+		{method: "DELETE", path: "/controllers/{id}", access: full, perm: rbac.SettingsWrite, handler: s.removeController},
 		{method: "POST", path: "/controllers/{id}/enrollment", access: full, perm: rbac.SettingsWrite, handler: s.controllerEnrollment},
 		{method: "POST", path: "/controllers/{id}/install", access: full, perm: rbac.SettingsWrite, handler: s.installController},
 		{method: "POST", path: "/directory/admin-password", access: full, perm: rbac.SettingsWrite, handler: s.revealAdminPassword},

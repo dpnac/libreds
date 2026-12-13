@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dpnac/libreds/internal/audit"
@@ -199,6 +200,72 @@ FROM dc_jobs WHERE controller_id = $1 ORDER BY id DESC LIMIT $2`, id, limit)
 
 func validUUID(s string) bool {
 	return len(s) == 36 && strings.Count(s, "-") == 4
+}
+
+// AddReplica declares a new replica controller, after the setup wizard.
+// Field errors (org.FieldErrors) use the keys hostname and address.
+func (s *Service) AddReplica(ctx context.Context, hostname, address string) (Controller, error) {
+	hostname = strings.ToLower(strings.TrimSpace(hostname))
+	fe := org.FieldErrors{}
+	if !org.ValidHostname(hostname) {
+		fe["hostname"] = "invalid"
+	}
+	addr, ok := org.ControllerAddress(strings.TrimSpace(address))
+	if !ok {
+		fe["address"] = "invalid"
+	}
+	if len(fe) > 0 {
+		return Controller{}, fe
+	}
+	var c Controller
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id string
+		err := tx.QueryRow(ctx, `
+INSERT INTO domain_controllers (role, hostname, address) VALUES ('replica', $1, $2) RETURNING id`,
+			hostname, addr.String()).Scan(&id)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			if strings.Contains(pgErr.ConstraintName, "address") {
+				return org.FieldErrors{"address": "taken"}
+			}
+			return org.FieldErrors{"hostname": "taken"}
+		}
+		if err != nil {
+			return fmt.Errorf("store controller: %w", err)
+		}
+		if c, err = s.get(ctx, tx, id); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.create", TargetType: "domain_controller", TargetID: id, TargetName: hostname,
+			After: c.AuditView(),
+		})
+	})
+	if err != nil {
+		return Controller{}, err //nolint:wrapcheck // errors from the callback are wrapped.
+	}
+	return c, nil
+}
+
+// Remove forgets a replica that holds no domain data: planned, enrolled
+// or failed. The primary and installed controllers cannot be removed here.
+func (s *Service) Remove(ctx context.Context, id string) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
+		c, err := s.get(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if c.Role != org.RoleReplica || (c.Status != StatusPlanned && c.Status != StatusEnrolled && c.Status != StatusFailed) {
+			return ErrState
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM domain_controllers WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("delete controller: %w", err)
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.delete", TargetType: "domain_controller", TargetID: id, TargetName: c.Hostname,
+			Before: c.AuditView(),
+		})
+	})
 }
 
 // CreateEnrollToken returns a one-time token the companion uses to enroll.

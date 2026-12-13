@@ -80,6 +80,8 @@ export const actionLabels: Record<string, string> = {
 	'templates.delete': 'Suppression d’un modèle de compte',
 	'dns.create': 'Ajout d’un enregistrement DNS',
 	'dns.delete': 'Suppression d’un enregistrement DNS',
+	'dc.create': 'Ajout d’un contrôleur',
+	'dc.delete': 'Retrait d’un contrôleur',
 	'dc.enroll_token': 'Jeton d’enrôlement d’un contrôleur',
 	'dc.enroll': 'Enrôlement d’un contrôleur',
 	'dc.install': 'Installation d’un contrôleur',

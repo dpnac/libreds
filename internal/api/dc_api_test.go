@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"strconv"
 	"testing"
 )
@@ -102,4 +103,70 @@ func TestControllersAPI(t *testing.T) {
 	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password", nil)
 	// A console session is no companion credential.
 	ro.expectErr(401, "unauthorized", "POST", "/dc/poll", nil)
+}
+
+func TestAddRemoveController(t *testing.T) {
+	env := newTestEnv(t)
+	admin := env.setupAdmin()
+	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	admin.enroll()
+
+	cs := admin.must(200, "GET", "/controllers", nil)["controllers"].([]any)
+	id1, id2 := cs[0].(map[string]any)["id"].(string), cs[1].(map[string]any)["id"].(string)
+
+	// Validation and uniqueness.
+	r := admin.do("POST", "/controllers", map[string]any{"hostname": "DC 3", "address": "127.0.0.1"})
+	fields, _ := r.body["error"].(map[string]any)["details"].(map[string]any)["fields"].(map[string]any)
+	if r.status != 422 || fields["hostname"] != "invalid" || fields["address"] != "invalid" {
+		t.Fatalf("invalid add = %d %v", r.status, r.body)
+	}
+	r = admin.do("POST", "/controllers", map[string]any{"hostname": "dc2", "address": "10.0.0.12"})
+	if fields, _ := r.body["error"].(map[string]any)["details"].(map[string]any)["fields"].(map[string]any); r.status != 422 || fields["hostname"] != "taken" {
+		t.Fatalf("duplicate host = %d %v", r.status, r.body)
+	}
+	r = admin.do("POST", "/controllers", map[string]any{"hostname": "dc3", "address": "10.0.0.11"})
+	if fields, _ := r.body["error"].(map[string]any)["details"].(map[string]any)["fields"].(map[string]any); r.status != 422 || fields["address"] != "taken" {
+		t.Fatalf("duplicate address = %d %v", r.status, r.body)
+	}
+
+	c := admin.must(201, "POST", "/controllers", map[string]any{"hostname": " DC3 ", "address": "10.0.0.12"})
+	if c["role"] != "replica" || c["hostname"] != "dc3" || c["status"] != "planned" {
+		t.Fatalf("added = %v", c)
+	}
+	id3 := c["id"].(string)
+	if n := len(admin.must(200, "GET", "/controllers", nil)["controllers"].([]any)); n != 3 {
+		t.Fatalf("controllers = %d", n)
+	}
+	// An enrolled replica can still be removed; the primary cannot.
+	admin.must(200, "POST", "/controllers/"+id3+"/enrollment", nil)
+	admin.expectErr(409, "invalid_state", "DELETE", "/controllers/"+id1, nil)
+	admin.expectErr(404, "not_found", "DELETE", "/controllers/not-a-uuid", nil)
+	if r := admin.do("DELETE", "/controllers/"+id3, nil); r.status != 204 {
+		t.Fatalf("delete = %d %v", r.status, r.body)
+	}
+	if r := admin.do("DELETE", "/controllers/"+id2, nil); r.status != 204 {
+		t.Fatalf("delete dc2 = %d %v", r.status, r.body)
+	}
+	if n := len(admin.must(200, "GET", "/controllers", nil)["controllers"].([]any)); n != 1 {
+		t.Fatalf("controllers after delete = %d", n)
+	}
+
+	var created, deleted int
+	if err := env.server.pool.QueryRow(context.Background(), `
+SELECT count(*) FILTER (WHERE action = 'dc.create'), count(*) FILTER (WHERE action = 'dc.delete') FROM audit_events`).
+		Scan(&created, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 || deleted != 2 {
+		t.Fatalf("audit: dc.create = %d, dc.delete = %d", created, deleted)
+	}
+
+	// RBAC: read-only admins cannot add controllers.
+	ro := env.client()
+	pw := admin.must(201, "POST", "/admins", map[string]any{"username": "lecteur1", "roles": []string{"read_only"}})["initial_password"].(string)
+	ro.must(200, "POST", "/auth/login", map[string]string{"username": "lecteur1", "password": pw})
+	ro.enroll()
+	ro.must(200, "POST", "/me/password", map[string]string{"current_password": pw, "new_password": "Lecteur-passw0rd"})
+	ro.must(200, "GET", "/controllers", nil)
+	ro.expectErr(403, "forbidden", "POST", "/controllers", map[string]any{"hostname": "dc4", "address": "10.0.0.14"})
 }

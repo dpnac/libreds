@@ -10,6 +10,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/org"
 )
 
 // dcError maps controller errors to API errors.
@@ -63,6 +64,34 @@ func (s *Server) controllerEnrollment(w http.ResponseWriter, r *http.Request) er
 		return dcError(err)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_at": exp, "url": s.cfg.HTTP.PublicURL})
+	return nil
+}
+
+func (s *Server) addController(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Hostname string `json:"hostname"`
+		Address  string `json:"address"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	c, err := s.dc.AddReplica(r.Context(), req.Hostname, req.Address)
+	var fe org.FieldErrors
+	if errors.As(err, &fe) {
+		return fieldErrors(fe).err()
+	}
+	if err != nil {
+		return dcError(err)
+	}
+	writeJSON(w, http.StatusCreated, c)
+	return nil
+}
+
+func (s *Server) removeController(w http.ResponseWriter, r *http.Request) error {
+	if err := s.dc.Remove(r.Context(), r.PathValue("id")); err != nil {
+		return dcError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

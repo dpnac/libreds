@@ -591,6 +591,51 @@ paths:
                     description: The domain Administrator password can still be shown, once.
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [controllers]
+      operationId: addController
+      summary: Declare a new replica controller
+      description: >
+        Adds a replica after the setup wizard; enroll its companion, then
+        install it to join the domain. Field error codes: invalid, taken.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hostname, address]
+              properties:
+                hostname: { type: string, description: "Short host name, e.g. dc2" }
+                address: { type: string, description: "IP address (global unicast)" }
+      responses:
+        "201":
+          description: Controller added (status planned)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Controller" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /controllers/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    delete:
+      tags: [controllers]
+      operationId: removeController
+      summary: Remove a replica that holds no domain data
+      description: >
+        Only replicas that are planned, enrolled or failed can be removed
+        (invalid_state otherwise). The companion secret stops working.
+      x-permission: settings.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /controllers/{id}/enrollment:
     parameters:
