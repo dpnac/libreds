@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -211,9 +213,29 @@ func (s *Server) dcHeartbeat(w http.ResponseWriter, r *http.Request) error {
 	if h.CheckedAt.After(time.Now().Add(5 * time.Minute)) {
 		h.CheckedAt = time.Now()
 	}
-	if err := s.dc.Heartbeat(r.Context(), controllerFrom(r.Context()), h); err != nil {
+	c := controllerFrom(r.Context())
+	if err := s.dc.Heartbeat(r.Context(), c, h); err != nil {
 		return err
+	}
+	if err := s.dc.NoteAddress(r.Context(), c, companionIP(r)); err != nil {
+		return err //nolint:wrapcheck // already wrapped.
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// companionIP is the address a companion reaches the console from: the
+// client address (behind a trusted proxy, the forwarded one), or the TCP
+// peer when that is the loopback (a companion going through its own
+// replica console, which relays from the replica's address).
+func companionIP(r *http.Request) string {
+	ip := clientIP(r.Context())
+	if a, err := netip.ParseAddr(ip); err == nil && !a.IsLoopback() {
+		return ip
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }

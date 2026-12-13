@@ -1845,6 +1845,11 @@ components:
         facts: { $ref: "#/components/schemas/ControllerFacts" }
         health: { $ref: "#/components/schemas/ControllerHealth" }
         has_ca_cert: { type: boolean }
+        seen_address:
+          type: string
+          description: >
+            Address the companion reaches the console from, when it differs
+            from address (NAT); the primary also serves SYSVOL to it.
         auto_install:
           type: boolean
           description: Provision or join as soon as the companion enrolls (controllers declared by a setup wizard).

@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -89,6 +91,9 @@ type Controller struct {
 	Facts           dcproto.Facts  `json:"facts"`
 	Health          dcproto.Health `json:"health"`
 	HasCACert       bool           `json:"has_ca_cert"`
+	// SeenAddress is where the companion reaches the console from, when
+	// it is not Address (NAT).
+	SeenAddress string `json:"seen_address,omitempty"`
 	// AutoInstall: provision or join as soon as the companion enrolls.
 	AutoInstall bool  `json:"auto_install"`
 	Jobs        []Job `json:"jobs"`
@@ -129,13 +134,14 @@ func newSecret() (string, error) {
 }
 
 const controllerColumns = `id, role, hostname, host(address), status, error, enrolled_at, last_seen_at,
-CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install, samba_bound`
+CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install, samba_bound,
+COALESCE(host(seen_address), '')`
 
 func scanController(r pgx.Row) (Controller, error) {
 	var c Controller
 	var facts, health []byte
 	err := r.Scan(&c.ID, &c.Role, &c.Hostname, &c.Address, &c.Status, &c.Error, &c.EnrolledAt, &c.LastSeenAt,
-		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall, &c.sambaBound)
+		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall, &c.sambaBound, &c.SeenAddress)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -145,6 +151,9 @@ func scanController(r pgx.Row) (Controller, error) {
 	_ = json.Unmarshal(facts, &c.Facts)
 	_ = json.Unmarshal(health, &c.Health)
 	c.HasCACert = c.caCert != ""
+	if c.SeenAddress == c.Address {
+		c.SeenAddress = ""
+	}
 	c.Jobs = []Job{}
 	return c, nil
 }
@@ -685,6 +694,38 @@ UPDATE domain_controllers SET status = $2, error = $3, ca_cert = CASE WHEN $4 = 
 	})
 }
 
+// NoteAddress records the address a companion reaches the console from.
+// When an active replica's changes (it sits behind a NAT, or the NAT
+// moved), the primary's SYSVOL share is reconfigured to accept it.
+func (s *Service) NoteAddress(ctx context.Context, c Controller, address string) error {
+	ip, perr := netip.ParseAddr(address)
+	if perr != nil || ip.IsLoopback() {
+		return nil //nolint:nilerr // not an address worth noting.
+	}
+	seen := ip.Unmap().String()
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
+		tag, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET seen_address = $2 WHERE id = $1 AND seen_address IS DISTINCT FROM $2::inet`, c.ID, seen)
+		if err != nil {
+			return fmt.Errorf("store seen address: %w", err)
+		}
+		if tag.RowsAffected() == 0 || c.Role != org.RoleReplica || c.Status != StatusActive || seen == c.Address {
+			return nil
+		}
+		before := c.AuditView()
+		before["seen_address"] = c.SeenAddress
+		after := c.AuditView()
+		after["seen_address"] = seen
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Action: "dc.seen_address", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname,
+			Before: before, After: after,
+		}); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		return s.queueSysvol(ctx, tx)
+	})
+}
+
 // Heartbeat stores the health reported by the companion.
 func (s *Service) Heartbeat(ctx context.Context, c Controller, h dcproto.Health) error {
 	if h.CheckedAt.IsZero() {
@@ -855,14 +896,15 @@ func (s *Service) queueSysvol(ctx context.Context, tx pgx.Tx) error {
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, host(address) FROM domain_controllers WHERE role = 'replica' AND status = 'active'`)
+	rows, err := tx.Query(ctx, `
+SELECT id, host(address), COALESCE(host(seen_address), '') FROM domain_controllers WHERE role = 'replica' AND status = 'active'`)
 	if err != nil {
 		return fmt.Errorf("list replicas: %w", err)
 	}
-	type replica struct{ id, address string }
+	type replica struct{ id, address, seen string }
 	reps, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (replica, error) {
 		var x replica
-		return x, r.Scan(&x.id, &x.address) //nolint:wrapcheck // wrapped below.
+		return x, r.Scan(&x.id, &x.address, &x.seen) //nolint:wrapcheck // wrapped below.
 	})
 	if err != nil {
 		return fmt.Errorf("scan replicas: %w", err)
@@ -870,9 +912,15 @@ func (s *Service) queueSysvol(ctx context.Context, tx pgx.Tx) error {
 	if len(reps) == 0 {
 		return nil
 	}
-	addrs := make([]string, len(reps))
-	for i, r := range reps {
-		addrs[i] = r.address
+	// A replica behind a NAT reaches the primary from another address:
+	// allowed too (the share still requires the SYSVOL secret).
+	var addrs []string
+	for _, r := range reps {
+		for _, a := range []string{r.address, r.seen} {
+			if a != "" && !slices.Contains(addrs, a) {
+				addrs = append(addrs, a)
+			}
+		}
 	}
 	if err := s.enqueueJob(ctx, tx, primary.ID, dcproto.JobSysvolSource, dcproto.SysvolSourcePayload{Replicas: addrs, Secret: secret}); err != nil {
 		return err

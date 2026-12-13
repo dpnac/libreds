@@ -338,4 +338,43 @@ func TestInstallAgainstSamba(t *testing.T) {
 	if _, job = bindJob(dc2.ID); job == nil || job.Kind != dcproto.JobBindAddress {
 		t.Fatalf("bind not retried: %+v", job)
 	}
+
+	// dc2 sits behind a NAT: the primary also serves SYSVOL to the address
+	// it reaches the console from, once.
+	dc2, _ = s.Get(ctx, dc2.ID)
+	if err := s.NoteAddress(ctx, dc2, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.NoteAddress(ctx, dc2, "198.51.100.20"); err != nil {
+		t.Fatal(err)
+	}
+	if dc2, _ = s.Get(ctx, dc2.ID); dc2.SeenAddress != "198.51.100.20" {
+		t.Fatalf("seen address = %q", dc2.SeenAddress)
+	}
+	if err := s.NoteAddress(ctx, dc2, "198.51.100.20"); err != nil {
+		t.Fatal(err)
+	}
+	src, err = s.Poll(ctx, dc1)
+	if err != nil || src == nil || src.Kind != dcproto.JobSysvolSource {
+		t.Fatalf("sysvol source after NAT = %+v, %v", src, err)
+	}
+	sp = dcproto.SysvolSourcePayload{}
+	_ = json.Unmarshal(src.Payload, &sp)
+	if len(sp.Replicas) != 2 || sp.Replicas[0] != "10.0.0.11" || sp.Replicas[1] != "198.51.100.20" {
+		t.Fatalf("sysvol replicas = %v", sp.Replicas)
+	}
+	if again, _ := s.Poll(ctx, dc1); again != nil {
+		t.Fatalf("SYSVOL reconfigured twice: %+v", again)
+	}
+	var seen int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = 'dc.seen_address'`).Scan(&seen); err != nil || seen != 1 {
+		t.Fatalf("seen address audited %d times, %v", seen, err)
+	}
+	// Seen at its declared address: nothing to show.
+	if err := s.NoteAddress(ctx, dc1, addr); err != nil {
+		t.Fatal(err)
+	}
+	if dc1, _ = s.Get(ctx, dc1.ID); dc1.SeenAddress != "" {
+		t.Fatalf("primary seen address = %q", dc1.SeenAddress)
+	}
 }

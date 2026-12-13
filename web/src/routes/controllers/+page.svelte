@@ -273,7 +273,10 @@ sudo apt update && sudo apt install libreds-dc`);
 	<section class="card dc">
 		<header class="dc-head">
 			<div>
-				<h2>{c.hostname}<span class="muted mono small">{' · '}{c.address}</span></h2>
+				<h2>{c.hostname}<span class="muted mono small">{' · '}{c.address}</span>{#if c.seen_address}<span
+							class="muted small"
+							title="Le compagnon joint la console depuis cette adresse (NAT) : elle est aussi autorisée pour SYSVOL.">{' · vu depuis '}<span class="mono">{c.seen_address}</span></span
+						>{/if}</h2>
 				<div class="small muted">{c.role === 'primary' ? 'Contrôleur principal · rôles FSMO' : 'Réplica'}</div>
 			</div>
 			<span class="chip {cls}">{label}</span>

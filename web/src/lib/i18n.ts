@@ -87,6 +87,7 @@ export const actionLabels: Record<string, string> = {
 	'dc.create': 'Ajout d’un contrôleur',
 	'dc.delete': 'Retrait d’un contrôleur',
 	'dc.join': 'Rattachement d’un réplica depuis sa console',
+	'dc.seen_address': 'Adresse vue d’un contrôleur (NAT)',
 	'setup.replica': 'Initialisation en réplica',
 	'dc.enroll_token': 'Jeton d’enrôlement d’un contrôleur',
 	'dc.enroll': 'Enrôlement d’un contrôleur',
