@@ -26,6 +26,16 @@ http:
     key_file: ""
   # Reverse proxies allowed to set X-Forwarded-For (IP or CIDR).
   trusted_proxies: []
+  # Public names (Let's Encrypt certificates) are managed in the console,
+  # « Points d'entrée »: the listener presents them to the browsers asking
+  # for those names, and its own certificate otherwise.
+
+# ACME authority of the public endpoints' certificates.
+acme:
+  # Empty: Let's Encrypt (production or staging, chosen in the console).
+  # Another ACME authority (an internal step-ca…): its directory URL; its
+  # root must be trusted by the system.
+  directory_url: ""
 
 database:
   # Local PostgreSQL through its Unix socket (peer authentication as the

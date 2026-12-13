@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/dcproto"
 )
 
 // Probe is what the primary's console presents, for the administrator
@@ -63,7 +64,10 @@ func ProbePrimary(ctx context.Context, primary string) (Probe, error) {
 	if u.Port() == "" {
 		host = net.JoinHostPort(u.Hostname(), "443")
 	}
-	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}} //nolint:gosec // the administrator confirms the fingerprint.
+	// The pinned ALPN asks for the internal certificate, even when the
+	// primary's name also has a public one.
+	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, //nolint:gosec // the administrator confirms the fingerprint.
+		NextProtos: []string{dcproto.PinnedALPN, "http/1.1"}}}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	conn, err := d.DialContext(dctx, "tcp", host)
@@ -115,7 +119,7 @@ func Client(caPEM string, timeout time.Duration) (*http.Client, error) {
 		return nil, errors.New("no PEM certificate")
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}
+	tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool, NextProtos: []string{dcproto.PinnedALPN, "http/1.1"}}
 	tr.Proxy = nil // the primary is on the local network
 	return &http.Client{Transport: tr, Timeout: timeout}, nil
 }

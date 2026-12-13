@@ -20,6 +20,7 @@ import (
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -39,6 +40,7 @@ type testEnv struct {
 	server  *Server
 	pool    *pgxpool.Pool
 	dataDir string
+	ep      *endpoints.Service
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -68,9 +70,10 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	queue := tasks.New(pool, log)
 	dcSvc := dc.NewService(pool, box, queue)
+	ep := endpoints.New(pool, box, queue, log)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
-		DC: dcSvc, Queue: queue, Log: log, Version: "test",
+		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount),
 	})
 	if err != nil {
@@ -84,7 +87,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		srv.Start()
 	}
 	t.Cleanup(srv.Close)
-	return &testEnv{t: t, srv: srv, server: s, pool: pool, dataDir: cfg.DataDir}
+	return &testEnv{t: t, srv: srv, server: s, pool: pool, dataDir: cfg.DataDir, ep: ep}
 }
 
 // client is a browser-like client with its own cookie jar.
@@ -101,6 +104,7 @@ func (e *testEnv) client() *client {
 type resp struct {
 	status int
 	body   map[string]any
+	raw    string
 }
 
 func (r resp) errCode() string {
@@ -136,6 +140,7 @@ func (c *client) do(method, path string, body any, hdr ...string) resp {
 	defer res.Body.Close()
 	out := resp{status: res.StatusCode, body: map[string]any{}}
 	raw, _ := io.ReadAll(res.Body)
+	out.raw = string(raw)
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &out.body); err != nil {
 			c.env.t.Fatalf("%s %s: invalid JSON %q", method, path, raw)

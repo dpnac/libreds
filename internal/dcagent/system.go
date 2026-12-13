@@ -29,6 +29,9 @@ type Paths struct {
 	NTPSignd    string // /var/lib/samba/ntp_signd
 	SystemdDir  string // /etc/systemd/system
 	CloudCfgD   string // /etc/cloud/cloud.cfg.d (used only if it exists)
+	// ConsoleTLSDir receives the public certificates of the LibreDS console
+	// on this host (used only if the console's data directory exists).
+	ConsoleTLSDir string // /var/lib/libreds/tls/public
 }
 
 // DefaultPaths are the Debian locations.
@@ -45,6 +48,8 @@ func DefaultPaths() Paths {
 		NTPSignd:    "/var/lib/samba/ntp_signd",
 		SystemdDir:  "/etc/systemd/system",
 		CloudCfgD:   "/etc/cloud/cloud.cfg.d",
+
+		ConsoleTLSDir: "/var/lib/libreds/tls/public",
 	}
 }
 

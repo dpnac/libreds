@@ -41,6 +41,17 @@ d'administrateur, son mot de passe et un code de double authentification. Le ré
 tout seul ; sa console relaie l'API vers celle du principal (mêmes données, mêmes modifications) et
 indique « serveur principal injoignable » quand celui-ci ne répond pas.
 
+Nom public partagé par plusieurs serveurs (page **Points d'entrée**) : LibreDS demande à Let's Encrypt
+un certificat pour un nom public (`portail.entreprise.fr`) avec la validation DNS-01, en publiant
+l'enregistrement TXT `_acme-challenge` par l'API du fournisseur DNS (PowerDNS : URL de l'API, identifiant
+du serveur, clé `X-API-Key`, chiffrée en base). Aucun port 80 à ouvrir, et le même nom peut pointer
+(A/AAAA) vers le principal et les réplicas : le principal émet et renouvelle le certificat (30 jours
+avant l'échéance), puis le compagnon de chaque contrôleur l'installe dans
+`/var/lib/libreds/tls/public/` où la console le recharge seule. La console présente ce certificat aux
+navigateurs qui demandent ce nom, et son certificat interne aux autres (adresse IP, noms internes) ainsi
+qu'aux compagnons et réplicas, qui épinglent la CA interne. Indiquez ce nom dans `http.public_url` sur
+chaque serveur. Une autre autorité ACME (step-ca…) : `acme.directory_url`.
+
 Samba n'est servi que sur l'adresse déclarée pour chaque contrôleur (plus la boucle locale) : choisissez
 une adresse privée (réseau local, VPN). Au démarrage, Samba attend que cette adresse soit
 présente (interface d'un VPN lancée après lui, par exemple). Les contrôleurs installés avant la 0.1.0-rc6

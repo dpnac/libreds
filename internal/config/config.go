@@ -26,6 +26,14 @@ type Config struct {
 	Log      Log      `yaml:"log"`
 	Auth     Auth     `yaml:"auth"`
 	Workers  Workers  `yaml:"workers"`
+	ACME     ACME     `yaml:"acme"`
+}
+
+// ACME configures the authority of the public endpoints' certificates.
+type ACME struct {
+	// DirectoryURL replaces Let's Encrypt with another ACME authority
+	// (e.g. an internal step-ca); its root must be trusted by the system.
+	DirectoryURL string `yaml:"directory_url"`
 }
 
 // HTTP configures the API and console listener.
@@ -166,6 +174,11 @@ func (c Config) Validate() error {
 		u, err := url.Parse(c.HTTP.PublicURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("http.public_url %q must be an absolute http(s) URL", c.HTTP.PublicURL))
+		}
+	}
+	if c.ACME.DirectoryURL != "" {
+		if u, err := url.Parse(c.ACME.DirectoryURL); err != nil || u.Scheme != "https" || u.Host == "" {
+			errs = append(errs, fmt.Errorf("acme.directory_url %q must be an https URL", c.ACME.DirectoryURL))
 		}
 	}
 	if (c.HTTP.TLS.CertFile == "") != (c.HTTP.TLS.KeyFile == "") {

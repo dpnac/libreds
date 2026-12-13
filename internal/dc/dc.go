@@ -27,6 +27,7 @@ import (
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -98,6 +99,10 @@ type Controller struct {
 	AutoInstall bool  `json:"auto_install"`
 	Jobs        []Job `json:"jobs"`
 
+	// TLSGeneration is the set of public certificates installed for the
+	// console on the controller's host (see endpoints).
+	TLSGeneration int64 `json:"tls_generation"`
+
 	caCert     string
 	sambaBound bool // Samba limited to Address (bind_address job done)
 }
@@ -135,13 +140,13 @@ func newSecret() (string, error) {
 
 const controllerColumns = `id, role, hostname, host(address), status, error, enrolled_at, last_seen_at,
 CASE WHEN enroll_expires_at > now() THEN enroll_expires_at END, facts, health, ca_cert, auto_install, samba_bound,
-COALESCE(host(seen_address), '')`
+COALESCE(host(seen_address), ''), tls_generation`
 
 func scanController(r pgx.Row) (Controller, error) {
 	var c Controller
 	var facts, health []byte
 	err := r.Scan(&c.ID, &c.Role, &c.Hostname, &c.Address, &c.Status, &c.Error, &c.EnrolledAt, &c.LastSeenAt,
-		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall, &c.sambaBound, &c.SeenAddress)
+		&c.EnrollExpiresAt, &facts, &health, &c.caCert, &c.AutoInstall, &c.sambaBound, &c.SeenAddress, &c.TLSGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -525,6 +530,11 @@ func (s *Service) Poll(ctx context.Context, c Controller) (*dcproto.Job, error) 
 				return err
 			}
 		}
+		if c.Status == StatusActive {
+			if err := s.queueConsoleCerts(ctx, tx, c); err != nil {
+				return err
+			}
+		}
 		var j dcproto.Job
 		var sealed []byte
 		err := tx.QueryRow(ctx, `
@@ -580,6 +590,34 @@ SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2
 	})
 }
 
+// queueConsoleCerts sends the public endpoints' certificates to a
+// controller whose console does not have the current set (retried hourly
+// while it fails).
+func (s *Service) queueConsoleCerts(ctx context.Context, tx pgx.Tx, c Controller) error {
+	gen, err := endpoints.Generation(ctx, tx)
+	if err != nil {
+		return err //nolint:wrapcheck // wrapped by endpoints.
+	}
+	if gen <= c.TLSGeneration {
+		return nil
+	}
+	var busy bool
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2
+    AND (status IN ('pending', 'running') OR (status = 'failed' AND created_at > now() - interval '1 hour')))`,
+		c.ID, dcproto.JobConsoleCerts).Scan(&busy); err != nil {
+		return fmt.Errorf("find certificates job: %w", err)
+	}
+	if busy {
+		return nil
+	}
+	p, err := endpoints.Bundle(ctx, tx, s.box)
+	if err != nil {
+		return err //nolint:wrapcheck // wrapped by endpoints.
+	}
+	return s.enqueueJob(ctx, tx, c.ID, dcproto.JobConsoleCerts, p)
+}
+
 func (s *Service) enqueueJob(ctx context.Context, tx pgx.Tx, controllerID, kind string, payload any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -615,8 +653,9 @@ func (s *Service) Result(ctx context.Context, c Controller, jobID int64, res dcp
 	ctx = CompanionContext(ctx, c.Hostname)
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
 		var kind, status string
-		err := tx.QueryRow(ctx, `SELECT kind, status FROM dc_jobs WHERE id = $1 AND controller_id = $2 FOR UPDATE`,
-			jobID, c.ID).Scan(&kind, &status)
+		var sealed []byte
+		err := tx.QueryRow(ctx, `SELECT kind, status, payload FROM dc_jobs WHERE id = $1 AND controller_id = $2 FOR UPDATE`,
+			jobID, c.ID).Scan(&kind, &status, &sealed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -650,6 +689,11 @@ UPDATE dc_jobs SET status = $2, output = $3, error = $4, finished_at = now() WHE
 				return fmt.Errorf("mark samba bound: %w", err)
 			}
 		}
+		if kind == dcproto.JobConsoleCerts && res.OK {
+			if err := s.noteConsoleCerts(ctx, tx, c, sealed); err != nil {
+				return err
+			}
+		}
 		if kind != dcproto.JobProvision && kind != dcproto.JobJoin {
 			return nil
 		}
@@ -671,6 +715,23 @@ UPDATE dc_jobs SET status = $2, output = $3, error = $4, finished_at = now() WHE
 		}
 		return s.queueSysvol(ctx, tx)
 	})
+}
+
+// noteConsoleCerts records the certificate set a controller installed.
+func (s *Service) noteConsoleCerts(ctx context.Context, tx pgx.Tx, c Controller, sealed []byte) error {
+	body, err := s.box.Open(sealed, jobAD(c.ID, dcproto.JobConsoleCerts))
+	if err != nil {
+		return fmt.Errorf("open job payload: %w", err)
+	}
+	var p dcproto.ConsoleCertsPayload
+	if err := json.Unmarshal(body, &p); err != nil {
+		return fmt.Errorf("decode job payload: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET tls_generation = GREATEST(tls_generation, $2) WHERE id = $1`, c.ID, p.Generation); err != nil {
+		return fmt.Errorf("record installed certificates: %w", err)
+	}
+	return nil
 }
 
 func checkCA(pemCert string) error {

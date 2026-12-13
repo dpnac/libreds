@@ -12,6 +12,10 @@ linters:
     - unconvert
     - wrapcheck
   settings:
+    misspell:
+      # Messages for the console are in French.
+      ignore-rules:
+        - certificats
     wrapcheck:
       ignore-package-globs:
         - github.com/dpnac/libreds/*

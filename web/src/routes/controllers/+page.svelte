@@ -34,7 +34,8 @@
 		join: 'Jonction au domaine',
 		sysvol_source: 'Partage SYSVOL (rsync)',
 		sysvol_target: 'Synchronisation SYSVOL',
-		bind_address: 'Samba limité à l’adresse du contrôleur'
+		bind_address: 'Samba limité à l’adresse du contrôleur',
+		console_certs: 'Certificats publics de la console'
 	};
 	const jobStatus: Record<ControllerJob['status'], [string, string]> = {
 		pending: ['En attente', ''],

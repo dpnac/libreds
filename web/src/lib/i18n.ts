@@ -40,6 +40,10 @@ const errors: Record<string, string> = {
 	primary_unreachable: 'Le serveur principal est injoignable.',
 	primary_error: 'Le serveur principal n’a pas pu enregistrer ce contrôleur.',
 	fingerprint_mismatch: 'Le serveur principal présente un autre certificat que celui confirmé : vérifiez de nouveau l’empreinte.',
+	endpoint_exists: 'Ce point d’entrée existe déjà.',
+	acme_not_configured: 'Renseignez d’abord le compte ACME et le fournisseur DNS.',
+	no_zone: 'Aucune zone du fournisseur DNS ne contient ce nom.',
+	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 
@@ -94,6 +98,11 @@ export const actionLabels: Record<string, string> = {
 	'dc.install': 'Installation d’un contrôleur',
 	'dc.job': 'Tâche d’un contrôleur',
 	'dc.status': 'État d’un contrôleur',
+	'endpoints.settings': 'Compte ACME et fournisseur DNS',
+	'endpoint.create': 'Point d’entrée créé',
+	'endpoint.renew': 'Renouvellement demandé',
+	'endpoint.issue': 'Certificat émis',
+	'endpoint.delete': 'Point d’entrée supprimé',
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
 	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'

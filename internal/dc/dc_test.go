@@ -390,3 +390,59 @@ func TestInstallAgainstSamba(t *testing.T) {
 		t.Fatalf("primary seen address = %q", dc1.SeenAddress)
 	}
 }
+
+func TestConsoleCertsJob(t *testing.T) {
+	s, ids := newService(t, "10.0.0.10")
+	ctx := context.Background()
+	c := enroll(t, s, ids["dc1"], "dc1")
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET status = 'active', samba_bound = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	poll := func() (Controller, *dcproto.Job) {
+		t.Helper()
+		c, err := s.Get(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.Poll(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, j
+	}
+	if _, j := poll(); j != nil {
+		t.Fatalf("job without certificates: %+v", j)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE acme_settings SET generation = 2`); err != nil {
+		t.Fatal(err)
+	}
+	c, j := poll()
+	if j == nil || j.Kind != dcproto.JobConsoleCerts {
+		t.Fatalf("job = %+v", j)
+	}
+	var p dcproto.ConsoleCertsPayload
+	if err := json.Unmarshal(j.Payload, &p); err != nil || p.Generation != 2 || p.Certs == nil {
+		t.Fatalf("payload = %s, %v", j.Payload, err)
+	}
+	// A failure is retried an hour later only.
+	if err := s.Result(ctx, c, j.ID, dcproto.JobResult{Error: "disque plein"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, j := poll(); j != nil {
+		t.Fatalf("failed job handed out again at once: %+v", j)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE dc_jobs SET created_at = now() - interval '2 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	c, j = poll()
+	if j == nil || j.Kind != dcproto.JobConsoleCerts {
+		t.Fatalf("job after an hour = %+v", j)
+	}
+	if err := s.Result(ctx, c, j.ID, dcproto.JobResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	c, j = poll()
+	if j != nil || c.TLSGeneration != 2 {
+		t.Fatalf("after install: generation %d, job %+v", c.TLSGeneration, j)
+	}
+}

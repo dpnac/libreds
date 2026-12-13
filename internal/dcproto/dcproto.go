@@ -26,7 +26,30 @@ const (
 	// JobBindAddress limits an installed controller's Samba to its
 	// declared address (controllers installed before it was the default).
 	JobBindAddress = "bind_address"
+	// JobConsoleCerts installs the public endpoints' certificates for the
+	// LibreDS console running on the controller's host, if any.
+	JobConsoleCerts = "console_certs"
 )
+
+// PinnedALPN is offered (with http/1.1) by the clients that pin the
+// console's internal certificate authority: the companions and the
+// replicas' consoles. The console then presents its internal certificate
+// even when the host name has a public one (Let's Encrypt).
+const PinnedALPN = "libreds-pinned"
+
+// ConsoleCert is a public endpoint's certificate and key (PEM).
+type ConsoleCert struct {
+	Hostname string `json:"hostname"`
+	CertPEM  string `json:"cert_pem"`
+	KeyPEM   string `json:"key_pem"`
+}
+
+// ConsoleCertsPayload is the payload of JobConsoleCerts: the full set of
+// certificates (names missing from it are removed).
+type ConsoleCertsPayload struct {
+	Generation int64         `json:"generation"`
+	Certs      []ConsoleCert `json:"certs"`
+}
 
 // EnrollRequest is sent once, with the token shown in the console.
 type EnrollRequest struct {

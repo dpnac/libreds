@@ -98,6 +98,10 @@ const fieldLabels: Record<string, string> = {
 	type: 'Type',
 	ttl: 'TTL',
 	hostname: 'Nom d’hôte',
+	service: 'Service',
+	email: 'E-mail du compte',
+	dns_api_url: 'URL de l’API',
+	dns_server_id: 'Identifiant du serveur',
 	address: 'Adresse IP'
 };
 const fieldCodes: Record<string, string> = {
@@ -108,6 +112,7 @@ const fieldCodes: Record<string, string> = {
 	empty: 'aucune ligne valide (format : prenom;nom;ou)',
 	too_many_rows: 'trop de lignes (500 au plus)',
 	cname_conflict: 'un alias (CNAME) ne peut pas coexister avec un autre enregistrement de même nom',
+	internal: 'nom interne : une autorité publique ne peut pas le valider (la console garde son certificat interne pour ces noms)',
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone'
 };
 

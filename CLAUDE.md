@@ -94,6 +94,9 @@ recherche Ctrl+K.
 - `TestOpenAPICoversRoutes` échoue si une route n'est pas dans l'OpenAPI (chemin, méthode,
   `x-permission`, `x-stages`) ou si une route connectée n'a pas de permission.
 - Tests d'intégration : `LIBREDS_TEST_DATABASE_URL` (schéma jetable par test via `internal/testdb`).
+- Points d'entrée (`internal/endpoints`, `internal/pubcert`) : ACME DNS-01 via l'API du fournisseur DNS ;
+  test réel contre Pebble avec `LIBREDS_TEST_PEBBLE`, `LIBREDS_TEST_PEBBLE_CA`, `LIBREDS_TEST_CHALLTESTSRV`.
+  Les clients qui épinglent la CA interne annoncent l'ALPN `libreds-pinned` (`dcproto.PinnedALPN`).
 - Audit : `audit.Record(ctx, tx, ...)` dans la transaction du changement ; jamais de secret dans
   `Before`/`After` (utiliser `AuditView()`).
 - Console : SvelteKit 3 (config dans `vite.config.ts`, imports `#lib/...` avec extension `.ts`),

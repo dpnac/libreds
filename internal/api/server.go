@@ -27,6 +27,7 @@ import (
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -56,6 +57,8 @@ type Options struct {
 	// Replica, when set, makes this console relay the API to the
 	// primary's (replica controller).
 	Replica *replica.Mode
+	// Endpoints manages the public endpoints' certificates.
+	Endpoints *endpoints.Service
 }
 
 // Server is the HTTP API.
@@ -66,6 +69,7 @@ type Server struct {
 	dc       *dc.Service
 	dir      *dirsvc.Service
 	queue    *tasks.Queue
+	ep       *endpoints.Service
 	log      *slog.Logger
 	version  string
 	caSHA256 string
@@ -84,7 +88,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, ep: o.Endpoints, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
@@ -218,6 +222,13 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/dns/zones/{zone}/records", access: full, perm: rbac.DNSRead, handler: s.listDNSRecords},
 		{method: "POST", path: "/dns/zones/{zone}/records", access: full, perm: rbac.DNSWrite, handler: s.addDNSRecord},
 		{method: "DELETE", path: "/dns/zones/{zone}/records/{id}", access: full, perm: rbac.DNSWrite, handler: s.deleteDNSRecord},
+
+		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},
+		{method: "POST", path: "/endpoints", access: full, perm: rbac.SettingsWrite, handler: s.createEndpoint},
+		{method: "PUT", path: "/endpoints/settings", access: full, perm: rbac.SettingsWrite, handler: s.updateEndpointSettings},
+		{method: "POST", path: "/endpoints/settings/check", access: full, perm: rbac.SettingsWrite, handler: s.checkEndpointDNS},
+		{method: "POST", path: "/endpoints/{id}/renew", access: full, perm: rbac.SettingsWrite, handler: s.renewEndpoint},
+		{method: "DELETE", path: "/endpoints/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteEndpoint},
 
 		{method: "POST", path: "/dc/enroll", access: public, limited: true, handler: s.dcEnroll},
 		{method: "POST", path: "/dc/poll", access: controller, handler: s.dcPoll},

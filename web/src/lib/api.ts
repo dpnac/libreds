@@ -229,6 +229,35 @@ export interface ImportResult {
 	error?: string;
 }
 
+export interface Endpoint {
+	id: string;
+	hostname: string;
+	service: 'console' | 'enroll' | 'api' | 'custom';
+	status: 'pending' | 'issuing' | 'valid' | 'failed';
+	last_error?: string;
+	staging: boolean;
+	issued_at?: string;
+	not_after?: string;
+	created_at: string;
+}
+
+export interface ACMESettings {
+	email: string;
+	staging: boolean;
+	dns_provider: string;
+	dns_api_url: string;
+	dns_server_id: string;
+	dns_api_key_set: boolean;
+	directory_url: string;
+	generation: number;
+}
+
+export interface EndpointsState {
+	endpoints: Endpoint[];
+	settings: ACMESettings;
+	controllers: { id: string; hostname: string; role: string; status: string; up_to_date: boolean }[];
+}
+
 export interface DNSZone {
 	name: string;
 	dn: string;

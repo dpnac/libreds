@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -30,6 +29,7 @@ import (
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -216,18 +216,27 @@ func runServe(ctx context.Context, args []string) error {
 		return nil
 	})
 
-	var tlsCfg *tls.Config
-	caFingerprint := ""
-	if e.cfg.HTTP.TLS.Auto {
-		if tlsCfg, caFingerprint, err = autoTLS(ctx, e.cfg, log); err != nil {
-			return err
+	epSvc := endpoints.New(e.pool, box, queue, log.With("component", "endpoints"))
+	epSvc.DirectoryURL = e.cfg.ACME.DirectoryURL
+	if rep == nil {
+		// The primary issues the public certificates and writes its own
+		// copy; the companions install them on the other hosts.
+		epSvc.LocalDir = publicCertDir(e.cfg)
+		epSvc.Register(queue)
+		if err := epSvc.SyncLocal(ctx); err != nil {
+			log.Warn("public certificates not written for this console", "err", err)
 		}
+	}
+
+	tlsCfg, caFingerprint, err := consoleTLS(ctx, e.cfg, log)
+	if err != nil {
+		return err
 	}
 
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
-		Replica: rep,
+		Replica: rep, Endpoints: epSvc,
 	})
 	if err != nil {
 		return err
@@ -256,8 +265,6 @@ func runServe(ctx context.Context, args []string) error {
 		switch {
 		case tlsCfg != nil:
 			err = httpSrv.ListenAndServeTLS("", "")
-		case e.cfg.HTTP.TLS.CertFile != "":
-			err = httpSrv.ListenAndServeTLS(e.cfg.HTTP.TLS.CertFile, e.cfg.HTTP.TLS.KeyFile)
 		default:
 			err = httpSrv.ListenAndServe()
 		}

@@ -30,6 +30,12 @@ tags:
   - name: dns
     description: DNS zones and records hosted by the domain controllers.
   - name: controllers
+  - name: endpoints
+    description: >
+      Public host names served by the console with a certificate from an
+      ACME authority (Let's Encrypt), validated over DNS-01 through the DNS
+      provider's API (PowerDNS), issued by the primary and installed by the
+      companions on every controller running a console.
   - name: companion
     description: >
       Endpoints called by the libreds-dc companion on each domain
@@ -1622,6 +1628,162 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /endpoints:
+    get:
+      tags: [endpoints]
+      operationId: listEndpoints
+      summary: List the public endpoints, the ACME settings and the consoles' state
+      x-permission: system.read
+      responses:
+        "200":
+          description: Endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [endpoints, settings, controllers]
+                properties:
+                  endpoints: { type: array, items: { $ref: "#/components/schemas/Endpoint" } }
+                  settings: { $ref: "#/components/schemas/ACMESettings" }
+                  controllers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        hostname: { type: string }
+                        role: { type: string }
+                        status: { type: string }
+                        up_to_date: { type: boolean, description: The controller's host has the current certificates }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [endpoints]
+      operationId: createEndpoint
+      summary: Add a public endpoint and request its certificate
+      description: >
+        The host name must be public (not under the Active Directory domain
+        nor an internal suffix such as .lan): hostname internal. Needs the
+        ACME settings (409 acme_not_configured). The certificate is
+        requested in the background.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hostname, service]
+              properties:
+                hostname: { type: string, example: portail.entreprise.fr }
+                service: { type: string, enum: [console, enroll, api, custom] }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Endpoint" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /endpoints/settings:
+    put:
+      tags: [endpoints]
+      operationId: updateEndpointSettings
+      summary: Set the ACME account and the DNS provider
+      description: The API key is stored sealed and never returned; omit it (or send null) to keep the stored one.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, dns_api_url]
+              properties:
+                email: { type: string, format: email }
+                staging: { type: boolean, description: Let's Encrypt staging (test certificates) }
+                dns_api_url: { type: string, example: "https://dns.entreprise.fr:8081" }
+                dns_server_id: { type: string, description: PowerDNS server id, localhost when empty }
+                dns_api_key: { type: string, nullable: true, writeOnly: true }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ACMESettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /endpoints/settings/check:
+    post:
+      tags: [endpoints]
+      operationId: checkEndpointDNS
+      summary: Check the DNS provider API
+      description: >
+        Lists the zones with the stored settings; with a host name, returns
+        the zone that will hold its challenge record (422 no_zone otherwise).
+        502 dns_provider_error carries the provider's error in details.error.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hostname: { type: string }
+      responses:
+        "200":
+          description: The API answers
+          content:
+            application/json:
+              schema: { type: object, properties: { ok: { type: boolean }, zone: { type: string } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /endpoints/{id}/renew:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [endpoints]
+      operationId: renewEndpoint
+      summary: Request a new certificate now
+      x-permission: settings.write
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Endpoint" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /endpoints/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [endpoints]
+      operationId: deleteEndpoint
+      summary: Delete an endpoint; its certificate leaves every console
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -1668,6 +1830,30 @@ components:
       properties:
         name: { type: string }
         dn: { type: string }
+    Endpoint:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        hostname: { type: string }
+        service: { type: string, enum: [console, enroll, api, custom] }
+        status: { type: string, enum: [pending, issuing, valid, failed] }
+        last_error: { type: string, description: Error of the last attempt (status failed) }
+        staging: { type: boolean, description: Issued by the staging authority (not trusted by browsers) }
+        issued_at: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ACMESettings:
+      type: object
+      properties:
+        email: { type: string }
+        staging: { type: boolean }
+        dns_provider: { type: string, enum: [powerdns] }
+        dns_api_url: { type: string }
+        dns_server_id: { type: string }
+        dns_api_key_set: { type: boolean }
+        directory_url: { type: string, description: ACME directory in use }
+        generation: { type: integer, description: Changes of the certificate set }
     DNSRecord:
       type: object
       properties:

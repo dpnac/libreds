@@ -96,6 +96,9 @@ func (a *Agent) saveState() error {
 func (a *Agent) initClient() error {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if a.state.CAFile != "" {
+		// Ask for the internal certificate even if the console's name
+		// also has a public one.
+		tlsCfg.NextProtos = []string{dcproto.PinnedALPN, "http/1.1"}
 		pem, err := os.ReadFile(a.state.CAFile)
 		if err != nil {
 			return fmt.Errorf("read CA file: %w", err)
@@ -277,7 +280,8 @@ func fetchCA(ctx context.Context, rawURL, sum string) ([]byte, error) {
 	if u.Port() == "" {
 		host = net.JoinHostPort(u.Hostname(), "443")
 	}
-	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}} //nolint:gosec // the chain is checked against the pinned fingerprint below.
+	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, //nolint:gosec // the chain is checked against the pinned fingerprint below.
+		NextProtos: []string{dcproto.PinnedALPN, "http/1.1"}}}
 	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	conn, err := d.DialContext(dctx, "tcp", host)
@@ -427,6 +431,14 @@ func (a *Agent) runJob(ctx context.Context, job dcproto.Job) (res dcproto.JobRes
 		var p dcproto.BindPayload
 		if err = json.Unmarshal(job.Payload, &p); err == nil {
 			err = a.bindAddress(jctx, l, p)
+		}
+	case dcproto.JobConsoleCerts:
+		var p dcproto.ConsoleCertsPayload
+		if err = json.Unmarshal(job.Payload, &p); err == nil {
+			for _, c := range p.Certs {
+				l.secrets = append(l.secrets, c.KeyPEM)
+			}
+			err = a.consoleCerts(l, p)
 		}
 	default:
 		err = fmt.Errorf("type de tâche inconnu : %s (mettez libreds-dc à jour)", job.Kind)
