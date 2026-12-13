@@ -1,0 +1,145 @@
+// Package dcagent is the libreds-dc companion: it enrolls with the LibreDS
+// server, pulls jobs (provision, join, SYSVOL), runs them with samba-tool
+// and systemd, and reports the controller's health.
+package dcagent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Paths locate the files the companion reads and writes. Tests point them
+// at a temporary directory.
+type Paths struct {
+	StateDir    string // /etc/libreds-dc
+	SambaConf   string // /etc/samba/smb.conf
+	SambaPriv   string // /var/lib/samba/private
+	Sysvol      string // /var/lib/samba/sysvol
+	Krb5Conf    string // /etc/krb5.conf
+	ResolvConf  string // /etc/resolv.conf
+	Hosts       string // /etc/hosts
+	ChronyConfD string // /etc/chrony/conf.d
+	NTPSignd    string // /var/lib/samba/ntp_signd
+}
+
+// DefaultPaths are the Debian locations.
+func DefaultPaths() Paths {
+	return Paths{
+		StateDir:    "/etc/libreds-dc",
+		SambaConf:   "/etc/samba/smb.conf",
+		SambaPriv:   "/var/lib/samba/private",
+		Sysvol:      "/var/lib/samba/sysvol",
+		Krb5Conf:    "/etc/krb5.conf",
+		ResolvConf:  "/etc/resolv.conf",
+		Hosts:       "/etc/hosts",
+		ChronyConfD: "/etc/chrony/conf.d",
+		NTPSignd:    "/var/lib/samba/ntp_signd",
+	}
+}
+
+// Runner runs commands. The real one execs; tests record calls.
+type Runner interface {
+	Run(ctx context.Context, env []string, name string, args ...string) (string, error)
+}
+
+// ExecRunner runs commands with os/exec.
+type ExecRunner struct{}
+
+// Run implements Runner. Output is stdout and stderr combined.
+func (ExecRunner) Run(ctx context.Context, env []string, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // running commands is the runner's purpose.
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	if err != nil {
+		return out.String(), fmt.Errorf("%s: %w", name, err)
+	}
+	return out.String(), nil
+}
+
+// log collects the redacted transcript of a job.
+type log struct {
+	buf     strings.Builder
+	secrets []string
+}
+
+func (l *log) redact(s string) string {
+	for _, sec := range l.secrets {
+		if sec != "" {
+			s = strings.ReplaceAll(s, sec, "********")
+		}
+	}
+	return s
+}
+
+func (l *log) printf(format string, args ...any) {
+	fmt.Fprintf(&l.buf, "%s ", time.Now().UTC().Format("15:04:05"))
+	l.buf.WriteString(l.redact(fmt.Sprintf(format, args...)))
+	l.buf.WriteByte('\n')
+}
+
+func (l *log) String() string { return l.buf.String() }
+
+// run runs a command, logging it (secrets redacted) and its output.
+func (a *Agent) run(ctx context.Context, l *log, env []string, name string, args ...string) (string, error) {
+	l.printf("$ %s %s", name, strings.Join(args, " "))
+	out, err := a.runner.Run(ctx, env, name, args...)
+	if out = strings.TrimSpace(out); out != "" {
+		l.buf.WriteString(l.redact(out))
+		l.buf.WriteByte('\n')
+	}
+	if err != nil {
+		return out, errors.New(l.redact(err.Error()))
+	}
+	return out, nil
+}
+
+// writeFile writes atomically with the given mode.
+func writeFile(path string, data []byte, mode os.FileMode) error {
+	// Parents are system directories (/etc/chrony/conf.d…): 0755 is right.
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301, see above.
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, mode); err != nil { //nolint:gosec // paths come from Paths, not input.
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		return fmt.Errorf("chmod %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
+
+// backup copies path to path.libreds-YYYYmmddHHMMSS if it exists.
+func backup(l *log, path string) error {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	dst := path + ".libreds-" + time.Now().Format("20060102150405")
+	if err := os.WriteFile(dst, data, 0o600); err != nil { //nolint:gosec // paths come from Paths, not input.
+		return fmt.Errorf("back up %s: %w", path, err)
+	}
+	l.printf("copie de sauvegarde : %s", dst)
+	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

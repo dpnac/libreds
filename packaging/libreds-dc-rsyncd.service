@@ -1,0 +1,15 @@
+[Unit]
+Description=LibreDS SYSVOL rsync module (primary domain controller)
+Documentation=https://libreds.dpnac.fr
+After=network-online.target
+# Configured by libreds-dc once a replica is joined.
+ConditionPathExists=/etc/libreds-dc/rsyncd.conf
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/rsync --daemon --no-detach --config=/etc/libreds-dc/rsyncd.conf
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

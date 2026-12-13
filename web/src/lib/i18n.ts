@@ -25,7 +25,18 @@ const errors: Record<string, string> = {
 	self_reset: 'Utilisez « Mon espace » pour votre propre compte.',
 	not_found: 'Élément introuvable.',
 	cross_origin: 'Requête refusée (origine différente).',
-	invalid_json: 'Requête invalide.'
+	invalid_json: 'Requête invalide.',
+	invalid_state: 'Action impossible dans l’état actuel du contrôleur.',
+	primary_not_ready: 'Installez d’abord le contrôleur principal.',
+	directory_not_ready: 'Le domaine n’est pas encore installé.',
+	already_shown: 'Ce mot de passe a déjà été affiché.',
+	already_installed: 'Un domaine est déjà installé.',
+	hostname_mismatch: 'Ce jeton est destiné à un autre contrôleur.',
+	invalid_token: 'Jeton invalide ou expiré.',
+	exists: 'Un objet portant ce nom existe déjà à cet emplacement.',
+	not_empty: 'Cette unité d’organisation n’est pas vide.',
+	protected: 'Objet intégré à l’annuaire : action impossible.',
+	directory_unavailable: 'Aucun contrôleur de domaine ne répond.'
 };
 
 export function errorMessage(err: unknown): string {
@@ -46,7 +57,36 @@ export const actionLabels: Record<string, string> = {
 	'admin.update': 'Modification d’un administrateur',
 	'admin.roles': 'Modification des rôles',
 	'admin.reset_password': 'Réinitialisation du mot de passe',
-	'admin.reset_mfa': 'Réinitialisation de la double authentification'
+	'admin.reset_mfa': 'Réinitialisation de la double authentification',
+	'users.create': 'Création d’un utilisateur',
+	'users.update': 'Modification d’un utilisateur',
+	'users.enable': 'Réactivation d’un utilisateur',
+	'users.disable': 'Désactivation d’un utilisateur',
+	'users.password': 'Réinitialisation du mot de passe d’un utilisateur',
+	'users.unlock': 'Déverrouillage d’un utilisateur',
+	'users.move': 'Déplacement d’un utilisateur',
+	'users.delete': 'Suppression d’un utilisateur',
+	'users.offboard': 'Départ d’un utilisateur',
+	'users.import': 'Import CSV d’utilisateurs',
+	'groups.create': 'Création d’un groupe',
+	'groups.update': 'Modification d’un groupe',
+	'groups.delete': 'Suppression d’un groupe',
+	'groups.members': 'Modification des membres d’un groupe',
+	'ous.create': 'Création d’une unité d’organisation',
+	'ous.update': 'Modification d’une unité d’organisation',
+	'ous.delete': 'Suppression d’une unité d’organisation',
+	'templates.create': 'Création d’un modèle de compte',
+	'templates.update': 'Modification d’un modèle de compte',
+	'templates.delete': 'Suppression d’un modèle de compte',
+	'dns.create': 'Ajout d’un enregistrement DNS',
+	'dns.delete': 'Suppression d’un enregistrement DNS',
+	'dc.enroll_token': 'Jeton d’enrôlement d’un contrôleur',
+	'dc.enroll': 'Enrôlement d’un contrôleur',
+	'dc.install': 'Installation d’un contrôleur',
+	'dc.job': 'Tâche d’un contrôleur',
+	'dc.status': 'État d’un contrôleur',
+	'directory.bootstrap': 'Préparation de l’annuaire',
+	'directory.admin_password': 'Affichage du mot de passe Administrator'
 };
 
 export const failureReasons: Record<string, string> = {
@@ -56,7 +96,8 @@ export const failureReasons: Record<string, string> = {
 	disabled: 'compte désactivé',
 	bad_totp: 'code TOTP incorrect',
 	bad_recovery_code: 'code de secours incorrect',
-	invalid_token: 'jeton incorrect'
+	invalid_token: 'jeton incorrect',
+	hostname_mismatch: 'nom d’hôte différent'
 };
 
 // Same order and wording as the reference mock-up.

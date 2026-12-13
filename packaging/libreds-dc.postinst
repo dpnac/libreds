@@ -1,0 +1,25 @@
+#!/bin/sh
+# LibreDS — DPNAC: libreds-dc post-installation.
+set -e
+if [ "$1" = "configure" ]; then
+	install -d -m 0700 /etc/libreds-dc
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+		# Restart the companion on upgrade if it was enrolled.
+		if [ -f /etc/libreds-dc/state.json ]; then
+			systemctl enable libreds-dc.service >/dev/null 2>&1 || true
+			systemctl restart libreds-dc.service || true
+		fi
+	fi
+	if [ ! -f /etc/libreds-dc/state.json ]; then
+		cat <<'MSG'
+
+libreds-dc est installé. Dans la console LibreDS, page Contrôleurs,
+générez un jeton d'enrôlement pour ce contrôleur, puis lancez :
+  sudo libreds-dc enroll --url https://CONSOLE --token JETON
+  sudo systemctl enable --now libreds-dc
+
+MSG
+	fi
+fi
+exit 0

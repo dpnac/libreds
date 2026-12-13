@@ -1,0 +1,130 @@
+// Helpers shared by the directory pages (users, groups, OUs).
+import type { DirGroup, DirOU, DirUser } from './api.ts';
+import { ApiError } from './api.ts';
+import { errorMessage } from './i18n.ts';
+
+// Value of the first RDN: "CN=Jean Dupont,OU=…" → "Jean Dupont".
+export function rdnValue(dn: string): string {
+	const m = /^[^=]+=((?:\\.|[^,])*)/.exec(dn);
+	return m ? m[1].replace(/\\(.)/g, '$1') : dn;
+}
+
+// Readable path of a container below the domain: "Utilisateurs / Agence Lyon".
+export function ouPath(dn: string, base: string): string {
+	if (!dn) return '';
+	if (dn.toLowerCase() === base.toLowerCase()) return 'Racine du domaine';
+	const rest = dn.slice(0, dn.length - base.length - 1);
+	const parts: string[] = [];
+	for (const m of rest.matchAll(/[^=]+=((?:\\.|[^,])*),?/g)) parts.unshift(m[1].replace(/\\(.)/g, '$1'));
+	return parts.join(' / ');
+}
+
+// Domain naming context (DC=…) of a DN.
+export function baseDN(dn: string): string {
+	const i = dn.toUpperCase().indexOf('DC=');
+	return i >= 0 ? dn.slice(i) : '';
+}
+
+// Objects created by Samba itself: built-in ones, and those left in the
+// default containers (CN=Users, CN=Builtin), such as DnsAdmins.
+export const isSystem = (o: { builtin: boolean; ou: string }) => o.builtin || /^CN=(Users|Builtin),DC=/i.test(o.ou);
+
+export const sameDN = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
+export function userStatus(u: DirUser): [string, string] {
+	if (!u.enabled) return ['Désactivé', ''];
+	if (u.locked) return ['Verrouillé', 'bad'];
+	if (u.must_change_password) return ['Mot de passe à changer', 'warn'];
+	return ['Actif', 'ok'];
+}
+
+export function userInitials(u: DirUser): string {
+	const a = u.given_name?.[0] ?? '';
+	const b = u.family_name?.[0] ?? '';
+	return (a + b || u.login.slice(0, 2)).toUpperCase();
+}
+
+// Members of a group, nested groups expanded (cycles are ignored).
+export function effectiveMembers(g: DirGroup, groups: Map<string, DirGroup>): Set<string> {
+	const out = new Set<string>();
+	const seen = new Set<string>();
+	const walk = (x: DirGroup) => {
+		if (seen.has(x.dn.toLowerCase())) return;
+		seen.add(x.dn.toLowerCase());
+		for (const m of x.members ?? []) {
+			const sub = groups.get(m.toLowerCase());
+			if (sub) walk(sub);
+			else out.add(m.toLowerCase());
+		}
+	};
+	walk(g);
+	return out;
+}
+
+export const byDN = <T extends { dn: string }>(xs: T[]) => new Map(xs.map((x) => [x.dn.toLowerCase(), x]));
+
+// OUs sorted as a tree (parent first), with their depth below the domain.
+export function ouTree(ous: DirOU[], base: string): { ou: DirOU; depth: number }[] {
+	const children = new Map<string, DirOU[]>();
+	for (const o of ous) {
+		const k = o.parent.toLowerCase();
+		children.set(k, [...(children.get(k) ?? []), o]);
+	}
+	const out: { ou: DirOU; depth: number }[] = [];
+	const walk = (parent: string, depth: number) => {
+		const kids = (children.get(parent.toLowerCase()) ?? []).sort(
+			(a, b) => Number(a.container) - Number(b.container) || a.name.localeCompare(b.name, 'fr')
+		);
+		for (const o of kids) {
+			out.push({ ou: o, depth });
+			walk(o.dn, depth + 1);
+		}
+	};
+	walk(base, 0);
+	return out;
+}
+
+const fieldLabels: Record<string, string> = {
+	given_name: 'Prénom',
+	family_name: 'Nom',
+	login: 'Identifiant',
+	mail: 'E-mail',
+	name: 'Nom',
+	ou: 'Unité d’organisation',
+	groups: 'Groupes',
+	csv: 'Fichier CSV',
+	actions: 'Actions',
+	value: 'Valeur',
+	type: 'Type',
+	ttl: 'TTL'
+};
+const fieldCodes: Record<string, string> = {
+	required: 'obligatoire',
+	invalid: 'invalide',
+	taken: 'déjà utilisé',
+	not_found: 'introuvable',
+	empty: 'aucune ligne valide (format : prenom;nom;ou)',
+	too_many_rows: 'trop de lignes (500 au plus)',
+	cname_conflict: 'un alias (CNAME) ne peut pas coexister avec un autre enregistrement de même nom',
+	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone'
+};
+
+// Field-level validation details, in French; empty when there are none.
+export function fieldErrors(err: unknown): string {
+	if (!(err instanceof ApiError) || err.code !== 'validation_failed') return '';
+	const fields = (err.details?.fields ?? {}) as Record<string, string>;
+	return Object.entries(fields)
+		.map(([f, c]) => `${fieldLabels[f] ?? f} : ${fieldCodes[c] ?? c}`)
+		.join(' · ');
+}
+
+// Import line errors ("given_name:required", "ou_not_found", or a message).
+export function importError(e: string): string {
+	if (e === 'ou_not_found') return 'Unité d’organisation introuvable';
+	const [f, c] = e.split(':');
+	if (c && fieldLabels[f]) return `${fieldLabels[f]} : ${fieldCodes[c] ?? c}`;
+	return e;
+}
+
+// Error text for the directory pages: field details when there are some.
+export const dirErrorText = (err: unknown) => fieldErrors(err) || errorMessage(err);

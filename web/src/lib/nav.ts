@@ -27,9 +27,9 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Identités',
 		items: [
-			{ path: '/users', label: 'Utilisateurs', phase: 2 },
-			{ path: '/groups', label: 'Groupes', phase: 2 },
-			{ path: '/ous', label: 'Unités d’organisation', phase: 2 }
+			{ path: '/users', label: 'Utilisateurs', phase: 1, perm: 'users.read' },
+			{ path: '/groups', label: 'Groupes', phase: 1, perm: 'users.read' },
+			{ path: '/ous', label: 'Unités d’organisation', phase: 1, perm: 'users.read' }
 		]
 	},
 	{
@@ -66,7 +66,8 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Infrastructure',
 		items: [
-			{ path: '/dns', label: 'DNS', phase: 2 },
+			{ path: '/controllers', label: 'Contrôleurs de domaine', phase: 1, perm: 'system.read' },
+			{ path: '/dns', label: 'DNS', phase: 1, perm: 'dns.read' },
 			{ path: '/endpoints', label: 'Points d’entrée', phase: 6 },
 			{ path: '/smtp', label: 'Envoi d’e-mails', phase: 3 },
 			{ path: '/sso', label: 'SSO & applications', phase: 3 },

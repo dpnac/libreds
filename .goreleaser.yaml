@@ -29,9 +29,18 @@ builds:
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
 
+  - id: libreds-dc
+    main: ./cmd/libreds-dc
+    binary: libreds-dc
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
 archives:
   - id: libreds
-    ids: [libreds, libreds-agent]
+    ids: [libreds, libreds-agent, libreds-dc]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
@@ -89,11 +98,11 @@ nfpms:
 
   - id: libreds-dc
     package_name: libreds-dc
-    meta: true                 # métapaquet : seulement des dépendances
+    ids: [libreds-dc]
     vendor: DPNAC
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
-    description: "LibreDS domain controller role (Samba AD DC)"
+    description: "LibreDS domain controller companion (Samba AD DC: provision, join, SYSVOL, health)"
     license: AGPL-3.0-or-later
     section: admin
     formats: [deb]
@@ -103,6 +112,17 @@ nfpms:
       - krb5-user
       - ldb-tools
       - rsync
+    contents:
+      - src: packaging/libreds-dc.service
+        dst: /lib/systemd/system/libreds-dc.service
+      - src: packaging/libreds-dc-rsyncd.service
+        dst: /lib/systemd/system/libreds-dc-rsyncd.service
+      - src: LICENSE
+        dst: /usr/share/doc/libreds-dc/copyright
+        file_info: {mode: 0644}
+    scripts:
+      postinstall: packaging/libreds-dc.postinst
+      preremove: packaging/libreds-dc.prerm
 
 checksum:
   name_template: SHA256SUMS

@@ -1,0 +1,262 @@
+package dc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+
+	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/tasks"
+	"github.com/dpnac/libreds/internal/testdb"
+)
+
+func newService(t *testing.T, address string) (*Service, map[string]string) {
+	t.Helper()
+	pool := testdb.New(t)
+	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	o := org.Organization{Name: "Entreprise", ADDomain: "entreprise.lan", MailDomain: "entreprise.fr", LoginFormat: "p.nom"}
+	o.Normalize()
+	if err := org.Create(ctx, pool, o, []org.DomainController{
+		{Role: org.RolePrimary, Hostname: "dc1", Address: address},
+		{Role: org.RoleReplica, Hostname: "dc2", Address: "10.0.0.11"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(pool, box, tasks.New(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	cs, err := s.List(ctx)
+	if err != nil || len(cs) != 2 {
+		t.Fatalf("List = %v, %v", cs, err)
+	}
+	return s, map[string]string{cs[0].Hostname: cs[0].ID, cs[1].Hostname: cs[1].ID}
+}
+
+func enroll(t *testing.T, s *Service, id, hostname string) Controller {
+	t.Helper()
+	ctx := context.Background()
+	tok, _, err := s.CreateEnrollToken(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.Enroll(ctx, dcproto.EnrollRequest{Token: tok, Hostname: hostname, Facts: dcproto.Facts{OS: "Debian GNU/Linux 13 (trixie)"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.ControllerID != id || resp.Secret == "" {
+		t.Fatalf("enroll = %+v", resp)
+	}
+	if _, err := s.Enroll(ctx, dcproto.EnrollRequest{Token: tok, Hostname: hostname}); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("token reused: %v", err)
+	}
+	c, err := s.Authenticate(ctx, resp.Secret)
+	if err != nil || c.ID != id {
+		t.Fatalf("Authenticate = %+v, %v", c, err)
+	}
+	return c
+}
+
+func TestEnrollmentAndJobs(t *testing.T) {
+	s, ids := newService(t, "10.0.0.10")
+	ctx := context.Background()
+
+	// Wrong host name: refused, token kept, failure audited.
+	tok, _, err := s.CreateEnrollToken(ctx, ids["dc1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Enroll(ctx, dcproto.EnrollRequest{Token: tok, Hostname: "srv-autre"}); !errors.Is(err, ErrHostnameMismatch) {
+		t.Fatalf("mismatch = %v", err)
+	}
+	var failures int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = 'dc.enroll' AND outcome = 'failure'`).Scan(&failures); err != nil || failures != 1 {
+		t.Fatalf("audited failures = %d, %v", failures, err)
+	}
+	if _, err := s.Authenticate(ctx, "nope"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("Authenticate(bad) = %v", err)
+	}
+
+	dc1 := enroll(t, s, ids["dc1"], "DC1.entreprise.lan")
+	if dc1.Status != StatusEnrolled {
+		t.Fatalf("status = %s", dc1.Status)
+	}
+	// The replica cannot install before the primary.
+	dc2 := enroll(t, s, ids["dc2"], "dc2")
+	if err := s.Install(ctx, dc2.ID); !errors.Is(err, ErrPrimaryNotReady) {
+		t.Fatalf("replica first = %v", err)
+	}
+	if job, err := s.Poll(ctx, dc1); err != nil || job != nil {
+		t.Fatalf("idle poll = %v, %v", job, err)
+	}
+	if err := s.Install(ctx, dc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Install(ctx, dc1.ID); !errors.Is(err, ErrState) {
+		t.Fatalf("second install = %v", err)
+	}
+	job, err := s.Poll(ctx, dc1)
+	if err != nil || job == nil || job.Kind != dcproto.JobProvision {
+		t.Fatalf("poll = %+v, %v", job, err)
+	}
+	var p dcproto.ProvisionPayload
+	if err := json.Unmarshal(job.Payload, &p); err != nil || p.Realm != "ENTREPRISE.LAN" || p.Domain != "ENTREPRISE" || len(p.AdminPassword) < 20 {
+		t.Fatalf("payload = %+v, %v", p, err)
+	}
+	// The payload is sealed at rest.
+	var raw []byte
+	if err := s.pool.QueryRow(ctx, `SELECT payload FROM dc_jobs WHERE id = $1`, job.ID).Scan(&raw); err != nil || bytes.Contains(raw, []byte(p.AdminPassword)) {
+		t.Fatalf("payload stored in clear (%v)", err)
+	}
+	// Another controller cannot report on this job.
+	if err := s.Result(ctx, dc2, job.ID, dcproto.JobResult{OK: true}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign result = %v", err)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: false, Error: "samba-tool: échec", Output: "log"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(ctx, dc1.ID); c.Status != StatusFailed || c.Error != "samba-tool: échec" || c.Jobs[0].Status != "failed" {
+		t.Fatalf("after failure = %+v", c)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: true}); !errors.Is(err, ErrState) {
+		t.Fatalf("double result = %v", err)
+	}
+	// Retry after a failure.
+	if err := s.Install(ctx, dc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if job, err = s.Poll(ctx, dc1); err != nil || job == nil {
+		t.Fatal(err)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: true, CACert: "pas un certificat"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(ctx, dc1.ID); c.Status != StatusFailed {
+		t.Fatalf("bad CA accepted: %+v", c)
+	}
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true, FSMO: []string{"PDC"}}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := s.Get(ctx, dc1.ID); !c.Health.SambaRunning || c.LastSeenAt == nil {
+		t.Fatalf("health = %+v", c.Health)
+	}
+	if _, err := s.Directory(ctx); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("Directory before install = %v", err)
+	}
+	if _, err := s.TakeAdminPassword(ctx); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("TakeAdminPassword before install = %v", err)
+	}
+}
+
+// TestInstallAgainstSamba runs provision → bootstrap → join → SYSVOL jobs,
+// with the test DC (scripts/samba-testdc.sh) standing in for the primary.
+func TestInstallAgainstSamba(t *testing.T) {
+	addr := os.Getenv("LIBREDS_TEST_SAMBA_ADDRESS")
+	if addr == "" {
+		t.Skip("LIBREDS_TEST_SAMBA_ADDRESS not set")
+	}
+	ca, err := os.ReadFile(os.Getenv("LIBREDS_TEST_SAMBA_CA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ids := newService(t, addr)
+	ctx := context.Background()
+	dc1 := enroll(t, s, ids["dc1"], "dc1")
+	if err := s.Install(ctx, dc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.Poll(ctx, dc1)
+	if err != nil || job == nil {
+		t.Fatal(err)
+	}
+	// The test DC already exists: use its Administrator password.
+	if err := s.storeSecret(ctx, s.pool, "admin_password", os.Getenv("LIBREDS_TEST_SAMBA_PASSWORD")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Result(ctx, dc1, job.ID, dcproto.JobResult{OK: true, CACert: string(ca)}); err != nil {
+		t.Fatal(err)
+	}
+	var queued int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE kind = $1`, TaskBootstrap).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("bootstrap queued = %d, %v", queued, err)
+	}
+	if err := s.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Directory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Ping(ctx); err != nil {
+		t.Fatalf("bind as the service account: %v", err)
+	}
+	ous, err := d.OUs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found int
+	for _, o := range ous {
+		if o.DN == d.UsersOU() || o.DN == d.GroupsOU() {
+			found++
+		}
+	}
+	if found != 2 {
+		t.Fatalf("OU layout missing: %+v", ous)
+	}
+	// Bootstrap again (task retried): still fine.
+	if err := s.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The Administrator password is shown once.
+	if ok, _ := s.AdminPasswordAvailable(ctx); !ok {
+		t.Fatal("admin password not available")
+	}
+	pw, err := s.TakeAdminPassword(ctx)
+	if err != nil || pw != os.Getenv("LIBREDS_TEST_SAMBA_PASSWORD") {
+		t.Fatalf("TakeAdminPassword = %v", err)
+	}
+	if _, err := s.TakeAdminPassword(ctx); !errors.Is(err, ErrNoAdminPassword) {
+		t.Fatalf("second TakeAdminPassword = %v", err)
+	}
+
+	// Replica: join with the service account, then SYSVOL jobs on both.
+	dc2 := enroll(t, s, ids["dc2"], "dc2")
+	if err := s.Install(ctx, dc2.ID); err != nil {
+		t.Fatal(err)
+	}
+	job, err = s.Poll(ctx, dc2)
+	if err != nil || job == nil || job.Kind != dcproto.JobJoin {
+		t.Fatalf("join job = %+v, %v", job, err)
+	}
+	var jp dcproto.JoinPayload
+	if err := json.Unmarshal(job.Payload, &jp); err != nil || jp.User != ServiceAccount || jp.PrimaryAddress != addr || jp.Password == "" {
+		t.Fatalf("join payload = %+v, %v", jp, err)
+	}
+	if err := s.Result(ctx, dc2, job.ID, dcproto.JobResult{OK: true, CACert: string(ca)}); err != nil {
+		t.Fatal(err)
+	}
+	src, err := s.Poll(ctx, dc1)
+	if err != nil || src == nil || src.Kind != dcproto.JobSysvolSource {
+		t.Fatalf("sysvol source = %+v, %v", src, err)
+	}
+	tgt, err := s.Poll(ctx, dc2)
+	if err != nil || tgt == nil || tgt.Kind != dcproto.JobSysvolTarget {
+		t.Fatalf("sysvol target = %+v, %v", tgt, err)
+	}
+	var sp dcproto.SysvolSourcePayload
+	var tp dcproto.SysvolTargetPayload
+	_ = json.Unmarshal(src.Payload, &sp)
+	_ = json.Unmarshal(tgt.Payload, &tp)
+	if len(sp.Replicas) != 1 || sp.Replicas[0] != "10.0.0.11" || sp.Secret == "" || sp.Secret != tp.Secret || tp.PrimaryAddress != addr {
+		t.Fatalf("sysvol payloads = %+v / %+v", sp, tp)
+	}
+}

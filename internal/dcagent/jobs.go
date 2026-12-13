@@ -1,0 +1,495 @@
+package dcagent
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dpnac/libreds/internal/dcproto"
+)
+
+// checkHostname refuses to touch a host whose name is not the planned one.
+func (a *Agent) checkHostname(want string) error {
+	h, err := a.hostname()
+	if err != nil {
+		return fmt.Errorf("nom d'hôte : %w", err)
+	}
+	short, _, _ := strings.Cut(strings.ToLower(h), ".")
+	if short != want {
+		return fmt.Errorf("le nom d'hôte de la machine est %q, la console attend %q", short, want)
+	}
+	return nil
+}
+
+// provisionedRealm returns the realm of an existing Samba AD configuration.
+func (a *Agent) provisionedRealm(_ context.Context) string {
+	if !exists(filepath.Join(a.Paths.SambaPriv, "sam.ldb")) {
+		return ""
+	}
+	f, err := os.Open(a.Paths.SambaConf)
+	if err != nil {
+		return "?"
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		k, v, ok := strings.Cut(sc.Text(), "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "realm") {
+			return strings.ToUpper(strings.TrimSpace(v))
+		}
+	}
+	return "?"
+}
+
+// prepareHost stops the file-server services and moves smb.conf aside:
+// samba-ad-dc runs its own smbd.
+func (a *Agent) prepareHost(ctx context.Context, l *log) error {
+	for _, args := range [][]string{
+		{"disable", "--now", "smbd", "nmbd", "winbind"},
+		{"mask", "smbd", "nmbd", "winbind"},
+	} {
+		if _, err := a.run(ctx, l, nil, "systemctl", args...); err != nil {
+			l.printf("(ignoré : ces services peuvent ne pas être installés)")
+		}
+	}
+	if exists(a.Paths.SambaConf) {
+		if err := backup(l, a.Paths.SambaConf); err != nil {
+			return err
+		}
+		if err := os.Remove(a.Paths.SambaConf); err != nil {
+			return fmt.Errorf("retirer %s : %w", a.Paths.SambaConf, err)
+		}
+	}
+	return nil
+}
+
+// ensureHosts makes each fqdn resolve to its address in /etc/hosts, and
+// drops the Debian 127.0.1.1 alias of this host (Samba must not register
+// a loopback address).
+func (a *Agent) ensureHosts(l *log, entries map[string]string, self string) error {
+	data, err := os.ReadFile(a.Paths.Hosts)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lire %s : %w", a.Paths.Hosts, err)
+	}
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && !strings.HasPrefix(fields[0], "#") {
+			drop := false
+			for _, name := range fields[1:] {
+				short, _, _ := strings.Cut(strings.ToLower(name), ".")
+				if _, ok := entries[strings.ToLower(name)]; ok {
+					drop = true
+				}
+				if fields[0] == "127.0.1.1" && short == self {
+					drop = true
+				}
+			}
+			if drop {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	names := make([]string, 0, len(entries))
+	for fqdn := range entries {
+		names = append(names, fqdn)
+	}
+	slices.Sort(names)
+	for _, fqdn := range names {
+		short, _, _ := strings.Cut(fqdn, ".")
+		out = append(out, entries[fqdn]+"\t"+fqdn+" "+short+" # libreds-dc")
+	}
+	if err := backup(l, a.Paths.Hosts); err != nil {
+		return err
+	}
+	l.printf("%s : %s", a.Paths.Hosts, strings.Join(names, ", "))
+	return writeFile(a.Paths.Hosts, []byte(strings.Join(out, "\n")+"\n"), 0o644)
+}
+
+// nameservers returns the resolvers of resolv.conf.
+func (a *Agent) nameservers() []string {
+	data, err := os.ReadFile(a.Paths.ResolvConf)
+	if err != nil {
+		return nil
+	}
+	var ns []string
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && f[0] == "nameserver" {
+			ns = append(ns, f[1])
+		}
+	}
+	return ns
+}
+
+// forwarder picks the upstream DNS server for Samba: the first resolver
+// that is neither loopback nor one of the controllers.
+func (a *Agent) forwarder(exclude ...string) string {
+	for _, ns := range a.nameservers() {
+		ip, err := netip.ParseAddr(ns)
+		if err != nil || ip.IsLoopback() || slices.Contains(exclude, ns) {
+			continue
+		}
+		return ns
+	}
+	return ""
+}
+
+// setResolvers rewrites resolv.conf, unless another tool manages it (a
+// symlink, as with systemd-resolved): then it only logs what to do.
+func (a *Agent) setResolvers(l *log, domain string, servers ...string) error {
+	if fi, err := os.Lstat(a.Paths.ResolvConf); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		l.printf("%s est géré par un autre outil : configurez-y les serveurs DNS %s et le domaine %s",
+			a.Paths.ResolvConf, strings.Join(servers, ", "), domain)
+		return nil
+	}
+	if err := backup(l, a.Paths.ResolvConf); err != nil {
+		return err
+	}
+	var b strings.Builder
+	b.WriteString("# libreds-dc\nsearch " + domain + "\n")
+	for _, s := range servers {
+		b.WriteString("nameserver " + s + "\n")
+	}
+	l.printf("%s : %s", a.Paths.ResolvConf, strings.Join(servers, ", "))
+	return writeFile(a.Paths.ResolvConf, []byte(b.String()), 0o644)
+}
+
+// startSamba enables the AD DC service.
+func (a *Agent) startSamba(ctx context.Context, l *log) error {
+	if _, err := a.run(ctx, l, nil, "systemctl", "unmask", "samba-ad-dc"); err != nil {
+		return err
+	}
+	if _, err := a.run(ctx, l, nil, "systemctl", "enable", "samba-ad-dc"); err != nil {
+		return err
+	}
+	_, err := a.run(ctx, l, nil, "systemctl", "restart", "samba-ad-dc")
+	return err
+}
+
+// configureChrony lets chrony sign NTP replies for domain members.
+func (a *Agent) configureChrony(ctx context.Context, l *log) {
+	conf := "# libreds-dc: signed NTP for domain members\nntpsigndsocket " + a.Paths.NTPSignd + "\nallow\n"
+	if err := writeFile(filepath.Join(a.Paths.ChronyConfD, "libreds-dc.conf"), []byte(conf), 0o644); err != nil {
+		l.printf("chrony non configuré : %v", err)
+		return
+	}
+	_, _ = a.run(ctx, l, nil, "chown", "root:_chrony", a.Paths.NTPSignd)
+	_, _ = a.run(ctx, l, nil, "chmod", "0750", a.Paths.NTPSignd)
+	if _, err := a.run(ctx, l, nil, "systemctl", "restart", "chrony"); err != nil {
+		l.printf("chrony non redémarré : %v", err)
+	}
+}
+
+// waitForTLS waits for Samba to generate its LDAPS certificates and the
+// listener to accept connections, then returns the CA certificate.
+func (a *Agent) waitForTLS(ctx context.Context, l *log, address string) (string, error) {
+	ca := filepath.Join(a.Paths.SambaPriv, "tls", "ca.pem")
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		// Samba opens the port before it has finished writing its
+		// certificates: only a handshake verified against a complete CA
+		// file proves both are ready.
+		pem, err := os.ReadFile(ca)
+		if err == nil {
+			err = a.checkTLS(ctx, address, pem)
+			if err == nil {
+				l.printf("LDAPS disponible sur %s:%s", address, a.ldapsPort)
+				return string(pem), nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return "", fmt.Errorf("LDAPS n'a pas démarré (certificat %s, port %s sur %s) : %w", ca, a.ldapsPort, address, err)
+		}
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("attente de LDAPS : %w", ctx.Err())
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// checkTLS completes a TLS handshake with the local LDAPS listener and
+// verifies its certificate chain against caPEM. Samba's certificates carry
+// the host name in the CN only, so the name itself is not checked here.
+func (a *Agent) checkTLS(ctx context.Context, address string, caPEM []byte) error {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("certificat d'autorité incomplet")
+	}
+	d := &tls.Dialer{
+		NetDialer: &net.Dialer{Timeout: 3 * time.Second},
+		Config: &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, //nolint:gosec // the chain is verified in VerifyConnection.
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return errors.New("aucun certificat présenté")
+				}
+				inter := x509.NewCertPool()
+				for _, c := range cs.PeerCertificates[1:] {
+					inter.AddCert(c)
+				}
+				_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: pool, Intermediates: inter})
+				return err //nolint:wrapcheck // reported as is.
+			},
+		},
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(address, a.ldapsPort))
+	if err != nil {
+		return fmt.Errorf("connexion LDAPS : %w", err)
+	}
+	return conn.Close() //nolint:wrapcheck // nothing to add.
+}
+
+// provision creates the domain on the primary. A host already provisioned
+// for the same realm is accepted (rerun after a lost result).
+func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayload) (string, error) {
+	if err := a.checkHostname(p.Hostname); err != nil {
+		return "", err
+	}
+	fqdn := p.Hostname + "." + p.DNSDomain
+	switch realm := a.provisionedRealm(ctx); realm {
+	case "":
+	case strings.ToUpper(p.Realm):
+		l.printf("domaine %s déjà présent sur cette machine : reprise", realm)
+		if err := a.startSamba(ctx, l); err != nil {
+			return "", err
+		}
+		return a.waitForTLS(ctx, l, p.Address)
+	default:
+		return "", fmt.Errorf("un autre domaine (%s) est déjà installé sur cette machine", realm)
+	}
+	fwd := a.forwarder(p.Address)
+	if err := a.prepareHost(ctx, l); err != nil {
+		return "", err
+	}
+	if err := a.ensureHosts(l, map[string]string{fqdn: p.Address}, p.Hostname); err != nil {
+		return "", err
+	}
+	args := []string{"domain", "provision",
+		"--realm=" + p.Realm, "--domain=" + p.Domain, "--server-role=dc",
+		"--dns-backend=SAMBA_INTERNAL", "--use-rfc2307",
+		"--host-name=" + p.Hostname, "--host-ip=" + p.Address,
+		"--adminpass=" + p.AdminPassword,
+	}
+	if fwd != "" {
+		args = append(args, "--option=dns forwarder = "+fwd)
+	}
+	if _, err := a.run(ctx, l, nil, "samba-tool", args...); err != nil {
+		return "", fmt.Errorf("samba-tool domain provision : %w", err)
+	}
+	if err := a.installKrb5(l); err != nil {
+		return "", err
+	}
+	if err := a.startSamba(ctx, l); err != nil {
+		return "", err
+	}
+	if err := a.setResolvers(l, p.DNSDomain, "127.0.0.1"); err != nil {
+		return "", err
+	}
+	a.configureChrony(ctx, l)
+	return a.waitForTLS(ctx, l, p.Address)
+}
+
+// installKrb5 installs the krb5.conf generated by samba-tool.
+func (a *Agent) installKrb5(l *log) error {
+	data, err := os.ReadFile(filepath.Join(a.Paths.SambaPriv, "krb5.conf"))
+	if err != nil {
+		return fmt.Errorf("krb5.conf généré introuvable : %w", err)
+	}
+	if err := backup(l, a.Paths.Krb5Conf); err != nil {
+		return err
+	}
+	l.printf("%s installé", a.Paths.Krb5Conf)
+	return writeFile(a.Paths.Krb5Conf, data, 0o644)
+}
+
+// join makes this host a replica of the domain.
+func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string, error) {
+	if err := a.checkHostname(p.Hostname); err != nil {
+		return "", err
+	}
+	switch realm := a.provisionedRealm(ctx); realm {
+	case "":
+	case strings.ToUpper(p.Realm):
+		l.printf("cette machine est déjà contrôleur de %s : reprise", realm)
+		if err := a.startSamba(ctx, l); err != nil {
+			return "", err
+		}
+		return a.waitForTLS(ctx, l, p.Address)
+	default:
+		return "", fmt.Errorf("un autre domaine (%s) est déjà installé sur cette machine", realm)
+	}
+	fwd := a.forwarder(p.Address, p.PrimaryAddress)
+	if err := a.prepareHost(ctx, l); err != nil {
+		return "", err
+	}
+	primary := p.PrimaryHostname + "." + p.DNSDomain
+	if err := a.ensureHosts(l, map[string]string{
+		p.Hostname + "." + p.DNSDomain: p.Address,
+		primary:                        p.PrimaryAddress,
+	}, p.Hostname); err != nil {
+		return "", err
+	}
+	// Resolve the domain through the primary while joining.
+	if err := a.setResolvers(l, p.DNSDomain, p.PrimaryAddress); err != nil {
+		return "", err
+	}
+	krb := "[libdefaults]\n\tdefault_realm = " + p.Realm + "\n\tdns_lookup_realm = false\n\tdns_lookup_kdc = true\n"
+	if err := backup(l, a.Paths.Krb5Conf); err != nil {
+		return "", err
+	}
+	if err := writeFile(a.Paths.Krb5Conf, []byte(krb), 0o644); err != nil {
+		return "", err
+	}
+	args := []string{"domain", "join", p.DNSDomain, "DC",
+		"--server=" + primary, "-U", p.Domain + `\` + p.User,
+		"--dns-backend=SAMBA_INTERNAL", "--option=idmap_ldb:use rfc2307 = yes",
+	}
+	if fwd != "" {
+		args = append(args, "--option=dns forwarder = "+fwd)
+	}
+	// The password goes through the environment, not the command line.
+	if _, err := a.run(ctx, l, []string{"PASSWD=" + p.Password}, "samba-tool", args...); err != nil {
+		return "", fmt.Errorf("samba-tool domain join : %w", err)
+	}
+	if err := a.startSamba(ctx, l); err != nil {
+		return "", err
+	}
+	if err := a.setResolvers(l, p.DNSDomain, "127.0.0.1", p.PrimaryAddress); err != nil {
+		return "", err
+	}
+	a.configureChrony(ctx, l)
+	return a.waitForTLS(ctx, l, p.Address)
+}
+
+// sysvolSource serves SYSVOL read-only over rsync to the replicas.
+func (a *Agent) sysvolSource(ctx context.Context, l *log, p dcproto.SysvolSourcePayload) error {
+	for _, r := range p.Replicas {
+		if _, err := netip.ParseAddr(r); err != nil {
+			return fmt.Errorf("adresse de réplica invalide : %q", r)
+		}
+	}
+	secrets := filepath.Join(a.Paths.StateDir, "rsyncd.secrets")
+	conf := fmt.Sprintf(`# libreds-dc: SYSVOL, read-only, for the replicas
+uid = root
+gid = root
+use chroot = yes
+max connections = 4
+pid file = /run/libreds-dc-rsyncd.pid
+
+[sysvol]
+	path = %s
+	comment = SYSVOL (LibreDS)
+	read only = yes
+	auth users = %s
+	secrets file = %s
+	hosts allow = %s
+	hosts deny = *
+`, a.Paths.Sysvol, dcproto.SysvolUser, secrets, strings.Join(p.Replicas, " "))
+	if err := writeFile(secrets, []byte(dcproto.SysvolUser+":"+p.Secret+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(a.Paths.StateDir, "rsyncd.conf"), []byte(conf), 0o644); err != nil {
+		return err
+	}
+	l.printf("module rsync [sysvol] ouvert à : %s", strings.Join(p.Replicas, ", "))
+	if _, err := a.run(ctx, l, nil, "systemctl", "enable", "libreds-dc-rsyncd"); err != nil {
+		return err
+	}
+	if _, err := a.run(ctx, l, nil, "systemctl", "restart", "libreds-dc-rsyncd"); err != nil {
+		return err
+	}
+	a.setSysvol(&dcproto.SysvolStatus{Role: "source", OK: true})
+	return nil
+}
+
+// sysvolTarget configures the periodic pull on a replica and runs a first
+// one.
+func (a *Agent) sysvolTarget(ctx context.Context, l *log, p dcproto.SysvolTargetPayload) error {
+	if _, err := netip.ParseAddr(p.PrimaryAddress); err != nil {
+		return fmt.Errorf("adresse du contrôleur principal invalide : %q", p.PrimaryAddress)
+	}
+	if err := writeFile(a.rsyncPasswordFile(), []byte(p.Secret+"\n"), 0o600); err != nil {
+		return err
+	}
+	a.state.Sysvol = &SysvolConfig{PrimaryAddress: p.PrimaryAddress, IntervalSeconds: p.IntervalSeconds}
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	l.printf("SYSVOL tiré de %s toutes les %d s", p.PrimaryAddress, max(p.IntervalSeconds, 60))
+	return a.pullSysvol(ctx, l)
+}
+
+func (a *Agent) rsyncPasswordFile() string { return filepath.Join(a.Paths.StateDir, "rsync.password") }
+
+// pullSysvol copies SYSVOL from the primary, then resets its ACLs from
+// the local idmap when something changed.
+func (a *Agent) pullSysvol(ctx context.Context, l *log) error {
+	if l == nil {
+		l = &log{}
+	}
+	cfg := a.state.Sysvol
+	if cfg == nil {
+		return errors.New("SYSVOL non configuré")
+	}
+	src := "rsync://" + dcproto.SysvolUser + "@" + cfg.PrimaryAddress + "/sysvol/"
+	out, err := a.run(ctx, l, nil, "rsync", "-rlt", "--delete-after", "--itemize-changes", "--timeout=120",
+		"--password-file="+a.rsyncPasswordFile(), src, strings.TrimSuffix(a.Paths.Sysvol, "/")+"/")
+	if err == nil && strings.TrimSpace(out) != "" {
+		_, err = a.run(ctx, l, nil, "samba-tool", "ntacl", "sysvolreset")
+	}
+	now := time.Now().UTC()
+	st := &dcproto.SysvolStatus{Role: "target", OK: err == nil}
+	if err != nil {
+		st.Error = err.Error()
+		if prev := a.getSysvol(); prev != nil {
+			st.LastSync = prev.LastSync
+		}
+	} else {
+		st.LastSync = &now
+	}
+	a.setSysvol(st)
+	return err
+}
+
+func (a *Agent) setSysvol(s *dcproto.SysvolStatus) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sysvol = s
+}
+
+func (a *Agent) getSysvol() *dcproto.SysvolStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.sysvol
+}
+
+// localAddresses lists the host's global unicast addresses.
+func localAddresses() []string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ad := range addrs {
+		if p, err := netip.ParsePrefix(ad.String()); err == nil && p.Addr().IsGlobalUnicast() {
+			out = append(out, p.Addr().String())
+		}
+	}
+	return out
+}

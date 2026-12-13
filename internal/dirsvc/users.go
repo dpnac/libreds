@@ -1,0 +1,385 @@
+package dirsvc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/directory"
+)
+
+// Users lists the accounts, built-in ones included (flagged), except the
+// accounts LibreDS uses itself.
+func (s *Service) Users(ctx context.Context) ([]directory.User, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	us, err := d.Users(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	return slices.DeleteFunc(us, func(u directory.User) bool { return s.isHidden(u.Login) }), nil
+}
+
+// User returns one account.
+func (s *Service) User(ctx context.Context, id string) (directory.User, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, err
+	}
+	return s.user(ctx, d, id)
+}
+
+func (s *Service) user(ctx context.Context, d Connector, id string) (directory.User, error) {
+	u, err := d.User(ctx, id)
+	if err != nil {
+		return directory.User{}, fmt.Errorf("get user: %w", err)
+	}
+	if s.isHidden(u.Login) {
+		return directory.User{}, fmt.Errorf("get user: %w", directory.ErrNotFound)
+	}
+	return u, nil
+}
+
+// NewUser creates an account. Only the names are required: the login, the
+// addresses, the OU and the password follow the organisation's
+// conventions and the template, if any.
+type NewUser struct {
+	GivenName   string   `json:"given_name"`
+	FamilyName  string   `json:"family_name"`
+	Login       string   `json:"login"`
+	OU          string   `json:"ou"`
+	Groups      []string `json:"groups"` // group DNs
+	Template    *int64   `json:"template"`
+	Title       string   `json:"title"`
+	Department  string   `json:"department"`
+	Phone       string   `json:"phone"`
+	Mobile      string   `json:"mobile"`
+	Description string   `json:"description"`
+	// Password is generated (temporary) when empty.
+	Password string `json:"password"`
+	// MustChangePassword defaults to true.
+	MustChangePassword *bool `json:"must_change_password"`
+}
+
+// CreateUser creates an account and returns it with its initial password,
+// to be shown once.
+func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, string, error) {
+	fe := FieldErrors{}
+	var ok bool
+	if in.GivenName, ok = cleanName(in.GivenName); !ok || in.GivenName == "" {
+		fe["given_name"] = "required"
+	}
+	if in.FamilyName, ok = cleanName(in.FamilyName); !ok || in.FamilyName == "" {
+		fe["family_name"] = "required"
+	}
+	in.Login = strings.ToLower(strings.TrimSpace(in.Login))
+	if in.Login != "" && !loginRe.MatchString(in.Login) {
+		fe["login"] = "invalid"
+	}
+	if err := fe.err(); err != nil {
+		return directory.User{}, "", err
+	}
+	if in.Template != nil {
+		t, err := s.Template(ctx, *in.Template)
+		if err != nil {
+			return directory.User{}, "", err
+		}
+		in = t.apply(in)
+	}
+	d, o, err := s.open(ctx)
+	if err != nil {
+		return directory.User{}, "", err
+	}
+	id, err := propose(ctx, d, o, in.GivenName, in.FamilyName, in.Login)
+	if err != nil {
+		return directory.User{}, "", err
+	}
+	groups, err := s.resolveGroups(ctx, d, in.Groups)
+	if err != nil {
+		return directory.User{}, "", err
+	}
+	if in.OU == "" {
+		in.OU = d.UsersOU()
+	}
+	mustChange := in.MustChangePassword == nil || *in.MustChangePassword
+	generated := in.Password == ""
+	input := directory.UserInput{
+		Login: &id.Login, UPN: &id.UPN, Mail: &id.Mail,
+		GivenName: &in.GivenName, FamilyName: &in.FamilyName,
+		Title: &in.Title, Department: &in.Department, Phone: &in.Phone, Mobile: &in.Mobile,
+		Description: &in.Description, OU: &in.OU, MustChangePassword: &mustChange,
+	}
+	var u directory.User
+	for attempt := 0; ; attempt++ {
+		input.Password = in.Password
+		if generated {
+			input.Password = TemporaryPassword()
+		}
+		u, err = d.CreateUser(ctx, input)
+		// A generated password can, rarely, contain part of the name.
+		if generated && attempt < 3 && errors.Is(err, directory.ErrPasswordPolicy) {
+			continue
+		}
+		break
+	}
+	if err != nil {
+		return directory.User{}, "", fmt.Errorf("create user: %w", err)
+	}
+	var failed error
+	for _, g := range groups {
+		if err := d.AddMembers(ctx, g.GUID, []string{u.DN}); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("add to %s: %w", g.Name, err))
+		}
+	}
+	if u, err = d.User(ctx, u.GUID); err != nil {
+		return directory.User{}, "", fmt.Errorf("read back user: %w", err)
+	}
+	if err := s.record(ctx, audit.Entry{
+		Action: "users.create", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, After: u,
+		Details: map[string]any{"generated_password": generated, "must_change_password": mustChange, "template": in.Template},
+	}); err != nil {
+		return directory.User{}, "", err
+	}
+	if failed != nil {
+		return u, input.Password, fmt.Errorf("user created, but: %w", failed)
+	}
+	return u, input.Password, nil
+}
+
+// resolveGroups checks that every DN names a group.
+func (s *Service) resolveGroups(ctx context.Context, d Connector, dns []string) ([]directory.Group, error) {
+	if len(dns) == 0 {
+		return nil, nil
+	}
+	all, err := d.Groups(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list groups: %w", err)
+	}
+	out := make([]directory.Group, 0, len(dns))
+	for _, dn := range dns {
+		i := slices.IndexFunc(all, func(g directory.Group) bool { return strings.EqualFold(g.DN, dn) })
+		if i < 0 {
+			return nil, FieldErrors{"groups": "not_found"}
+		}
+		out = append(out, all[i])
+	}
+	return out, nil
+}
+
+// UserUpdate changes an account; nil fields are left unchanged.
+type UserUpdate struct {
+	GivenName   *string `json:"given_name"`
+	FamilyName  *string `json:"family_name"`
+	DisplayName *string `json:"display_name"`
+	Mail        *string `json:"mail"`
+	Title       *string `json:"title"`
+	Department  *string `json:"department"`
+	Phone       *string `json:"phone"`
+	Mobile      *string `json:"mobile"`
+	Description *string `json:"description"`
+	Manager     *string `json:"manager"`
+	Enabled     *bool   `json:"enabled"`
+}
+
+// UpdateUser changes an account.
+func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (directory.User, error) {
+	fe := FieldErrors{}
+	for name, p := range map[string]*string{"given_name": in.GivenName, "family_name": in.FamilyName, "display_name": in.DisplayName} {
+		if p == nil {
+			continue
+		}
+		v, ok := cleanName(*p)
+		if !ok || (v == "" && name != "given_name") {
+			fe[name] = "invalid"
+		}
+		*p = v
+	}
+	if in.Mail != nil {
+		*in.Mail = strings.ToLower(strings.TrimSpace(*in.Mail))
+		if *in.Mail != "" && !strings.Contains(*in.Mail, "@") {
+			fe["mail"] = "invalid"
+		}
+	}
+	if err := fe.err(); err != nil {
+		return directory.User{}, err
+	}
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, err
+	}
+	before, err := s.user(ctx, d, id)
+	if err != nil {
+		return directory.User{}, err
+	}
+	if before.Builtin && in.Enabled != nil && !*in.Enabled {
+		return directory.User{}, fmt.Errorf("disable %s: %w", before.Login, directory.ErrProtected)
+	}
+	after, err := d.UpdateUser(ctx, id, directory.UserInput{
+		GivenName: in.GivenName, FamilyName: in.FamilyName, DisplayName: in.DisplayName, Mail: in.Mail,
+		Title: in.Title, Department: in.Department, Phone: in.Phone, Mobile: in.Mobile,
+		Description: in.Description, Manager: in.Manager, Enabled: in.Enabled,
+	})
+	if err != nil {
+		return directory.User{}, fmt.Errorf("update user: %w", err)
+	}
+	action := "users.update"
+	if in.Enabled != nil && before.Enabled != after.Enabled {
+		action = map[bool]string{true: "users.enable", false: "users.disable"}[after.Enabled]
+	}
+	return after, s.record(ctx, audit.Entry{
+		Action: action, TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login, Before: before, After: after,
+	})
+}
+
+// ResetPassword sets a new password (generated when empty) and returns it.
+func (s *Service) ResetPassword(ctx context.Context, id, password string, mustChange bool) (string, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return "", err
+	}
+	u, err := s.user(ctx, d, id)
+	if err != nil {
+		return "", err
+	}
+	generated := password == ""
+	for attempt := 0; ; attempt++ {
+		pw := password
+		if generated {
+			pw = TemporaryPassword()
+		}
+		err = d.SetPassword(ctx, id, pw, mustChange)
+		if generated && attempt < 3 && errors.Is(err, directory.ErrPasswordPolicy) {
+			continue
+		}
+		if err != nil {
+			return "", fmt.Errorf("set password: %w", err)
+		}
+		password = pw
+		break
+	}
+	return password, s.record(ctx, audit.Entry{
+		Action: "users.password", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login,
+		Details: map[string]any{"generated": generated, "must_change_password": mustChange},
+	})
+}
+
+// Unlock clears a lockout.
+func (s *Service) Unlock(ctx context.Context, id string) (directory.User, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, err
+	}
+	if _, err := s.user(ctx, d, id); err != nil {
+		return directory.User{}, err
+	}
+	if err := d.Unlock(ctx, id); err != nil {
+		return directory.User{}, fmt.Errorf("unlock: %w", err)
+	}
+	u, err := d.User(ctx, id)
+	if err != nil {
+		return directory.User{}, fmt.Errorf("read back user: %w", err)
+	}
+	return u, s.record(ctx, audit.Entry{Action: "users.unlock", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login})
+}
+
+// MoveUser moves an account to another OU.
+func (s *Service) MoveUser(ctx context.Context, id, ou string) (directory.User, error) {
+	if strings.TrimSpace(ou) == "" {
+		return directory.User{}, FieldErrors{"ou": "required"}
+	}
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, err
+	}
+	before, err := s.user(ctx, d, id)
+	if err != nil {
+		return directory.User{}, err
+	}
+	after, err := d.MoveUser(ctx, id, ou)
+	if err != nil {
+		return directory.User{}, fmt.Errorf("move user: %w", err)
+	}
+	return after, s.record(ctx, audit.Entry{
+		Action: "users.move", TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login,
+		Before: map[string]string{"dn": before.DN}, After: map[string]string{"dn": after.DN},
+	})
+}
+
+// DeleteUser deletes an account.
+func (s *Service) DeleteUser(ctx context.Context, id string) error {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	u, err := s.user(ctx, d, id)
+	if err != nil {
+		return err
+	}
+	if err := d.DeleteUser(ctx, id); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u})
+}
+
+// Offboarding lists what to do when someone leaves. Revoking sessions,
+// tokens, application passwords and SSH keys arrives with the SSO and
+// device phases.
+type Offboarding struct {
+	Disable      bool `json:"disable"`
+	RemoveGroups bool `json:"remove_groups"`
+}
+
+// Offboard applies the departure actions and returns how many were done.
+func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (directory.User, int, error) {
+	if !in.Disable && !in.RemoveGroups {
+		return directory.User{}, 0, FieldErrors{"actions": "required"}
+	}
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, 0, err
+	}
+	before, err := s.user(ctx, d, id)
+	if err != nil {
+		return directory.User{}, 0, err
+	}
+	if before.Builtin {
+		return directory.User{}, 0, fmt.Errorf("offboard %s: %w", before.Login, directory.ErrProtected)
+	}
+	done := map[string]any{}
+	n := 0
+	if in.Disable && before.Enabled {
+		if _, err := d.UpdateUser(ctx, id, directory.UserInput{Enabled: ptr(false)}); err != nil {
+			return directory.User{}, 0, fmt.Errorf("disable: %w", err)
+		}
+		done["disabled"] = true
+		n++
+	}
+	if in.RemoveGroups && len(before.MemberOf) > 0 {
+		groups, err := s.resolveGroups(ctx, d, before.MemberOf)
+		if err != nil {
+			return directory.User{}, 0, err
+		}
+		var removed []string
+		for _, g := range groups {
+			if err := d.RemoveMembers(ctx, g.GUID, []string{before.DN}); err != nil {
+				return directory.User{}, 0, fmt.Errorf("remove from %s: %w", g.Name, err)
+			}
+			removed = append(removed, g.Name)
+		}
+		done["removed_from"] = removed
+		n++
+	}
+	after, err := d.User(ctx, id)
+	if err != nil {
+		return directory.User{}, 0, fmt.Errorf("read back user: %w", err)
+	}
+	return after, n, s.record(ctx, audit.Entry{
+		Action: "users.offboard", TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login,
+		Before: before, After: after, Details: done,
+	})
+}

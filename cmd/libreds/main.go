@@ -26,6 +26,8 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -185,9 +187,14 @@ func runServe(ctx context.Context, args []string) error {
 
 	queue := tasks.New(e.pool, log.With("component", "tasks"))
 	registerMaintenance(queue, authSvc, e.pool, log)
+	dcSvc := dc.NewService(e.pool, box, queue)
+	dirSvc := dirsvc.New(e.pool, func(ctx context.Context) (dirsvc.Connector, error) {
+		return dcSvc.Directory(ctx)
+	}, dc.ServiceAccount)
+	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error { return dcSvc.Bootstrap(ctx) })
 
 	srv, err := api.New(api.Options{
-		Config: e.cfg, Pool: e.pool, Auth: authSvc, Queue: queue, Log: log,
+		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(),
 	})
 	if err != nil {

@@ -106,3 +106,139 @@ export interface SystemInfo {
 	database: { server_version: string; applied_migrations: number; pending_migrations: number[] };
 	tasks: Record<string, number>;
 }
+
+export interface ControllerJob {
+	id: number;
+	kind: 'provision' | 'join' | 'sysvol_source' | 'sysvol_target' | string;
+	status: 'pending' | 'running' | 'done' | 'failed';
+	output: string;
+	error?: string;
+	created_at: string;
+	started_at?: string;
+	finished_at?: string;
+}
+
+export interface ReplLink {
+	partner: string;
+	naming_context: string;
+	ok: boolean;
+	last_success?: string;
+	failures: number;
+	error?: string;
+}
+
+export interface ControllerHealth {
+	checked_at?: string;
+	samba_running?: boolean;
+	samba_version?: string;
+	fsmo?: string[];
+	replication?: ReplLink[];
+	sysvol?: { role: 'source' | 'target'; last_sync?: string; ok: boolean; error?: string };
+	errors?: string[];
+}
+
+export interface Controller {
+	id: string;
+	role: 'primary' | 'replica';
+	hostname: string;
+	address: string;
+	status: 'planned' | 'enrolled' | 'installing' | 'active' | 'failed';
+	error?: string;
+	enrolled_at?: string;
+	last_seen_at?: string;
+	enroll_expires_at?: string;
+	facts: { os?: string; kernel?: string; arch?: string; samba_version?: string; addresses?: string[]; companion_version?: string; provisioned?: string };
+	health: ControllerHealth;
+	has_ca_cert: boolean;
+	jobs: ControllerJob[];
+}
+
+export interface DirUser {
+	id: string;
+	dn: string;
+	login: string;
+	upn: string;
+	given_name: string;
+	family_name: string;
+	display_name: string;
+	mail: string;
+	title: string;
+	department: string;
+	phone: string;
+	mobile: string;
+	description: string;
+	manager?: string;
+	ou: string;
+	member_of: string[] | null;
+	enabled: boolean;
+	locked: boolean;
+	must_change_password: boolean;
+	password_last_set?: string;
+	last_logon?: string;
+	expires?: string;
+	created: string;
+	changed: string;
+	builtin: boolean;
+}
+
+export interface DirGroup {
+	id: string;
+	dn: string;
+	name: string;
+	description: string;
+	mail: string;
+	type: 'security' | 'distribution';
+	scope: 'global' | 'domain_local' | 'universal';
+	ou: string;
+	managed_by?: string;
+	members: string[] | null;
+	member_of: string[] | null;
+	created: string;
+	changed: string;
+	builtin: boolean;
+}
+
+export interface DirOU {
+	id: string;
+	dn: string;
+	name: string;
+	description: string;
+	parent: string;
+	created: string;
+	container: boolean;
+	builtin: boolean;
+}
+
+export interface UserTemplate {
+	id: number;
+	name: string;
+	description: string;
+	ou: string;
+	groups: string[];
+	title: string;
+	department: string;
+}
+
+export interface ImportResult {
+	line: number;
+	name: string;
+	login?: string;
+	mail?: string;
+	password?: string;
+	error?: string;
+}
+
+export interface DNSZone {
+	name: string;
+	dn: string;
+}
+
+export interface DNSRecord {
+	id: string;
+	name: string;
+	type: string;
+	value: string;
+	ttl: number;
+	dynamic: boolean;
+	origin: 'manual' | 'samba' | 'dynamic';
+}
