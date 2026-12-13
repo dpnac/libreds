@@ -30,6 +30,8 @@ const (
 	UsersWrite    Permission = "users.write"
 	UsersPassword Permission = "users.password"
 	GroupsWrite   Permission = "groups.write"
+	DNSRead       Permission = "dns.read"
+	DNSWrite      Permission = "dns.write"
 	// SettingsWrite covers instance settings and the domain controllers.
 	SettingsWrite Permission = "settings.write"
 )
@@ -58,11 +60,11 @@ func Builtin() []Role {
 		{ID: "helpdesk", Name: "Helpdesk", Description: "Consultation des utilisateurs, réinitialisation des mots de passe et de la MFA.", Builtin: true,
 			Permissions: []Permission{"users.read", "users.password", "users.mfa", AuditRead}},
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
-			Permissions: []Permission{"dns.write", AuditRead}},
+			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
 		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
 			Permissions: []Permission{"devices.write", "devices.actions", "devices.secrets", "policies.write"}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,
-			Permissions: []Permission{"users.read", AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead}},
+			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead}},
 	}
 }
 

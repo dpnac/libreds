@@ -238,3 +238,74 @@ SELECT count(*) FROM audit_events WHERE action IN ('users.create','users.update'
 	helpdesk.expectErr(403, "forbidden", "POST", "/groups", map[string]any{"name": "Test API Interdit"})
 	helpdesk.expectErr(403, "forbidden", "POST", "/users", map[string]any{"given_name": "A", "family_name": "B"})
 }
+
+func TestDNSAPI(t *testing.T) {
+	env := newTestEnv(t)
+	env.useTestDirectory()
+	admin := env.setupAdmin()
+	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	admin.enroll()
+	zone := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
+	cleanup := func() {
+		rs := admin.must(200, "GET", "/dns/zones/"+zone+"/records", nil)["records"].([]any)
+		for _, r := range rs {
+			r := r.(map[string]any)
+			if strings.HasPrefix(r["name"].(string), "srv-api-") || r["name"] == "intranet-api" {
+				admin.do("DELETE", "/dns/zones/"+zone+"/records/"+r["id"].(string), nil)
+			}
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	zs := admin.must(200, "GET", "/dns/zones", nil)["zones"].([]any)
+	found := false
+	for _, z := range zs {
+		found = found || z.(map[string]any)["name"] == zone
+	}
+	if !found {
+		t.Fatalf("zones = %v", zs)
+	}
+	admin.expectErr(404, "not_found", "GET", "/dns/zones/inconnue.lan/records", nil)
+
+	a := admin.must(201, "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.199.1.30"})
+	if a["origin"] != "manual" || a["ttl"] != float64(900) {
+		t.Fatalf("added = %v", a)
+	}
+	admin.expectErr(409, "exists", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "A", "value": "10.199.1.30"})
+	admin.expectErr(422, "validation_failed", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-02", "type": "A", "value": "2001:db8::1"})
+	admin.expectErr(422, "validation_failed", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-01", "type": "CNAME", "value": "ailleurs"})
+	c := admin.must(201, "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "intranet-api", "type": "CNAME", "value": "srv-api-01"})
+	if c["value"] != "srv-api-01."+zone {
+		t.Fatalf("cname = %v", c)
+	}
+
+	rs := admin.must(200, "GET", "/dns/zones/"+zone+"/records", nil)["records"].([]any)
+	var sambaID string
+	for _, r := range rs {
+		r := r.(map[string]any)
+		if r["origin"] == "samba" && r["type"] == "SRV" && sambaID == "" {
+			sambaID = r["id"].(string)
+		}
+	}
+	if sambaID == "" {
+		t.Fatalf("no Samba records in %v", rs)
+	}
+	admin.expectErr(409, "protected", "DELETE", "/dns/zones/"+zone+"/records/"+sambaID, nil)
+	admin.must(204, "DELETE", "/dns/zones/"+zone+"/records/"+c["id"].(string), nil)
+	admin.must(204, "DELETE", "/dns/zones/"+zone+"/records/"+a["id"].(string), nil)
+	admin.expectErr(404, "not_found", "DELETE", "/dns/zones/"+zone+"/records/"+a["id"].(string), nil)
+
+	var n int
+	if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action IN ('dns.create', 'dns.delete')`).Scan(&n); err != nil || n != 4 {
+		t.Fatalf("DNS audit entries = %d, %v", n, err)
+	}
+	// Read-only administrators see the zone, but cannot change it.
+	ro := env.client()
+	pass := admin.must(201, "POST", "/admins", map[string]any{"username": "lecture1", "roles": []string{"read_only"}})["initial_password"].(string)
+	ro.must(200, "POST", "/auth/login", map[string]string{"username": "lecture1", "password": pass})
+	ro.enroll()
+	ro.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Lecture-passw0rd"})
+	ro.must(200, "GET", "/dns/zones/"+zone+"/records", nil)
+	ro.expectErr(403, "forbidden", "POST", "/dns/zones/"+zone+"/records", map[string]any{"name": "srv-api-03", "type": "A", "value": "10.0.0.3"})
+}

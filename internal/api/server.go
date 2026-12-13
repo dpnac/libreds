@@ -186,6 +186,11 @@ func (s *Server) routes() []route {
 		{method: "PUT", path: "/user-templates/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateTemplate},
 		{method: "DELETE", path: "/user-templates/{id}", access: full, perm: rbac.UsersWrite, handler: s.deleteTemplate},
 
+		{method: "GET", path: "/dns/zones", access: full, perm: rbac.DNSRead, handler: s.listDNSZones},
+		{method: "GET", path: "/dns/zones/{zone}/records", access: full, perm: rbac.DNSRead, handler: s.listDNSRecords},
+		{method: "POST", path: "/dns/zones/{zone}/records", access: full, perm: rbac.DNSWrite, handler: s.addDNSRecord},
+		{method: "DELETE", path: "/dns/zones/{zone}/records/{id}", access: full, perm: rbac.DNSWrite, handler: s.deleteDNSRecord},
+
 		{method: "POST", path: "/dc/enroll", access: public, limited: true, handler: s.dcEnroll},
 		{method: "POST", path: "/dc/poll", access: controller, handler: s.dcPoll},
 		{method: "POST", path: "/dc/jobs/{id}/result", access: controller, handler: s.dcJobResult},

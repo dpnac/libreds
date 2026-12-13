@@ -18,6 +18,9 @@ var (
 	ErrNotEmpty       = errors.New("directory container is not empty")
 	ErrUnavailable    = errors.New("no domain controller reachable")
 	ErrProtected      = errors.New("built-in directory object")
+	// ErrInvalidValue: a value the directory cannot store (e.g. a
+	// malformed DNS record).
+	ErrInvalidValue = errors.New("invalid value")
 )
 
 // User is a directory user account.
@@ -171,4 +174,43 @@ type Directory interface {
 	OUProvider
 	// BaseDN is the domain naming context, e.g. DC=entreprise,DC=lan.
 	BaseDN() string
+}
+
+// DNS record types managed through the console.
+const (
+	DNSTypeA     = "A"
+	DNSTypeAAAA  = "AAAA"
+	DNSTypeCNAME = "CNAME"
+	DNSTypeTXT   = "TXT"
+	DNSTypeSRV   = "SRV"
+	DNSTypeMX    = "MX"
+	DNSTypeNS    = "NS"
+	DNSTypePTR   = "PTR"
+	DNSTypeSOA   = "SOA"
+)
+
+// DNSZone is a DNS zone stored in the directory.
+type DNSZone struct {
+	Name string `json:"name"`
+	DN   string `json:"dn"`
+}
+
+// DNSRecord is one resource record. Value uses the presentation format:
+// "10.0.0.1", "host.zone", "10 mail.zone" (MX), "0 100 389 dc1.zone"
+// (SRV), the text itself (TXT).
+type DNSRecord struct {
+	Name  string `json:"name"` // relative to the zone; "@" for the apex
+	Type  string `json:"type"`
+	Value string `json:"value"`
+	TTL   uint32 `json:"ttl"`
+	// Dynamic records were registered by clients (dynamic updates).
+	Dynamic bool `json:"dynamic"`
+}
+
+// DNSProvider manages the DNS zones the directory hosts.
+type DNSProvider interface {
+	DNSZones(ctx context.Context) ([]DNSZone, error)
+	DNSRecords(ctx context.Context, zone string) ([]DNSRecord, error)
+	AddDNSRecord(ctx context.Context, zone string, r DNSRecord) error
+	DeleteDNSRecord(ctx context.Context, zone string, r DNSRecord) error
 }

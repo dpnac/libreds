@@ -26,6 +26,7 @@ import (
 // Connector is the directory connector the service drives.
 type Connector interface {
 	directory.Directory
+	directory.DNSProvider
 	LoginTaken(ctx context.Context, login string) (bool, error)
 	AddressTaken(ctx context.Context, addr string) (bool, error)
 	UsersOU() string

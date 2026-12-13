@@ -67,7 +67,7 @@ export const nav: NavGroup[] = [
 		label: 'Infrastructure',
 		items: [
 			{ path: '/controllers', label: 'Contrôleurs de domaine', phase: 1, perm: 'system.read' },
-			{ path: '/dns', label: 'DNS', phase: 2 },
+			{ path: '/dns', label: 'DNS', phase: 1, perm: 'dns.read' },
 			{ path: '/endpoints', label: 'Points d’entrée', phase: 6 },
 			{ path: '/smtp', label: 'Envoi d’e-mails', phase: 3 },
 			{ path: '/sso', label: 'SSO & applications', phase: 3 },

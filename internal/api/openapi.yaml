@@ -27,6 +27,8 @@ tags:
       Users, groups, organisational units and account templates of the
       Samba AD domain. 409 directory_not_ready until the domain is installed;
       503 directory_unavailable when no controller answers.
+  - name: dns
+    description: DNS zones and records hosted by the domain controllers.
   - name: controllers
   - name: companion
     description: >
@@ -1292,6 +1294,96 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /dns/zones:
+    get:
+      tags: [dns]
+      operationId: listDNSZones
+      summary: List the DNS zones of the domain
+      x-permission: dns.read
+      responses:
+        "200":
+          description: Zones
+          content:
+            application/json:
+              schema: { type: object, required: [zones], properties: { zones: { type: array, items: { $ref: "#/components/schemas/DNSZone" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /dns/zones/{zone}/records:
+    parameters:
+      - { name: zone, in: path, required: true, schema: { type: string }, description: Zone name, e.g. entreprise.lan }
+    get:
+      tags: [dns]
+      operationId: listDNSRecords
+      summary: List the records of a zone
+      x-permission: dns.read
+      responses:
+        "200":
+          description: Records
+          content:
+            application/json:
+              schema: { type: object, required: [records], properties: { records: { type: array, items: { $ref: "#/components/schemas/DNSRecord" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [dns]
+      operationId: addDNSRecord
+      summary: Add a record
+      description: >
+        Types A, AAAA, CNAME, TXT, SRV, MX and PTR. Values use the presentation
+        format ("10 mail.entreprise.fr" for MX, "0 5 443 host" for SRV); a
+        target without a dot is a name of the zone. A CNAME cannot share its
+        name with another record (name: cname_conflict).
+      x-permission: dns.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, value]
+              properties:
+                name: { type: string, description: Relative name, or @ for the apex }
+                type: { type: string, enum: [A, AAAA, CNAME, TXT, SRV, MX, PTR] }
+                value: { type: string }
+                ttl: { type: integer, description: Seconds; 900 when 0 }
+      responses:
+        "201":
+          description: Added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DNSRecord" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /dns/zones/{zone}/records/{id}:
+    parameters:
+      - { name: zone, in: path, required: true, schema: { type: string }, description: Zone name, e.g. entreprise.lan }
+      - { name: id, in: path, required: true, schema: { type: string }, description: Record id from the list }
+    delete:
+      tags: [dns]
+      operationId: deleteDNSRecord
+      summary: Delete a record
+      description: The records the domain controllers maintain (origin samba) are protected.
+      x-permission: dns.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -1333,6 +1425,21 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    DNSZone:
+      type: object
+      properties:
+        name: { type: string }
+        dn: { type: string }
+    DNSRecord:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        value: { type: string }
+        ttl: { type: integer }
+        dynamic: { type: boolean }
+        origin: { type: string, enum: [manual, samba, dynamic] }
     User:
       type: object
       properties:

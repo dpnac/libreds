@@ -93,7 +93,10 @@ const fieldLabels: Record<string, string> = {
 	ou: 'Unité d’organisation',
 	groups: 'Groupes',
 	csv: 'Fichier CSV',
-	actions: 'Actions'
+	actions: 'Actions',
+	value: 'Valeur',
+	type: 'Type',
+	ttl: 'TTL'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -101,7 +104,9 @@ const fieldCodes: Record<string, string> = {
 	taken: 'déjà utilisé',
 	not_found: 'introuvable',
 	empty: 'aucune ligne valide (format : prenom;nom;ou)',
-	too_many_rows: 'trop de lignes (500 au plus)'
+	too_many_rows: 'trop de lignes (500 au plus)',
+	cname_conflict: 'un alias (CNAME) ne peut pas coexister avec un autre enregistrement de même nom',
+	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone'
 };
 
 // Field-level validation details, in French; empty when there are none.

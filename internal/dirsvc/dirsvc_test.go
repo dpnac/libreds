@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/org"
 )
 
@@ -89,5 +90,54 @@ func TestPropose(t *testing.T) {
 	// An explicit login is never changed.
 	if _, err := propose(ctx, d, o, "Jean", "Dupont", "j.dupont"); err == nil {
 		t.Fatal("taken explicit login accepted")
+	}
+}
+
+func TestNormalizeDNS(t *testing.T) {
+	zone := "entreprise.lan"
+	cases := []struct {
+		in   DNSInput
+		want directory.DNSRecord
+	}{
+		{DNSInput{Name: "SRV-Web-01", Type: "a", Value: " 10.199.1.30 "}, directory.DNSRecord{Name: "srv-web-01", Type: "A", Value: "10.199.1.30"}},
+		{DNSInput{Name: "intranet.entreprise.lan.", Type: "CNAME", Value: "srv-web-01"}, directory.DNSRecord{Name: "intranet", Type: "CNAME", Value: "srv-web-01.entreprise.lan"}},
+		{DNSInput{Name: "@", Type: "MX", Value: "10 mail.entreprise.fr."}, directory.DNSRecord{Name: "@", Type: "MX", Value: "10 mail.entreprise.fr"}},
+		{DNSInput{Name: "_https._tcp", Type: "SRV", Value: "0 5 443 srv-web-01", TTL: 300}, directory.DNSRecord{Name: "_https._tcp", Type: "SRV", Value: "0 5 443 srv-web-01.entreprise.lan", TTL: 300}},
+		{DNSInput{Name: "*.apps", Type: "A", Value: "10.199.1.31"}, directory.DNSRecord{Name: "*.apps", Type: "A", Value: "10.199.1.31"}},
+	}
+	for _, c := range cases {
+		got, err := normalize(c.in, zone)
+		if err != nil || got != c.want {
+			t.Errorf("normalize(%+v) = %+v, %v", c.in, got, err)
+		}
+	}
+	for _, bad := range []DNSInput{
+		{Name: "srv web", Type: "A", Value: "10.0.0.1"},
+		{Name: "a.*", Type: "A", Value: "10.0.0.1"},
+		{Name: "@", Type: "CNAME", Value: "srv"},
+		{Name: "srv", Type: "SOA", Value: "x"},
+		{Name: "srv", Type: "A", Value: ""},
+		{Name: "srv", Type: "A", Value: "10.0.0.1", TTL: 10_000_000},
+	} {
+		if _, err := normalize(bad, zone); err == nil {
+			t.Errorf("normalize(%+v) accepted", bad)
+		}
+	}
+}
+
+func TestClassifyDNS(t *testing.T) {
+	rs := classify([]directory.DNSRecord{
+		{Name: "@", Type: "SOA", Value: "dc1.entreprise.lan hostmaster.entreprise.lan 1 900 600 86400 3600"},
+		{Name: "_ldap._tcp", Type: "SRV", Value: "0 100 389 dc1.entreprise.lan"},
+		{Name: "dc1", Type: "A", Value: "10.0.0.10"},
+		{Name: "gc._msdcs", Type: "A", Value: "10.0.0.10"},
+		{Name: "pc-042", Type: "A", Value: "10.0.0.42", Dynamic: true},
+		{Name: "srv-web-01", Type: "A", Value: "10.199.1.30"},
+	}, "entreprise.lan")
+	want := []string{OriginSamba, OriginSamba, OriginSamba, OriginSamba, OriginDynamic, OriginManual}
+	for i, r := range rs {
+		if r.Origin != want[i] || r.ID == "" {
+			t.Errorf("%s: origin %s, want %s", r.Name, r.Origin, want[i])
+		}
 	}
 }

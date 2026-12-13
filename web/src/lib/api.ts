@@ -227,3 +227,18 @@ export interface ImportResult {
 	password?: string;
 	error?: string;
 }
+
+export interface DNSZone {
+	name: string;
+	dn: string;
+}
+
+export interface DNSRecord {
+	id: string;
+	name: string;
+	type: string;
+	value: string;
+	ttl: number;
+	dynamic: boolean;
+	origin: 'manual' | 'samba' | 'dynamic';
+}

@@ -354,3 +354,44 @@ func (s *Server) deleteTemplate(w http.ResponseWriter, r *http.Request) error {
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
+
+// -------------------------------------------------------------------- DNS
+
+func (s *Server) listDNSZones(w http.ResponseWriter, r *http.Request) error {
+	zs, err := s.dir.DNSZones(r.Context())
+	if err != nil {
+		return dirError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"zones": zs})
+	return nil
+}
+
+func (s *Server) listDNSRecords(w http.ResponseWriter, r *http.Request) error {
+	rs, err := s.dir.DNSRecords(r.Context(), r.PathValue("zone"))
+	if err != nil {
+		return dirError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"records": rs})
+	return nil
+}
+
+func (s *Server) addDNSRecord(w http.ResponseWriter, r *http.Request) error {
+	var in dirsvc.DNSInput
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	rec, err := s.dir.AddDNSRecord(r.Context(), r.PathValue("zone"), in)
+	if err != nil {
+		return dirError(err)
+	}
+	writeJSON(w, http.StatusCreated, rec)
+	return nil
+}
+
+func (s *Server) deleteDNSRecord(w http.ResponseWriter, r *http.Request) error {
+	if err := s.dir.DeleteDNSRecord(r.Context(), r.PathValue("zone"), r.PathValue("id")); err != nil {
+		return dirError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
