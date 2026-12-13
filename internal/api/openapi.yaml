@@ -22,6 +22,12 @@ tags:
   - name: me
   - name: audit
   - name: admins
+  - name: controllers
+  - name: companion
+    description: >
+      Endpoints called by the libreds-dc companion on each domain
+      controller. It enrolls with a one-time token, then authenticates with
+      its secret as a bearer token.
 
 paths:
   /health:
@@ -555,14 +561,223 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /controllers:
+    get:
+      tags: [controllers]
+      operationId: listControllers
+      summary: Domain controllers, their companion, health and recent jobs
+      x-permission: system.read
+      responses:
+        "200":
+          description: Controllers, primary first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [controllers, admin_password_available]
+                properties:
+                  controllers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Controller" }
+                  admin_password_available:
+                    type: boolean
+                    description: The domain Administrator password can still be shown, once.
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /controllers/{id}/enrollment:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    post:
+      tags: [controllers]
+      operationId: createControllerEnrollment
+      summary: Issue a one-time enrollment token for the companion
+      description: >
+        The token is valid 24 hours and replaces any previous one. On the
+        controller, run `sudo libreds-dc enroll --url URL --token TOKEN`.
+      x-permission: settings.write
+      responses:
+        "200":
+          description: Token, shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, expires_at, url]
+                properties:
+                  token: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  url: { type: string, description: Configured public URL of the console (may be empty). }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /controllers/{id}/install:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    post:
+      tags: [controllers]
+      operationId: installController
+      summary: Provision the domain (primary) or join it (replica)
+      description: >
+        Queues the job for the enrolled companion. Error codes:
+        invalid_state (not enrolled, or already installing/active),
+        primary_not_ready (replica before the primary is active),
+        already_installed (a domain exists already).
+      x-permission: settings.write
+      responses:
+        "202":
+          description: Job queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Controller" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /directory/admin-password:
+    post:
+      tags: [controllers]
+      operationId: revealAdminPassword
+      summary: Show the domain Administrator password, once
+      description: The password is erased from LibreDS once returned (410 afterwards).
+      x-permission: settings.write
+      responses:
+        "200":
+          description: Password
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, password]
+                properties:
+                  user: { type: string }
+                  password: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+
+  /dc/enroll:
+    post:
+      tags: [companion]
+      operationId: companionEnroll
+      summary: Exchange an enrollment token for a companion secret
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, hostname]
+              properties:
+                token: { type: string }
+                hostname: { type: string }
+                facts: { $ref: "#/components/schemas/ControllerFacts" }
+      responses:
+        "200":
+          description: Enrolled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [controller_id, role, secret]
+                properties:
+                  controller_id: { type: string, format: uuid }
+                  role: { type: string, enum: [primary, replica] }
+                  secret: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /dc/poll:
+    post:
+      tags: [companion]
+      operationId: companionPoll
+      summary: Take the next job
+      security: [{ companion: [] }]
+      responses:
+        "200":
+          description: A job; its payload depends on kind
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, kind, payload]
+                properties:
+                  id: { type: integer, format: int64 }
+                  kind: { type: string, enum: [provision, join, sysvol_source, sysvol_target] }
+                  payload: { type: object }
+        "204": { description: No job }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /dc/jobs/{id}/result:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    post:
+      tags: [companion]
+      operationId: companionJobResult
+      summary: Report how a job ended
+      security: [{ companion: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ok]
+              properties:
+                ok: { type: boolean }
+                output: { type: string }
+                error: { type: string }
+                ca_cert: { type: string, description: PEM CA certificate of the LDAPS listener (provision, join). }
+      responses:
+        "204": { description: Recorded }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /dc/heartbeat:
+    post:
+      tags: [companion]
+      operationId: companionHeartbeat
+      summary: Report the controller's health
+      security: [{ companion: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ControllerHealth" }
+      responses:
+        "204": { description: Recorded }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
       type: apiKey
       in: cookie
       name: libreds_session
+    companion:
+      type: http
+      scheme: bearer
+      description: Secret returned by /dc/enroll.
 
   parameters:
+    ControllerID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     AccountID:
       name: id
       in: path
@@ -581,6 +796,73 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    Controller:
+      type: object
+      required: [id, role, hostname, address, status, facts, health, has_ca_cert, jobs]
+      properties:
+        id: { type: string, format: uuid }
+        role: { type: string, enum: [primary, replica] }
+        hostname: { type: string }
+        address: { type: string }
+        status: { type: string, enum: [planned, enrolled, installing, active, failed] }
+        error: { type: string }
+        enrolled_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        enroll_expires_at: { type: string, format: date-time, description: Set while an enrollment token is valid. }
+        facts: { $ref: "#/components/schemas/ControllerFacts" }
+        health: { $ref: "#/components/schemas/ControllerHealth" }
+        has_ca_cert: { type: boolean }
+        jobs:
+          type: array
+          description: The 10 most recent jobs, newest first.
+          items:
+            type: object
+            required: [id, kind, status, output, created_at]
+            properties:
+              id: { type: integer, format: int64 }
+              kind: { type: string }
+              status: { type: string, enum: [pending, running, done, failed] }
+              output: { type: string }
+              error: { type: string }
+              created_at: { type: string, format: date-time }
+              started_at: { type: string, format: date-time }
+              finished_at: { type: string, format: date-time }
+    ControllerFacts:
+      type: object
+      properties:
+        os: { type: string }
+        kernel: { type: string }
+        arch: { type: string }
+        samba_version: { type: string }
+        addresses: { type: array, items: { type: string } }
+        companion_version: { type: string }
+        provisioned: { type: string, description: Realm of an existing Samba AD configuration. }
+    ControllerHealth:
+      type: object
+      properties:
+        checked_at: { type: string, format: date-time }
+        samba_running: { type: boolean }
+        samba_version: { type: string }
+        fsmo: { type: array, items: { type: string } }
+        replication:
+          type: array
+          items:
+            type: object
+            properties:
+              partner: { type: string }
+              naming_context: { type: string }
+              ok: { type: boolean }
+              last_success: { type: string, format: date-time }
+              failures: { type: integer }
+              error: { type: string }
+        sysvol:
+          type: object
+          properties:
+            role: { type: string, enum: [source, target] }
+            last_sync: { type: string, format: date-time }
+            ok: { type: boolean }
+            error: { type: string }
+        errors: { type: array, items: { type: string } }
     Error:
       type: object
       required: [code, message]

@@ -16,6 +16,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -50,9 +51,10 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	queue := tasks.New(pool, log)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
-		Queue: tasks.New(pool, log), Log: log, Version: "test",
+		DC: dc.NewService(pool, box, queue), Queue: queue, Log: log, Version: "test",
 	})
 	if err != nil {
 		t.Fatal(err)

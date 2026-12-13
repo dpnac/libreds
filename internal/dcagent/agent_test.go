@@ -1,0 +1,355 @@
+package dcagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/dpnac/libreds/internal/dcproto"
+)
+
+// fakeRunner records commands and simulates samba-tool's effects.
+type fakeRunner struct {
+	t     *testing.T
+	paths Paths
+	mu    sync.Mutex
+	calls []string
+	envs  [][]string
+	fail  map[string]string // command prefix → error output
+	realm string
+}
+
+func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	line := name + " " + strings.Join(args, " ")
+	f.calls = append(f.calls, line)
+	f.envs = append(f.envs, env)
+	for prefix, out := range f.fail {
+		if strings.HasPrefix(line, prefix) {
+			return out, errors.New("exit status 1")
+		}
+	}
+	switch {
+	case strings.HasPrefix(line, "samba-tool domain provision"), strings.HasPrefix(line, "samba-tool domain join"):
+		priv := f.paths.SambaPriv
+		must(f.t, os.MkdirAll(filepath.Join(priv, "tls"), 0o755))
+		must(f.t, os.WriteFile(filepath.Join(priv, "sam.ldb"), nil, 0o600))
+		must(f.t, os.WriteFile(filepath.Join(priv, "krb5.conf"), []byte("[libdefaults]\n\tdefault_realm = "+f.realm+"\n"), 0o644))
+		must(f.t, os.WriteFile(f.paths.SambaConf, []byte("[global]\n\trealm = "+f.realm+"\n"), 0o644))
+		must(f.t, os.WriteFile(filepath.Join(priv, "tls", "ca.pem"), []byte("-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----\n"), 0o644))
+		return "WARNING: Using passwords on command line is insecure.\nprovisioned", nil
+	case line == "systemctl is-active samba-ad-dc":
+		return "active\n", nil
+	case line == "samba --version":
+		return "Version 4.22.4-Debian\n", nil
+	case line == "samba-tool fsmo show":
+		return "SchemaMasterRole owner: CN=NTDS Settings,CN=DC1,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=entreprise,DC=lan\n" +
+			"PdcEmulationMasterRole owner: CN=NTDS Settings,CN=DC1,CN=Servers,CN=Default-First-Site-Name,CN=Sites,CN=Configuration,DC=entreprise,DC=lan\n", nil
+	case line == "samba-tool drs showrepl --json":
+		return `WARNING: x
+{"repsFrom": [
+ {"NC dn": "DC=entreprise,DC=lan", "DSA": "Default-First-Site-Name\\DC2", "last attempt message": "was successful", "consecutive failures": 0, "last success": "Sat Dec  6 05:46:40 2025 UTC", "is deleted": false},
+ {"NC dn": "CN=Configuration,DC=entreprise,DC=lan", "DSA": "Default-First-Site-Name\\DC2", "last attempt message": "WERR_BADFILE", "consecutive failures": 3, "last success": "NTTIME(0)", "is deleted": false}
+]}`, nil
+	case strings.HasPrefix(line, "rsync "):
+		return ">f+++++++++ entreprise.lan/Policies/gpt.ini\n", nil
+	}
+	return "", nil
+}
+
+func (f *fakeRunner) has(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// testAgent returns an agent on a temporary root, with an LDAPS stand-in
+// listening on 127.0.0.1.
+func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
+	t.Helper()
+	root := t.TempDir()
+	p := Paths{
+		StateDir: filepath.Join(root, "etc/libreds-dc"), SambaConf: filepath.Join(root, "etc/samba/smb.conf"),
+		SambaPriv: filepath.Join(root, "var/lib/samba/private"), Sysvol: filepath.Join(root, "var/lib/samba/sysvol"),
+		Krb5Conf: filepath.Join(root, "etc/krb5.conf"), ResolvConf: filepath.Join(root, "etc/resolv.conf"),
+		Hosts: filepath.Join(root, "etc/hosts"), ChronyConfD: filepath.Join(root, "etc/chrony/conf.d"),
+		NTPSignd: filepath.Join(root, "var/lib/samba/ntp_signd"),
+	}
+	must(t, os.MkdirAll(filepath.Join(root, "etc/samba"), 0o755))
+	must(t, os.WriteFile(p.Hosts, []byte("127.0.0.1\tlocalhost\n127.0.1.1\t"+hostname+".entreprise.lan "+hostname+"\n"), 0o644))
+	must(t, os.WriteFile(p.ResolvConf, []byte("nameserver 192.0.2.53\n"), 0o644))
+	must(t, os.WriteFile(p.SambaConf, []byte("[global]\n\tworkgroup = WORKGROUP\n"), 0o644))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{}}
+	a := &Agent{
+		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port,
+	}
+	return a, f
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	must(t, err)
+	return string(b)
+}
+
+func TestProvision(t *testing.T) {
+	a, f := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	ctx := context.Background()
+	payload, _ := json.Marshal(dcproto.ProvisionPayload{
+		Realm: "ENTREPRISE.LAN", Domain: "ENTREPRISE", DNSDomain: "entreprise.lan",
+		Hostname: "dc1", Address: "127.0.0.1", AdminPassword: "S3cret-Admin-Pass",
+	})
+	res := a.runJob(ctx, dcproto.Job{ID: 1, Kind: dcproto.JobProvision, Payload: payload})
+	if !res.OK || !strings.Contains(res.CACert, "BEGIN CERTIFICATE") {
+		t.Fatalf("result = %+v", res)
+	}
+	if strings.Contains(res.Output, "S3cret-Admin-Pass") || !strings.Contains(res.Output, "--adminpass=********") {
+		t.Fatalf("password not redacted:\n%s", res.Output)
+	}
+	for _, want := range []string{
+		"systemctl disable --now smbd nmbd winbind",
+		"samba-tool domain provision --realm=ENTREPRISE.LAN --domain=ENTREPRISE --server-role=dc",
+		"systemctl unmask samba-ad-dc", "systemctl restart samba-ad-dc", "systemctl restart chrony",
+	} {
+		if !f.has(want) {
+			t.Errorf("missing command %q in %v", want, f.calls)
+		}
+	}
+	if !f.has("samba-tool domain provision") || !strings.Contains(strings.Join(f.calls, "\n"), "--option=dns forwarder = 192.0.2.53") {
+		t.Errorf("forwarder not set: %v", f.calls)
+	}
+	hosts := read(t, a.Paths.Hosts)
+	if strings.Contains(hosts, "127.0.1.1") || !strings.Contains(hosts, "127.0.0.1\tdc1.entreprise.lan dc1 # libreds-dc") {
+		t.Errorf("hosts =\n%s", hosts)
+	}
+	if r := read(t, a.Paths.ResolvConf); !strings.Contains(r, "nameserver 127.0.0.1") || !strings.Contains(r, "search entreprise.lan") {
+		t.Errorf("resolv.conf =\n%s", r)
+	}
+	if !strings.Contains(read(t, a.Paths.Krb5Conf), "ENTREPRISE.LAN") {
+		t.Error("krb5.conf not installed")
+	}
+	backups, _ := filepath.Glob(a.Paths.SambaConf + ".libreds-*")
+	if len(backups) != 1 {
+		t.Errorf("smb.conf backup = %v", backups)
+	}
+
+	// Rerun: same realm, resumed without provisioning again.
+	f.calls = nil
+	if res := a.runJob(ctx, dcproto.Job{ID: 2, Kind: dcproto.JobProvision, Payload: payload}); !res.OK || f.has("samba-tool domain provision") {
+		t.Fatalf("rerun = %+v, calls %v", res, f.calls)
+	}
+	// Another realm: refused.
+	other, _ := json.Marshal(dcproto.ProvisionPayload{Realm: "AUTRE.LAN", Hostname: "dc1", Address: "127.0.0.1"})
+	if res := a.runJob(ctx, dcproto.Job{ID: 3, Kind: dcproto.JobProvision, Payload: other}); res.OK || !strings.Contains(res.Error, "ENTREPRISE.LAN") {
+		t.Fatalf("other realm = %+v", res)
+	}
+
+	h := a.Health(ctx)
+	if !h.SambaRunning || len(h.FSMO) != 2 || h.FSMO[0] != "SchemaMaster" || h.SambaVersion != "4.22.4-Debian" {
+		t.Fatalf("health = %+v", h)
+	}
+	if len(h.Replication) != 2 || !h.Replication[0].OK || h.Replication[0].Partner != "DC2" || h.Replication[0].LastSuccess == nil ||
+		h.Replication[1].OK || h.Replication[1].Error != "WERR_BADFILE" {
+		t.Fatalf("replication = %+v", h.Replication)
+	}
+}
+
+func TestProvisionChecks(t *testing.T) {
+	a, f := testAgent(t, "srv-autre", "ENTREPRISE.LAN")
+	payload, _ := json.Marshal(dcproto.ProvisionPayload{Realm: "ENTREPRISE.LAN", Hostname: "dc1", Address: "127.0.0.1"})
+	res := a.runJob(context.Background(), dcproto.Job{Kind: dcproto.JobProvision, Payload: payload})
+	if res.OK || !strings.Contains(res.Error, `"srv-autre"`) || len(f.calls) != 0 {
+		t.Fatalf("wrong host = %+v, calls %v", res, f.calls)
+	}
+
+	a, f = testAgent(t, "dc1", "ENTREPRISE.LAN")
+	f.fail["samba-tool domain provision"] = "ERROR: provision failed: S3cret-Admin-Pass rejected"
+	payload, _ = json.Marshal(dcproto.ProvisionPayload{Realm: "ENTREPRISE.LAN", Hostname: "dc1", Address: "127.0.0.1", AdminPassword: "S3cret-Admin-Pass"})
+	res = a.runJob(context.Background(), dcproto.Job{Kind: dcproto.JobProvision, Payload: payload})
+	if res.OK || strings.Contains(res.Output+res.Error, "S3cret-Admin-Pass") || !strings.Contains(res.Output, "ÉCHEC") {
+		t.Fatalf("failure = %+v", res)
+	}
+	if res := a.runJob(context.Background(), dcproto.Job{Kind: "unknown"}); res.OK {
+		t.Fatal("unknown job kind accepted")
+	}
+}
+
+func TestJoinAndSysvol(t *testing.T) {
+	a, f := testAgent(t, "dc2", "ENTREPRISE.LAN")
+	ctx := context.Background()
+	payload, _ := json.Marshal(dcproto.JoinPayload{
+		Realm: "ENTREPRISE.LAN", Domain: "ENTREPRISE", DNSDomain: "entreprise.lan",
+		Hostname: "dc2", Address: "127.0.0.1", PrimaryHostname: "dc1", PrimaryAddress: "10.0.0.10",
+		User: "libreds-svc", Password: "Svc-Passw0rd-xyz",
+	})
+	res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobJoin, Payload: payload})
+	if !res.OK {
+		t.Fatalf("join = %+v", res)
+	}
+	var joinEnv []string
+	for i, c := range f.calls {
+		if strings.HasPrefix(c, "samba-tool domain join entreprise.lan DC --server=dc1.entreprise.lan -U ENTREPRISE\\libreds-svc") {
+			joinEnv = f.envs[i]
+		}
+		if strings.Contains(c, "Svc-Passw0rd-xyz") {
+			t.Fatalf("password on the command line: %s", c)
+		}
+	}
+	if len(joinEnv) != 1 || joinEnv[0] != "PASSWD=Svc-Passw0rd-xyz" {
+		t.Fatalf("join env = %v (calls %v)", joinEnv, f.calls)
+	}
+	hosts := read(t, a.Paths.Hosts)
+	if !strings.Contains(hosts, "10.0.0.10\tdc1.entreprise.lan dc1") || !strings.Contains(hosts, "127.0.0.1\tdc2.entreprise.lan dc2") {
+		t.Errorf("hosts =\n%s", hosts)
+	}
+	if r := read(t, a.Paths.ResolvConf); !strings.Contains(r, "nameserver 127.0.0.1\nnameserver 10.0.0.10") {
+		t.Errorf("resolv.conf =\n%s", r)
+	}
+
+	// Replica side of SYSVOL.
+	a.state = State{URL: "https://libreds.entreprise.lan"}
+	tp, _ := json.Marshal(dcproto.SysvolTargetPayload{PrimaryAddress: "10.0.0.10", Secret: "rsync-secret", IntervalSeconds: 300})
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolTarget, Payload: tp}); !res.OK {
+		t.Fatalf("sysvol target = %+v", res)
+	}
+	if !f.has("rsync -rlt --delete-after") || !f.has("samba-tool ntacl sysvolreset") {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	if fi, err := os.Stat(a.rsyncPasswordFile()); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("password file: %v %v", fi, err)
+	}
+	if st := a.getSysvol(); st == nil || !st.OK || st.LastSync == nil || st.Role != "target" {
+		t.Fatalf("sysvol status = %+v", st)
+	}
+	var saved State
+	must(t, json.Unmarshal([]byte(read(t, a.statePath())), &saved))
+	if saved.Sysvol == nil || saved.Sysvol.PrimaryAddress != "10.0.0.10" {
+		t.Fatalf("state = %+v", saved)
+	}
+
+	// Primary side.
+	sp, _ := json.Marshal(dcproto.SysvolSourcePayload{Replicas: []string{"10.0.0.11"}, Secret: "rsync-secret"})
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolSource, Payload: sp}); !res.OK || strings.Contains(res.Output, "rsync-secret") {
+		t.Fatalf("sysvol source = %+v", res)
+	}
+	conf := read(t, filepath.Join(a.Paths.StateDir, "rsyncd.conf"))
+	if !strings.Contains(conf, "hosts allow = 10.0.0.11") || !strings.Contains(conf, "read only = yes") {
+		t.Fatalf("rsyncd.conf =\n%s", conf)
+	}
+	if read(t, filepath.Join(a.Paths.StateDir, "rsyncd.secrets")) != "libreds-sysvol:rsync-secret\n" {
+		t.Fatal("rsyncd.secrets")
+	}
+	bad, _ := json.Marshal(dcproto.SysvolSourcePayload{Replicas: []string{"10.0.0.11 ; rm"}, Secret: "x"})
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolSource, Payload: bad}); res.OK {
+		t.Fatal("bad replica address accepted")
+	}
+}
+
+// TestEnrollAndPoll runs the companion against a stand-in server.
+func TestEnrollAndPoll(t *testing.T) {
+	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	var mu sync.Mutex
+	var results []dcproto.JobResult
+	var heartbeats int
+	served := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		auth := r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/api/v1/dc/enroll":
+			var req dcproto.EnrollRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.Token != "tok" {
+				w.WriteHeader(403)
+				_, _ = w.Write([]byte(`{"error":{"code":"invalid_token","message":"x"}}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(dcproto.EnrollResponse{ControllerID: "id1", Role: "primary", Secret: "s3"})
+		case "/api/v1/dc/poll":
+			if auth != "Bearer s3" {
+				w.WriteHeader(401)
+				return
+			}
+			if served {
+				w.WriteHeader(204)
+				return
+			}
+			served = true
+			_ = json.NewEncoder(w).Encode(dcproto.Job{ID: 7, Kind: "unknown", Payload: json.RawMessage(`{}`)})
+		case "/api/v1/dc/jobs/7/result":
+			var res dcproto.JobResult
+			_ = json.NewDecoder(r.Body).Decode(&res)
+			results = append(results, res)
+			w.WriteHeader(204)
+		case "/api/v1/dc/heartbeat":
+			heartbeats++
+			w.WriteHeader(204)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	if _, err := a.Enroll(ctx, srv.URL, "bad", ""); err == nil || !strings.Contains(err.Error(), "jeton") {
+		t.Fatalf("bad token = %v", err)
+	}
+	resp, err := a.Enroll(ctx, srv.URL, "tok", "")
+	if err != nil || resp.Secret != "s3" {
+		t.Fatalf("enroll = %+v, %v", resp, err)
+	}
+	if fi, err := os.Stat(a.statePath()); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", fi, err)
+	}
+	b := New(a.Paths, "test", a.Log)
+	b.runner, b.hostname = a.runner, a.hostname
+	must(t, b.LoadState())
+	if b.state.Secret != "s3" {
+		t.Fatalf("loaded state = %+v", b.state)
+	}
+	must(t, b.pollOnce(ctx))
+	must(t, b.pollOnce(ctx))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(results) != 1 || results[0].OK || !strings.Contains(results[0].Error, "inconnu") || heartbeats != 1 {
+		t.Fatalf("results = %+v, heartbeats = %d", results, heartbeats)
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/tasks"
 )
@@ -35,6 +36,7 @@ type Options struct {
 	Config  config.Config
 	Pool    *pgxpool.Pool
 	Auth    *auth.Service
+	DC      *dc.Service
 	Queue   *tasks.Queue
 	Log     *slog.Logger
 	Version string
@@ -48,6 +50,7 @@ type Server struct {
 	cfg      config.Config
 	pool     *pgxpool.Pool
 	auth     *auth.Service
+	dc       *dc.Service
 	queue    *tasks.Queue
 	log      *slog.Logger
 	version  string
@@ -61,7 +64,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, queue: o.Queue, log: o.Log,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, queue: o.Queue, log: o.Log,
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
@@ -103,9 +106,10 @@ func parsePrefix(s string) (netip.Prefix, error) {
 type access int
 
 const (
-	public  access = iota // anyone
-	partial               // a session at a stage listed in route.stages
-	full                  // a fully signed-in session, plus route.perm if set
+	public     access = iota // anyone
+	partial                  // a session at a stage listed in route.stages
+	full                     // a fully signed-in session, plus route.perm if set
+	controller               // a libreds-dc companion (bearer secret)
 )
 
 type route struct {
@@ -148,6 +152,16 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/admins", access: full, perm: rbac.AdminsWrite, handler: s.createAdmin},
 		{method: "GET", path: "/admins/{id}", access: full, perm: rbac.AdminsRead, handler: s.getAdmin},
 		{method: "PATCH", path: "/admins/{id}", access: full, perm: rbac.AdminsWrite, handler: s.updateAdmin},
+		{method: "GET", path: "/controllers", access: full, perm: rbac.SystemRead, handler: s.listControllers},
+		{method: "POST", path: "/controllers/{id}/enrollment", access: full, perm: rbac.SettingsWrite, handler: s.controllerEnrollment},
+		{method: "POST", path: "/controllers/{id}/install", access: full, perm: rbac.SettingsWrite, handler: s.installController},
+		{method: "POST", path: "/directory/admin-password", access: full, perm: rbac.SettingsWrite, handler: s.revealAdminPassword},
+
+		{method: "POST", path: "/dc/enroll", access: public, limited: true, handler: s.dcEnroll},
+		{method: "POST", path: "/dc/poll", access: controller, handler: s.dcPoll},
+		{method: "POST", path: "/dc/jobs/{id}/result", access: controller, handler: s.dcJobResult},
+		{method: "POST", path: "/dc/heartbeat", access: controller, handler: s.dcHeartbeat},
+
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},
 		{method: "POST", path: "/admins/{id}/reset-mfa", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminMFA},
@@ -180,7 +194,14 @@ func (s *Server) wrap(rt route) http.Handler {
 			return
 		}
 		ctx := r.Context()
-		if rt.access != public {
+		if rt.access == controller {
+			cctx, err := s.authenticateController(r)
+			if err != nil {
+				writeError(w, r, s.log, err)
+				return
+			}
+			ctx = cctx
+		} else if rt.access != public {
 			p, err := s.authenticate(r)
 			if err != nil {
 				clearSessionCookie(w, s.cfg.SecureCookies())

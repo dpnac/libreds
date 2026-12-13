@@ -25,6 +25,8 @@ const (
 	AdminsWrite Permission = "admins.write"
 	RolesRead   Permission = "roles.read"
 	RolesAssign Permission = "roles.assign"
+	// SettingsWrite covers instance settings and the domain controllers.
+	SettingsWrite Permission = "settings.write"
 )
 
 // All grants every permission.

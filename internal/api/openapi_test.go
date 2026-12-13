@@ -54,6 +54,10 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		if isPublic != (rt.access == public) {
 			t.Errorf("%s: public in spec = %v, in router = %v", key, isPublic, rt.access == public)
 		}
+		isCompanion := op.Security != nil && len(*op.Security) == 1 && (*op.Security)[0]["companion"] != nil
+		if isCompanion != (rt.access == controller) {
+			t.Errorf("%s: companion security in spec = %v, in router = %v", key, isCompanion, rt.access == controller)
+		}
 		if op.Permission != string(rt.perm) {
 			t.Errorf("%s: x-permission %q, router requires %q", key, op.Permission, rt.perm)
 		}

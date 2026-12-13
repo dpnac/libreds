@@ -1,0 +1,169 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/dcproto"
+)
+
+// dcError maps controller errors to API errors.
+func dcError(err error) error {
+	switch {
+	case errors.Is(err, dc.ErrNotFound):
+		return errNotFound
+	case errors.Is(err, dc.ErrInvalidToken):
+		return errorf(http.StatusForbidden, "invalid_token", "invalid or expired enrollment token")
+	case errors.Is(err, dc.ErrHostnameMismatch):
+		return errorf(http.StatusConflict, "hostname_mismatch", "this host is not the controller the token was issued for")
+	case errors.Is(err, dc.ErrState):
+		return errorf(http.StatusConflict, "invalid_state", "not allowed in the controller's current state")
+	case errors.Is(err, dc.ErrPrimaryNotReady):
+		return errorf(http.StatusConflict, "primary_not_ready", "install the primary controller first")
+	case errors.Is(err, dc.ErrNotReady):
+		return errorf(http.StatusConflict, "directory_not_ready", "the directory is not installed yet")
+	case errors.Is(err, dc.ErrNoAdminPassword):
+		return errorf(http.StatusGone, "already_shown", "the Administrator password was already shown")
+	case errors.Is(err, dc.ErrAlreadyInstalled):
+		return errorf(http.StatusConflict, "already_installed", "a domain is already installed")
+	case errors.Is(err, dc.ErrUnauthorized):
+		return errUnauthorized
+	}
+	return err
+}
+
+type controllersResponse struct {
+	Controllers []dc.Controller `json:"controllers"`
+	// AdminPasswordAvailable: the Administrator password can still be
+	// shown (once).
+	AdminPasswordAvailable bool `json:"admin_password_available"`
+}
+
+func (s *Server) listControllers(w http.ResponseWriter, r *http.Request) error {
+	cs, err := s.dc.List(r.Context())
+	if err != nil {
+		return err
+	}
+	avail, err := s.dc.AdminPasswordAvailable(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, controllersResponse{Controllers: cs, AdminPasswordAvailable: avail})
+	return nil
+}
+
+func (s *Server) controllerEnrollment(w http.ResponseWriter, r *http.Request) error {
+	tok, exp, err := s.dc.CreateEnrollToken(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dcError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_at": exp, "url": s.cfg.HTTP.PublicURL})
+	return nil
+}
+
+func (s *Server) installController(w http.ResponseWriter, r *http.Request) error {
+	if err := s.dc.Install(r.Context(), r.PathValue("id")); err != nil {
+		return dcError(err)
+	}
+	c, err := s.dc.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dcError(err)
+	}
+	writeJSON(w, http.StatusAccepted, c)
+	return nil
+}
+
+func (s *Server) revealAdminPassword(w http.ResponseWriter, r *http.Request) error {
+	pw, err := s.dc.TakeAdminPassword(r.Context())
+	if err != nil {
+		return dcError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"user": "Administrator", "password": pw})
+	return nil
+}
+
+// Companion endpoints.
+
+type controllerKey struct{}
+
+func controllerFrom(ctx context.Context) dc.Controller {
+	c, _ := ctx.Value(controllerKey{}).(dc.Controller)
+	return c
+}
+
+// authenticateController resolves the companion's bearer secret.
+func (s *Server) authenticateController(r *http.Request) (context.Context, error) {
+	h := r.Header.Get("Authorization")
+	secret, ok := strings.CutPrefix(h, "Bearer ")
+	if !ok || secret == "" {
+		return nil, errUnauthorized
+	}
+	c, err := s.dc.Authenticate(r.Context(), secret)
+	if err != nil {
+		return nil, dcError(err)
+	}
+	ctx := context.WithValue(r.Context(), controllerKey{}, c)
+	return dc.CompanionContext(ctx, c.Hostname), nil
+}
+
+func (s *Server) dcEnroll(w http.ResponseWriter, r *http.Request) error {
+	var req dcproto.EnrollRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	resp, err := s.dc.Enroll(r.Context(), req)
+	if err != nil {
+		return dcError(err)
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+func (s *Server) dcPoll(w http.ResponseWriter, r *http.Request) error {
+	job, err := s.dc.Poll(r.Context(), controllerFrom(r.Context()))
+	if err != nil {
+		return err
+	}
+	if job == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	writeJSON(w, http.StatusOK, job)
+	return nil
+}
+
+func (s *Server) dcJobResult(w http.ResponseWriter, r *http.Request) error {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return errNotFound
+	}
+	var res dcproto.JobResult
+	if err := decodeJSON(r, &res); err != nil {
+		return err
+	}
+	if err := s.dc.Result(r.Context(), controllerFrom(r.Context()), id, res); err != nil {
+		return dcError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) dcHeartbeat(w http.ResponseWriter, r *http.Request) error {
+	var h dcproto.Health
+	if err := decodeJSON(r, &h); err != nil {
+		return err
+	}
+	if h.CheckedAt.After(time.Now().Add(5 * time.Minute)) {
+		h.CheckedAt = time.Now()
+	}
+	if err := s.dc.Heartbeat(r.Context(), controllerFrom(r.Context()), h); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

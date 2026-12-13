@@ -1,0 +1,19 @@
+[Unit]
+Description=LibreDS domain controller companion (provision, join, SYSVOL, health)
+Documentation=https://libreds.dpnac.fr
+After=network-online.target samba-ad-dc.service
+Wants=network-online.target
+# Enroll first: sudo libreds-dc enroll --url URL --token TOKEN
+ConditionPathExists=/etc/libreds-dc/state.json
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/libreds-dc run
+Restart=on-failure
+RestartSec=10
+# Runs samba-tool and systemctl: root is required.
+User=root
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
