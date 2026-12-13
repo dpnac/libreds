@@ -558,12 +558,13 @@ func jobAD(controllerID, kind string) []byte { return []byte("dc_job:" + control
 
 // enqueueJob seals and queues a job for a controller.
 // queueBind limits an active controller's Samba to its declared address,
-// once (retried hourly while it fails).
+// once (retried hourly while it fails). A job that succeeded does not hold
+// back a new one: samba_bound is reset when the binding must be redone.
 func (s *Service) queueBind(ctx context.Context, tx pgx.Tx, c Controller) error {
 	var busy bool
 	if err := tx.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2
-    AND (status IN ('pending', 'running') OR created_at > now() - interval '1 hour'))`,
+    AND (status IN ('pending', 'running') OR (status = 'failed' AND created_at > now() - interval '1 hour')))`,
 		c.ID, dcproto.JobBindAddress).Scan(&busy); err != nil {
 		return fmt.Errorf("find bind job: %w", err)
 	}
