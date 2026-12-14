@@ -2,8 +2,8 @@
 
 LibreDS (open source Directory Services) est une console moderne, façon Microsoft Entra ID,
 qui **pilote des briques existantes** sans réimplémenter leurs protocoles :
-Samba AD DC (annuaire, Kerberos, DNS, GPO), Ory Hydra (OIDC / OAuth 2.0), step-ca (PKI),
-SSSD / realmd (postes Linux).
+Samba AD DC (annuaire, Kerberos, DNS, GPO), Ory Hydra (OIDC / OAuth 2.0), step-ca (PKI, autorité SSH),
+FreeRADIUS (Wi-Fi / VPN 802.1X), SSSD / realmd (postes Linux).
 Le réseau entre sites et postes (VPN, overlay) n'est pas géré par LibreDS.
 
 Maquette interactive de référence (toutes les pages et parcours) :
@@ -31,10 +31,11 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
 | `cmd/libreds-dc` | Go | Compagnon des contrôleurs : santé, réplication, synchro SYSVOL |
 | PostgreSQL | — | État LibreDS + **file de tâches** (pas de NATS : moins de dépendances) |
 | Ory Hydra | reconditionné en `libreds-hydra` | Serveur OIDC/OAuth 2.0 ; LibreDS fournit login + consent + MFA |
-| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes |
+| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats SSH |
+| FreeRADIUS | Recommends | RADIUS / 802.1X (PEAP-MSCHAPv2 contre l'AD, EAP-TLS avec les certificats machines) |
 
 Connecteurs derrière des interfaces Go (`UserProvider`, `GroupProvider`, `DNSProvider`,
-`DeviceProvider`, `SSOProvider`, `PKIProvider`) pour rester interchangeables.
+`DeviceProvider`, `SSOProvider`, `PKIProvider`, `ProvisioningTarget`) pour rester interchangeables.
 
 Accès Samba AD : LDAPS (go-ldap) + `samba-tool` pour ce que LDAP ne couvre pas
 (provision, join, GPO, DNS si besoin). Règles sudo stockées en objets `sudoRole` (schéma sudo),
@@ -68,16 +69,34 @@ sauvegardes testées · API & webhooks signés · personnalisation de la page de
 self-service (mot de passe, mot de passe oublié par e-mail, TOTP, passkeys, sessions, élévation) ·
 recherche Ctrl+K.
 
+Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
+
+1. **Provisionnement SCIM** : SCIM 2.0 sortant vers les applications (création, mise à jour,
+   désactivation, groupes ; mappage d'attributs, essai à blanc, journal par application) et
+   entrant depuis le SIRH (CSV ou API SCIM) ; départ en un clic propagé aux applications.
+2. **RADIUS / 802.1X** : FreeRADIUS piloté par LibreDS sur les contrôleurs ; clients RADIUS
+   (bornes, commutateurs, VPN) avec secret partagé chiffré, accès par groupe, attribution de VLAN,
+   PEAP-MSCHAPv2 contre l'AD puis EAP-TLS avec les certificats machines ; journal des authentifications.
+3. **Autorité SSH** : certificats SSH courts (utilisateurs après connexion SSO ou `libreds-cli ssh`,
+   hôtes signés à l'enrôlement) via step-ca ; principaux dérivés des groupes, cohérents avec HBAC et sudo ;
+   fin des `authorized_keys` à distribuer.
+4. **Cycle de vie et gouvernance** : arrivées, mutations et départs planifiés (dates de début et de fin,
+   actions automatiques), revues d'accès périodiques par les propriétaires de groupes (rappels e-mail,
+   retrait des accès non confirmés), demandes d'accès en libre-service avec approbation.
+
 ## Découpage proposé
 
 1. **Socle** : squelette Go, config, PostgreSQL + migrations, file de tâches, audit, auth admin
    (mot de passe + TOTP), RBAC, OpenAPI, console vide, packaging + CI de release.
 2. **Annuaire** : connecteur Samba AD (users, groupes, OU, DN, mots de passe), assistant d'init
    (provision DC1, join DC2, SYSVOL), DNS.
-3. **SSO** : Hydra (login/consent dans LibreDS), clients OIDC, comptes de service, self-service.
-4. **Appareils** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats.
+3. **SSO** : Hydra (login/consent dans LibreDS), clients OIDC, comptes de service, self-service,
+   puis provisionnement SCIM (module 1).
+4. **Appareils et accès** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats,
+   autorité SSH (module 3), RADIUS / 802.1X (module 2).
 5. **Sécurité avancée** : accès conditionnel, élévation temporaire, LAPS, passkeys, journal des connexions.
-6. **Exploitation** : supervision, sauvegardes, webhooks, mises à jour depuis la console.
+6. **Gouvernance** : cycle de vie, revues d'accès, demandes d'accès (module 4).
+7. **Exploitation** : supervision, sauvegardes, webhooks, mises à jour depuis la console.
 
 ## Conventions
 
