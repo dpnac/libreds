@@ -83,6 +83,16 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 4. **Cycle de vie et gouvernance** : arrivées, mutations et départs planifiés (dates de début et de fin,
    actions automatiques), revues d'accès périodiques par les propriétaires de groupes (rappels e-mail,
    retrait des accès non confirmés), demandes d'accès en libre-service avec approbation.
+5. **Corbeille de l'annuaire** : objets supprimés (utilisateurs, groupes, OU) restaurables 180 jours
+   avec leurs attributs et appartenances (corbeille AD de Samba).
+6. **Passe d'accès temporaire** : code à usage unique et durée limitée (1 à 8 h), créé par un
+   administrateur ou le cycle de vie, pour enregistrer une passkey ou la MFA sans mot de passe.
+7. **Sites et topologie** : sites AD, sous-réseaux, liens de réplication entre contrôleurs (état,
+   dernière réplication, erreurs, forcer une réplication), état de SYSVOL.
+8. **Score de sécurité** : comptes inactifs ou sans MFA, appareils non conformes, comptes à privilèges,
+   contrôleur unique… chaque point avec son impact et un lien vers la correction.
+9. **Conformité RGPD / NIS2** : journal d'audit infalsifiable (chaîne d'empreintes vérifiable),
+   durées de conservation par journal, demandes des personnes (export, effacement) avec échéance.
 
 ## Découpage proposé
 
@@ -94,9 +104,11 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
    puis provisionnement SCIM (module 1).
 4. **Appareils et accès** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats,
    autorité SSH (module 3), RADIUS / 802.1X (module 2).
-5. **Sécurité avancée** : accès conditionnel, élévation temporaire, LAPS, passkeys, journal des connexions.
-6. **Gouvernance** : cycle de vie, revues d'accès, demandes d'accès (module 4).
-7. **Exploitation** : supervision, sauvegardes, webhooks, mises à jour depuis la console.
+5. **Sécurité avancée** : accès conditionnel, élévation temporaire, LAPS, passkeys, journal des connexions,
+   passe d'accès temporaire (module 6), score de sécurité (module 8).
+6. **Gouvernance** : cycle de vie, revues d'accès, demandes d'accès (module 4), conformité RGPD / NIS2 (module 9).
+7. **Exploitation** : supervision, sites et topologie (module 7), corbeille (module 5), sauvegardes, webhooks,
+   mises à jour depuis la console.
 
 ## Conventions
 
