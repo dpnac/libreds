@@ -140,10 +140,6 @@ func (s *Service) accountKey(ctx context.Context, st Settings) (*ecdsa.PrivateKe
 // obtain runs an ACME order for hostname, validated over DNS-01. It
 // returns the chain and the key (PEM) and the expiry.
 func (s *Service) obtain(ctx context.Context, st Settings, hostname string) (certPEM, keyPEM []byte, notAfter time.Time, err error) {
-	d, err := s.dnsFor(st)
-	if err != nil {
-		return nil, nil, notAfter, err
-	}
 	key, err := s.accountKey(ctx, st)
 	if err != nil {
 		return nil, nil, notAfter, err
@@ -157,13 +153,13 @@ func (s *Service) obtain(ctx context.Context, st Settings, hostname string) (cer
 	if err != nil {
 		return nil, nil, notAfter, fmt.Errorf("ACME order: %w", err)
 	}
-	var published []string
+	var published []Route
 	defer func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		for _, name := range published {
-			if err := d.DeleteTXT(cctx, name); err != nil {
-				s.log.Warn("challenge record not removed", "name", name, "err", err)
+		for _, r := range published {
+			if err := r.client.DeleteTXT(cctx, r.Zone, r.Target); err != nil {
+				s.log.Warn("challenge record not removed", "name", r.Target, "provider", r.ProviderName, "err", err)
 			}
 		}
 	}()
@@ -184,16 +180,15 @@ func (s *Service) obtain(ctx context.Context, st Settings, hostname string) (cer
 		if err != nil {
 			return nil, nil, notAfter, fmt.Errorf("DNS-01 record: %w", err)
 		}
-		name := "_acme-challenge." + z.Identifier.Value
-		zone, err := d.Zone(ctx, name)
+		r, err := s.Route(ctx, z.Identifier.Value)
 		if err != nil {
-			return nil, nil, notAfter, err //nolint:wrapcheck // the provider's error is explicit.
+			return nil, nil, notAfter, err
 		}
-		if err := d.SetTXT(ctx, name, value); err != nil {
-			return nil, nil, notAfter, fmt.Errorf("publish %s: %w", name, err)
+		if err := r.client.SetTXT(ctx, r.Zone, r.Target, value); err != nil {
+			return nil, nil, notAfter, fmt.Errorf("publish %s (%s): %w", strings.TrimSuffix(r.Target, "."), r.ProviderName, err)
 		}
-		published = append(published, name)
-		if err := s.WaitTXT(ctx, zone, name, value); err != nil {
+		published = append(published, r)
+		if err := s.WaitTXT(ctx, r.Zone, r.Target, value); err != nil {
 			return nil, nil, notAfter, err
 		}
 		if _, err := client.Accept(ctx, chal); err != nil {

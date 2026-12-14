@@ -43,8 +43,10 @@ indique « serveur principal injoignable » quand celui-ci ne répond pas.
 
 Nom public partagé par plusieurs serveurs (page **Points d'entrée**) : LibreDS demande à Let's Encrypt
 un certificat pour un nom public (`portail.entreprise.fr`) avec la validation DNS-01, en publiant
-l'enregistrement TXT `_acme-challenge` par l'API du fournisseur DNS (PowerDNS : URL de l'API, identifiant
-du serveur, clé `X-API-Key`, chiffrée en base). Aucun port 80 à ouvrir, et le même nom peut pointer
+l'enregistrement TXT `_acme-challenge` par l'API du fournisseur DNS qui héberge la zone : PowerDNS,
+RFC 2136 (BIND, Knot… avec une clé TSIG), OVHcloud, Cloudflare ou Gandi, autant de fournisseurs que de
+zones (le plus précis l'emporte), identifiants chiffrés en base. Une zone sans API se délègue par alias
+(`_acme-challenge.portail.entreprise.fr. CNAME` vers un nom d'une zone gérée par API). Aucun port 80 à ouvrir, et le même nom peut pointer
 (A/AAAA) vers le principal et les réplicas : le principal émet et renouvelle le certificat (30 jours
 avant l'échéance), puis le compagnon de chaque contrôleur l'installe dans
 `/var/lib/libreds/tls/public/` où la console le recharge seule. La console présente ce certificat aux

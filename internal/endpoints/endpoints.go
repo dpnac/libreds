@@ -14,9 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/mail"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -63,54 +63,31 @@ var Services = []string{"console", "enroll", "api", "custom"}
 
 // Errors.
 var (
-	ErrNotFound        = errors.New("endpoint not found")
-	ErrExists          = errors.New("this endpoint already exists")
-	ErrInvalidHostname = errors.New("invalid host name")
-	ErrInternalName    = errors.New("an ACME authority cannot validate an internal name")
-	ErrInvalidService  = errors.New("unknown service")
-	ErrNotConfigured   = errors.New("the ACME account and the DNS provider are not configured")
-	ErrInvalidEmail    = errors.New("invalid account e-mail address")
-	ErrInvalidURL      = errors.New("invalid DNS provider API URL")
-	ErrInvalidServerID = errors.New("invalid DNS provider server id")
+	ErrNotFound         = errors.New("endpoint not found")
+	ErrExists           = errors.New("this endpoint already exists")
+	ErrInvalidHostname  = errors.New("invalid host name")
+	ErrInternalName     = errors.New("an ACME authority cannot validate an internal name")
+	ErrInvalidService   = errors.New("unknown service")
+	ErrNotConfigured    = errors.New("the ACME account and a DNS provider must be configured")
+	ErrInvalidEmail     = errors.New("invalid account e-mail address")
+	ErrProviderNotFound = errors.New("DNS provider not found")
 )
 
-// Settings are the ACME account and DNS provider settings (no secret).
+// Settings are the ACME account settings (no secret).
 type Settings struct {
-	Email        string `json:"email"`
-	Staging      bool   `json:"staging"`
-	DNSProvider  string `json:"dns_provider"`
-	DNSAPIURL    string `json:"dns_api_url"`
-	DNSServerID  string `json:"dns_server_id"`
-	DNSAPIKeySet bool   `json:"dns_api_key_set"`
+	Email   string `json:"email"`
+	Staging bool   `json:"staging"`
 	// DirectoryURL is the ACME directory in use.
 	DirectoryURL string `json:"directory_url"`
 	// Generation counts the changes of the certificate set.
 	Generation int64 `json:"generation"`
 
-	apiKey     []byte // sealed
 	accountKey []byte // sealed
-}
-
-// Configured reports whether certificates can be requested.
-func (s Settings) Configured() bool {
-	return s.Email != "" && s.DNSAPIURL != "" && s.DNSAPIKeySet
 }
 
 // AuditView is the settings as recorded in audit.
 func (s Settings) AuditView() map[string]any {
-	return map[string]any{
-		"email": s.Email, "staging": s.Staging, "dns_provider": s.DNSProvider,
-		"dns_api_url": s.DNSAPIURL, "dns_server_id": s.DNSServerID, "dns_api_key_set": s.DNSAPIKeySet,
-	}
-}
-
-// SettingsUpdate changes the settings. A nil DNSAPIKey keeps the stored one.
-type SettingsUpdate struct {
-	Email       string
-	Staging     bool
-	DNSAPIURL   string
-	DNSServerID string
-	DNSAPIKey   *string
+	return map[string]any{"email": s.Email, "staging": s.Staging}
 }
 
 // Endpoint is a public host name and its certificate.
@@ -153,20 +130,20 @@ type Service struct {
 	// (the primary's; the companions fill the others').
 	LocalDir string
 
-	// NewDNS builds the challenge publisher from the settings (tests).
-	NewDNS func(s Settings, apiKey string) ChallengeDNS
+	// Build returns the provider of a kind with its settings (tests).
+	Build func(kind string, values map[string]string) (Provider, error)
+	// LookupCNAME follows the delegation of a challenge name (tests).
+	LookupCNAME func(ctx context.Context, name string) (string, error)
 	// WaitTXT waits until the challenge record is published (tests).
 	WaitTXT func(ctx context.Context, zone, fqdn, value string) error
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool, box *secretbox.Box, queue *tasks.Queue, log *slog.Logger) *Service {
-	s := &Service{pool: pool, box: box, queue: queue, log: log}
-	s.NewDNS = func(st Settings, apiKey string) ChallengeDNS {
-		return &PowerDNS{BaseURL: st.DNSAPIURL, ServerID: st.DNSServerID, APIKey: apiKey}
+	return &Service{
+		pool: pool, box: box, queue: queue, log: log,
+		Build: Build, LookupCNAME: net.DefaultResolver.LookupCNAME, WaitTXT: waitAuthoritative,
 	}
-	s.WaitTXT = waitAuthoritative
-	return s
 }
 
 // Register installs the task handlers and the daily renewal check.
@@ -191,11 +168,8 @@ func (s *Service) Register(q *tasks.Queue) {
 	q.Every(TaskRenew, 12*time.Hour)
 }
 
-// Additional data binding the sealed secrets to their column (not secrets).
-const (
-	adAPIKey     = "acme_settings:dns_api_key" //nolint:gosec // G101: a label, not a credential.
-	adAccountKey = "acme_settings:account_key"
-)
+// Additional data binding the sealed secrets to their row (not secrets).
+const adAccountKey = "acme_settings:account_key"
 
 func keyAD(id string) []byte { return []byte("endpoints:key:" + id) }
 
@@ -211,14 +185,11 @@ func (s *Service) directory(st Settings) string {
 
 func (s *Service) settings(ctx context.Context, q db.Querier) (Settings, error) {
 	var st Settings
-	err := q.QueryRow(ctx, `
-SELECT email, staging, dns_provider, dns_api_url, dns_server_id, dns_api_key, account_key, generation
-FROM acme_settings`).Scan(&st.Email, &st.Staging, &st.DNSProvider, &st.DNSAPIURL, &st.DNSServerID,
-		&st.apiKey, &st.accountKey, &st.Generation)
+	err := q.QueryRow(ctx, `SELECT email, staging, account_key, generation FROM acme_settings`).
+		Scan(&st.Email, &st.Staging, &st.accountKey, &st.Generation)
 	if err != nil {
 		return st, fmt.Errorf("load ACME settings: %w", err)
 	}
-	st.DNSAPIKeySet = len(st.apiKey) > 0
 	st.DirectoryURL = s.directory(st)
 	return st, nil
 }
@@ -228,31 +199,11 @@ func (s *Service) GetSettings(ctx context.Context) (Settings, error) {
 	return s.settings(ctx, s.pool)
 }
 
-// UpdateSettings validates and stores the settings.
-func (s *Service) UpdateSettings(ctx context.Context, u SettingsUpdate) (Settings, error) {
-	u.Email = strings.TrimSpace(u.Email)
-	if a, err := mail.ParseAddress(u.Email); err != nil || a.Address != u.Email || !strings.Contains(u.Email, ".") {
+// UpdateSettings validates and stores the ACME account settings.
+func (s *Service) UpdateSettings(ctx context.Context, email string, staging bool) (Settings, error) {
+	email = strings.TrimSpace(email)
+	if a, err := mail.ParseAddress(email); err != nil || a.Address != email || !strings.Contains(email, ".") {
 		return Settings{}, ErrInvalidEmail
-	}
-	u.DNSAPIURL = strings.TrimRight(strings.TrimSpace(u.DNSAPIURL), "/")
-	if pu, err := url.Parse(u.DNSAPIURL); err != nil || (pu.Scheme != "https" && pu.Scheme != "http") ||
-		pu.Host == "" || pu.User != nil || pu.RawQuery != "" {
-		return Settings{}, ErrInvalidURL
-	}
-	u.DNSServerID = strings.TrimSpace(u.DNSServerID)
-	if u.DNSServerID == "" {
-		u.DNSServerID = "localhost"
-	}
-	if strings.ContainsAny(u.DNSServerID, "/?# ") {
-		return Settings{}, ErrInvalidServerID
-	}
-	var sealed []byte
-	if u.DNSAPIKey != nil && strings.TrimSpace(*u.DNSAPIKey) != "" {
-		b, err := s.box.Seal([]byte(strings.TrimSpace(*u.DNSAPIKey)), []byte(adAPIKey))
-		if err != nil {
-			return Settings{}, fmt.Errorf("seal DNS API key: %w", err)
-		}
-		sealed = b
 	}
 	var out Settings
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -260,55 +211,31 @@ func (s *Service) UpdateSettings(ctx context.Context, u SettingsUpdate) (Setting
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-UPDATE acme_settings SET email = $1, staging = $2, dns_api_url = $3, dns_server_id = $4,
-  dns_api_key = COALESCE($5, dns_api_key), updated_at = now()`,
-			u.Email, u.Staging, u.DNSAPIURL, u.DNSServerID, sealed); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE acme_settings SET email = $1, staging = $2, updated_at = now()`, email, staging); err != nil {
 			return fmt.Errorf("store ACME settings: %w", err)
 		}
 		if out, err = s.settings(ctx, tx); err != nil {
 			return err
 		}
-		return audit.Record(ctx, tx, audit.Entry{
+		return audit.Record(ctx, tx, audit.Entry{ //nolint:wrapcheck // wrapped by audit.
 			Action: "endpoints.settings", TargetType: "acme_settings", TargetName: "ACME",
 			Before: before.AuditView(), After: out.AuditView(),
-			Details: map[string]any{"dns_api_key_changed": sealed != nil},
 		})
 	})
 	return out, err //nolint:wrapcheck // wrapped in the callback.
 }
 
-// dnsFor returns the challenge publisher of the settings.
-func (s *Service) dnsFor(st Settings) (ChallengeDNS, error) {
-	if !st.Configured() {
-		return nil, ErrNotConfigured
+// configured reports whether certificates can be requested.
+func (s *Service) configured(ctx context.Context, q db.Querier) error {
+	var ok bool
+	if err := q.QueryRow(ctx, `
+SELECT (SELECT email <> '' FROM acme_settings) AND EXISTS (SELECT 1 FROM dns_providers)`).Scan(&ok); err != nil {
+		return fmt.Errorf("check ACME settings: %w", err)
 	}
-	key, err := s.box.Open(st.apiKey, []byte(adAPIKey))
-	if err != nil {
-		return nil, fmt.Errorf("open DNS API key: %w", err)
+	if !ok {
+		return ErrNotConfigured
 	}
-	return s.NewDNS(st, string(key)), nil
-}
-
-// CheckDNS checks the DNS provider settings: the zone holding hostname
-// (or, with no host name, that the API answers).
-func (s *Service) CheckDNS(ctx context.Context, hostname string) (string, error) {
-	st, err := s.GetSettings(ctx)
-	if err != nil {
-		return "", err
-	}
-	d, err := s.dnsFor(st)
-	if err != nil {
-		return "", err
-	}
-	if hostname == "" {
-		if p, ok := d.(*PowerDNS); ok {
-			_, err := p.Zones(ctx)
-			return "", err
-		}
-		return "", nil
-	}
-	return d.Zone(ctx, "_acme-challenge."+hostname)
+	return nil
 }
 
 const endpointColumns = `id, hostname, service, status, last_error, staging, issued_at, not_after, created_at, updated_at, cert_pem`
@@ -404,12 +331,8 @@ func (s *Service) Create(ctx context.Context, hostname, service string) (Endpoin
 		if err != nil {
 			return err
 		}
-		st, err := s.settings(ctx, tx)
-		if err != nil {
+		if err := s.configured(ctx, tx); err != nil {
 			return err
-		}
-		if !st.Configured() {
-			return ErrNotConfigured
 		}
 		var id string
 		err = tx.QueryRow(ctx, `
@@ -450,12 +373,8 @@ func (s *Service) Renew(ctx context.Context, id string) (Endpoint, error) {
 		if err != nil {
 			return err
 		}
-		st, err := s.settings(ctx, tx)
-		if err != nil {
+		if err := s.configured(ctx, tx); err != nil {
 			return err
-		}
-		if !st.Configured() {
-			return ErrNotConfigured
 		}
 		out = e
 		if err := audit.Record(ctx, tx, audit.Entry{
@@ -564,8 +483,9 @@ func (s *Service) syncLocal(ctx context.Context) {
 // RenewDue queues the certificates that are missing or due for renewal,
 // except those that failed recently.
 func (s *Service) RenewDue(ctx context.Context) error {
-	st, err := s.GetSettings(ctx)
-	if err != nil || !st.Configured() {
+	if err := s.configured(ctx, s.pool); errors.Is(err, ErrNotConfigured) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.

@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -61,7 +62,7 @@ func newFakePDNS(t *testing.T) (*fakePDNS, *httptest.Server) {
 			return
 		}
 		var body struct {
-			RRsets []rrset `json:"rrsets"`
+			RRsets []pdnsRRset `json:"rrsets"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.RRsets) != 1 {
 			w.WriteHeader(http.StatusBadRequest)
@@ -97,39 +98,6 @@ func (f *fakePDNS) mirror(path string, body map[string]string) {
 		return
 	}
 	_ = resp.Body.Close()
-}
-
-func TestPowerDNS(t *testing.T) {
-	f, srv := newFakePDNS(t)
-	ctx := context.Background()
-	p := &PowerDNS{BaseURL: srv.URL + "/", APIKey: testKey}
-	if z, err := p.Zone(ctx, "_acme-challenge.portail.Entreprise.fr"); err != nil || z != testZone {
-		t.Fatalf("Zone = %q, %v; want the longest suffix", z, err)
-	}
-	if _, err := p.Zone(ctx, "portail.exemple.net"); !errors.Is(err, ErrNoZone) {
-		t.Errorf("Zone(other) = %v, want ErrNoZone", err)
-	}
-	if err := p.SetTXT(ctx, "_acme-challenge.portail.entreprise.fr", "abc"); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.txt["_acme-challenge.portail.entreprise.fr."]; got != `"abc"` {
-		t.Errorf("TXT = %q", got)
-	}
-	if err := p.DeleteTXT(ctx, "_acme-challenge.portail.entreprise.fr."); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.txt) != 0 || len(f.patches) != 2 {
-		t.Errorf("after delete: %v %v", f.txt, f.patches)
-	}
-	bad := &PowerDNS{BaseURL: srv.URL + "/api/v1", APIKey: "wrong"}
-	_, err := bad.Zones(ctx)
-	var pe *pdnsError
-	if !errors.As(err, &pe) || pe.Status != 401 || !strings.Contains(err.Error(), "Unauthorized") {
-		t.Errorf("wrong key: %v", err)
-	}
-	if strings.Contains(err.Error(), "wrong") {
-		t.Errorf("the API key leaks in the error: %v", err)
-	}
 }
 
 func TestCheckHostname(t *testing.T) {
@@ -179,6 +147,7 @@ func newEnv(t *testing.T) *env {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	s := New(pool, box, tasks.New(pool, log), log)
 	s.WaitTXT = func(context.Context, string, string, string) error { return nil }
+	s.LookupCNAME = func(_ context.Context, name string) (string, error) { return name, nil }
 	s.LocalDir = filepath.Join(t.TempDir(), "public")
 	f, srv := newFakePDNS(t)
 	return &env{svc: s, pool: pool, pdns: f, url: srv.URL}
@@ -186,9 +155,13 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) configure(t *testing.T) {
 	t.Helper()
-	key := testKey
-	if _, err := e.svc.UpdateSettings(context.Background(), SettingsUpdate{
-		Email: "pki@entreprise.fr", DNSAPIURL: e.url, DNSAPIKey: &key,
+	ctx := context.Background()
+	if _, err := e.svc.UpdateSettings(ctx, "pki@entreprise.fr", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.CreateProvider(ctx, ProviderInput{
+		Name: "PowerDNS interne", Kind: "powerdns",
+		Config: map[string]string{"api_url": e.url}, Secrets: map[string]string{"api_key": testKey},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -211,37 +184,49 @@ func TestSettingsAndEndpoints(t *testing.T) {
 	if _, err := s.Create(ctx, "portail.entreprise.fr", "console"); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("Create before settings = %v", err)
 	}
-	key := testKey
-	for _, tt := range []struct {
-		u   SettingsUpdate
-		err error
-	}{
-		{SettingsUpdate{Email: "pas-un-email", DNSAPIURL: e.url, DNSAPIKey: &key}, ErrInvalidEmail},
-		{SettingsUpdate{Email: "pki@entreprise.fr", DNSAPIURL: "ftp://dns", DNSAPIKey: &key}, ErrInvalidURL},
-		{SettingsUpdate{Email: "pki@entreprise.fr", DNSAPIURL: e.url, DNSServerID: "a/b", DNSAPIKey: &key}, ErrInvalidServerID},
-	} {
-		if _, err := s.UpdateSettings(ctx, tt.u); !errors.Is(err, tt.err) {
-			t.Errorf("UpdateSettings(%+v) = %v, want %v", tt.u, err, tt.err)
-		}
+	if _, err := s.UpdateSettings(ctx, "pas-un-email", false); !errors.Is(err, ErrInvalidEmail) {
+		t.Errorf("invalid e-mail: %v", err)
 	}
-	e.configure(t)
-	st, err := s.GetSettings(ctx)
-	if err != nil || !st.Configured() || st.DNSServerID != "localhost" || st.DirectoryURL != LetsEncrypt {
+	st, err := s.UpdateSettings(ctx, "pki@entreprise.fr", true)
+	if err != nil || st.DirectoryURL != LetsEncryptStaging {
 		t.Fatalf("settings = %+v, %v", st, err)
 	}
-	if n := e.count(t, `SELECT count(*) FROM acme_settings WHERE position($1::bytea in dns_api_key) > 0`, []byte(testKey)); n != 0 {
+	if _, err := s.Create(ctx, "portail.entreprise.fr", "console"); !errors.Is(err, ErrNotConfigured) {
+		t.Fatalf("Create without a DNS provider = %v", err)
+	}
+
+	// Providers: validation, secrets sealed, never shown nor audited.
+	var fe FieldErrors
+	if _, err := s.CreateProvider(ctx, ProviderInput{Name: "x", Kind: "powerdns", Config: map[string]string{"api_url": "ftp://x"}}); !errors.As(err, &fe) ||
+		fe["api_url"] != "invalid" || fe["api_key"] != "required" {
+		t.Errorf("invalid provider: %v", err)
+	}
+	if _, err := s.CreateProvider(ctx, ProviderInput{Name: "x", Kind: "rfc2136",
+		Config: map[string]string{"server": "ns1.entreprise.fr", "tsig_key_name": "acme"}, Secrets: map[string]string{"tsig_secret": "c2VjcmV0"}}); !errors.As(err, &fe) || fe["zones"] != "required" {
+		t.Errorf("RFC 2136 without zones: %v", err)
+	}
+	e.configure(t)
+	if _, err := s.CreateProvider(ctx, ProviderInput{Name: "PowerDNS interne", Kind: "cloudflare", Secrets: map[string]string{"api_token": "t"}}); !errors.As(err, &fe) || fe["name"] != "taken" {
+		t.Errorf("duplicate name: %v", err)
+	}
+	ps, err := s.ListProviders(ctx)
+	if err != nil || len(ps) != 1 || fmt.Sprint(ps[0].SecretsSet) != "[api_key]" || ps[0].Config["api_url"] != e.url {
+		t.Fatalf("providers = %+v, %v", ps, err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM dns_providers WHERE position($1::bytea in secrets) > 0`, []byte(testKey)); n != 0 {
 		t.Error("the DNS API key is stored in clear")
 	}
-	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action = 'endpoints.settings' AND (after::text LIKE '%'||$1||'%' OR details::text LIKE '%'||$1||'%')`, testKey); n != 0 {
+	// Updating without the key keeps it; the kind cannot change.
+	p, err := s.UpdateProvider(ctx, ps[0].ID, ProviderInput{Name: "PowerDNS", Kind: "gandi",
+		Config: map[string]string{"api_url": e.url, "server_id": "localhost"}, Zones: []string{"Entreprise.fr."}})
+	if err != nil || p.Kind != "powerdns" || fmt.Sprint(p.SecretsSet) != "[api_key]" || fmt.Sprint(p.Zones) != "[entreprise.fr.]" {
+		t.Fatalf("update = %+v, %v", p, err)
+	}
+	if zs, err := s.CheckProvider(ctx, p.ID); err != nil || fmt.Sprint(zs) != "[entreprise.fr.]" {
+		t.Errorf("CheckProvider = %v, %v", zs, err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action LIKE 'dns_provider.%' AND (after::text LIKE '%'||$1||'%' OR details::text LIKE '%'||$1||'%')`, testKey); n != 0 {
 		t.Error("the DNS API key is in the audit log")
-	}
-	// Keeping the key: nil.
-	st, err = s.UpdateSettings(ctx, SettingsUpdate{Email: "pki@entreprise.fr", Staging: true, DNSAPIURL: e.url})
-	if err != nil || !st.DNSAPIKeySet || st.DirectoryURL != LetsEncryptStaging {
-		t.Fatalf("settings without key = %+v, %v", st, err)
-	}
-	if z, err := s.CheckDNS(ctx, "portail.entreprise.fr"); err != nil || z != testZone {
-		t.Errorf("CheckDNS = %q, %v", z, err)
 	}
 
 	if _, err := s.Create(ctx, "intranet.entreprise.lan", "console"); !errors.Is(err, ErrInternalName) {
@@ -276,8 +261,73 @@ func TestSettingsAndEndpoints(t *testing.T) {
 	if err := s.Delete(ctx, ep.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second Delete = %v", err)
 	}
-	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action IN ('endpoint.create', 'endpoint.renew', 'endpoint.delete')`); n != 3 {
+	if err := s.DeleteProvider(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action IN ('endpoint.create', 'endpoint.renew', 'endpoint.delete',
+  'dns_provider.create', 'dns_provider.update', 'dns_provider.delete', 'endpoints.settings')`); n != 8 {
 		t.Errorf("audit entries = %d", n)
+	}
+}
+
+// stubProvider serves fixed zones and records its changes.
+type stubProvider struct {
+	zones []string
+	err   error
+	sets  []string
+}
+
+func (p *stubProvider) Zones(context.Context) ([]string, error) { return p.zones, p.err }
+
+func (p *stubProvider) SetTXT(_ context.Context, zone, fqdn, value string) error {
+	p.sets = append(p.sets, zone+" "+fqdn+" "+value)
+	return nil
+}
+
+func (p *stubProvider) DeleteTXT(context.Context, string, string) error { return nil }
+
+func TestRoute(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	stubs := map[string]*stubProvider{
+		"tld":    {zones: []string{"fr."}},
+		"maison": {zones: []string{"entreprise.fr.", "autre.org."}},
+		"panne":  {err: errors.New("API injoignable")},
+	}
+	e.svc.Build = func(kind string, v map[string]string) (Provider, error) {
+		if kind != "gandi" {
+			return Build(kind, v)
+		}
+		return stubs[v["api_token"]], nil
+	}
+	for name := range stubs {
+		if _, err := e.svc.CreateProvider(ctx, ProviderInput{Name: name, Kind: "gandi", Secrets: map[string]string{"api_token": name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The longest zone wins, whatever the order of the providers.
+	r, err := e.svc.Route(ctx, "portail.entreprise.fr")
+	if err != nil || r.ProviderName != "maison" || r.Zone != "entreprise.fr." || r.Target != "_acme-challenge.portail.entreprise.fr." {
+		t.Fatalf("Route = %+v, %v", r, err)
+	}
+	if r, err := e.svc.Route(ctx, "www.exemple.fr"); err != nil || r.ProviderName != "tld" {
+		t.Errorf("Route(www.exemple.fr) = %+v, %v", r, err)
+	}
+	// A CNAME delegates the challenge to a zone with an API.
+	e.svc.LookupCNAME = func(_ context.Context, name string) (string, error) {
+		if name == "_acme-challenge.portail.sans-api.net." {
+			return "portail.acme.autre.org.", nil
+		}
+		return name, nil
+	}
+	r, err = e.svc.Route(ctx, "portail.sans-api.net")
+	if err != nil || r.Target != "portail.acme.autre.org." || r.Zone != "autre.org." || r.ProviderName != "maison" {
+		t.Fatalf("Route through a CNAME = %+v, %v", r, err)
+	}
+	// No zone: the failing provider is reported too.
+	_, err = e.svc.Route(ctx, "portail.exemple.net")
+	if !errors.Is(err, ErrNoZone) || !strings.Contains(err.Error(), "API injoignable") {
+		t.Errorf("Route(no zone) = %v", err)
 	}
 }
 

@@ -100,8 +100,20 @@ const fieldLabels: Record<string, string> = {
 	hostname: 'Nom d’hôte',
 	service: 'Service',
 	email: 'E-mail du compte',
-	dns_api_url: 'URL de l’API',
-	dns_server_id: 'Identifiant du serveur',
+	kind: 'Type',
+	zones: 'Zones',
+	api_url: 'URL de l’API',
+	server_id: 'Identifiant du serveur',
+	api_key: 'Clé d’API',
+	api_token: 'Jeton d’API',
+	server: 'Serveur DNS primaire',
+	tsig_key_name: 'Nom de la clé TSIG',
+	tsig_algorithm: 'Algorithme TSIG',
+	tsig_secret: 'Secret TSIG',
+	endpoint: 'Région de l’API',
+	application_key: 'Application key',
+	application_secret: 'Application secret',
+	consumer_key: 'Consumer key',
 	address: 'Adresse IP'
 };
 const fieldCodes: Record<string, string> = {

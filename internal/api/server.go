@@ -226,7 +226,11 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},
 		{method: "POST", path: "/endpoints", access: full, perm: rbac.SettingsWrite, handler: s.createEndpoint},
 		{method: "PUT", path: "/endpoints/settings", access: full, perm: rbac.SettingsWrite, handler: s.updateEndpointSettings},
-		{method: "POST", path: "/endpoints/settings/check", access: full, perm: rbac.SettingsWrite, handler: s.checkEndpointDNS},
+		{method: "POST", path: "/endpoints/check", access: full, perm: rbac.SettingsWrite, handler: s.checkEndpointRoute},
+		{method: "POST", path: "/endpoints/dns-providers", access: full, perm: rbac.SettingsWrite, handler: s.createDNSProvider},
+		{method: "PUT", path: "/endpoints/dns-providers/{id}", access: full, perm: rbac.SettingsWrite, handler: s.updateDNSProvider},
+		{method: "DELETE", path: "/endpoints/dns-providers/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteDNSProvider},
+		{method: "POST", path: "/endpoints/dns-providers/{id}/check", access: full, perm: rbac.SettingsWrite, handler: s.checkDNSProvider},
 		{method: "POST", path: "/endpoints/{id}/renew", access: full, perm: rbac.SettingsWrite, handler: s.renewEndpoint},
 		{method: "DELETE", path: "/endpoints/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteEndpoint},
 

@@ -34,8 +34,9 @@ tags:
     description: >
       Public host names served by the console with a certificate from an
       ACME authority (Let's Encrypt), validated over DNS-01 through the DNS
-      provider's API (PowerDNS), issued by the primary and installed by the
-      companions on every controller running a console.
+      providers' APIs (PowerDNS, RFC 2136, OVH, Cloudflare, Gandi), issued by
+      the primary and installed by the companions on every controller
+      running a console.
   - name: companion
     description: >
       Endpoints called by the libreds-dc companion on each domain
@@ -1632,7 +1633,7 @@ paths:
     get:
       tags: [endpoints]
       operationId: listEndpoints
-      summary: List the public endpoints, the ACME settings and the consoles' state
+      summary: List the public endpoints, the ACME settings, the DNS providers and the consoles' state
       x-permission: system.read
       responses:
         "200":
@@ -1641,10 +1642,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [endpoints, settings, controllers]
+                required: [endpoints, settings, providers, kinds, controllers]
                 properties:
                   endpoints: { type: array, items: { $ref: "#/components/schemas/Endpoint" } }
                   settings: { $ref: "#/components/schemas/ACMESettings" }
+                  providers: { type: array, items: { $ref: "#/components/schemas/DNSProvider" } }
+                  kinds: { type: array, items: { $ref: "#/components/schemas/DNSProviderKind" } }
                   controllers:
                     type: array
                     items:
@@ -1693,8 +1696,7 @@ paths:
     put:
       tags: [endpoints]
       operationId: updateEndpointSettings
-      summary: Set the ACME account and the DNS provider
-      description: The API key is stored sealed and never returned; omit it (or send null) to keep the stored one.
+      summary: Set the ACME account
       x-permission: settings.write
       requestBody:
         required: true
@@ -1702,13 +1704,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [email, dns_api_url]
+              required: [email]
               properties:
                 email: { type: string, format: email }
                 staging: { type: boolean, description: Let's Encrypt staging (test certificates) }
-                dns_api_url: { type: string, example: "https://dns.entreprise.fr:8081" }
-                dns_server_id: { type: string, description: PowerDNS server id, localhost when empty }
-                dns_api_key: { type: string, nullable: true, writeOnly: true }
       responses:
         "200":
           description: Stored
@@ -1720,15 +1719,16 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
-  /endpoints/settings/check:
+  /endpoints/check:
     post:
       tags: [endpoints]
-      operationId: checkEndpointDNS
-      summary: Check the DNS provider API
+      operationId: checkEndpointRoute
+      summary: Find the DNS provider and zone of a host name's challenge record
       description: >
-        Lists the zones with the stored settings; with a host name, returns
-        the zone that will hold its challenge record (422 no_zone otherwise).
-        502 dns_provider_error carries the provider's error in details.error.
+        Follows a CNAME delegation of _acme-challenge.<hostname>, then picks
+        the provider holding the longest matching zone. 422 no_zone when no
+        provider holds it; 502 dns_provider_error carries the provider's
+        error in details.error.
       x-permission: settings.write
       requestBody:
         required: true
@@ -1736,19 +1736,135 @@ paths:
           application/json:
             schema:
               type: object
+              required: [hostname]
               properties:
-                hostname: { type: string }
+                hostname: { type: string, example: portail.entreprise.fr }
       responses:
         "200":
-          description: The API answers
+          description: Route
           content:
             application/json:
-              schema: { type: object, properties: { ok: { type: boolean }, zone: { type: string } } }
+              schema:
+                type: object
+                properties:
+                  challenge: { type: string, example: _acme-challenge.portail.entreprise.fr. }
+                  target: { type: string, description: The challenge name or the name its CNAME delegates to }
+                  provider_id: { type: string, format: uuid }
+                  provider: { type: string }
+                  zone: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
+  /endpoints/dns-providers:
+    post:
+      tags: [endpoints]
+      operationId: createDNSProvider
+      summary: Add a DNS provider
+      description: "The settings are checked against the kind (422 with the invalid fields: required, invalid, taken)."
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                kind: { type: string, description: "A kind id from GET /endpoints (create only; the kind of a provider never changes)" }
+                config: { type: object, additionalProperties: { type: string }, description: The kind's non-secret fields }
+                secrets:
+                  type: object
+                  additionalProperties: { type: string }
+                  writeOnly: true
+                  description: The kind's secret fields, stored sealed and never returned; an empty or missing value keeps the stored one.
+                zones:
+                  type: array
+                  items: { type: string }
+                  description: Zones the provider holds; required for kinds that cannot list them (zones_required), else restricts the provider to them.
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DNSProvider" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /endpoints/dns-providers/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [endpoints]
+      operationId: updateDNSProvider
+      summary: Change a DNS provider
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                kind: { type: string, description: "A kind id from GET /endpoints (create only; the kind of a provider never changes)" }
+                config: { type: object, additionalProperties: { type: string }, description: The kind's non-secret fields }
+                secrets:
+                  type: object
+                  additionalProperties: { type: string }
+                  writeOnly: true
+                  description: The kind's secret fields, stored sealed and never returned; an empty or missing value keeps the stored one.
+                zones:
+                  type: array
+                  items: { type: string }
+                  description: Zones the provider holds; required for kinds that cannot list them (zones_required), else restricts the provider to them.
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DNSProvider" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [endpoints]
+      operationId: deleteDNSProvider
+      summary: Delete a DNS provider
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /endpoints/dns-providers/{id}/check:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [endpoints]
+      operationId: checkDNSProvider
+      summary: Call a DNS provider's API with the stored settings
+      description: Returns the zones it holds; 502 dns_provider_error carries the provider's error in details.error.
+      x-permission: settings.write
+      responses:
+        "200":
+          description: The API answers
+          content:
+            application/json:
+              schema: { type: object, properties: { zones: { type: array, items: { type: string } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
 
   /endpoints/{id}/renew:
@@ -1848,12 +1964,35 @@ components:
       properties:
         email: { type: string }
         staging: { type: boolean }
-        dns_provider: { type: string, enum: [powerdns] }
-        dns_api_url: { type: string }
-        dns_server_id: { type: string }
-        dns_api_key_set: { type: boolean }
         directory_url: { type: string, description: ACME directory in use }
         generation: { type: integer, description: Changes of the certificate set }
+    DNSProvider:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, example: powerdns }
+        config: { type: object, additionalProperties: { type: string } }
+        zones: { type: array, items: { type: string } }
+        secrets_set: { type: array, items: { type: string }, description: The secret fields that are stored }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    DNSProviderKind:
+      type: object
+      properties:
+        id: { type: string, enum: [powerdns, rfc2136, ovh, cloudflare, gandi] }
+        name: { type: string }
+        zones_required: { type: boolean, description: The provider cannot list its zones; they are entered }
+        fields:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              secret: { type: boolean }
+              optional: { type: boolean }
+              default: { type: string }
+              options: { type: array, items: { type: string } }
     DNSRecord:
       type: object
       properties:

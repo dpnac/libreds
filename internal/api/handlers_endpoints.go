@@ -21,7 +21,7 @@ func endpointsError(err error) error {
 	case errors.Is(err, endpoints.ErrExists):
 		return errorf(http.StatusConflict, "endpoint_exists", "this endpoint already exists")
 	case errors.Is(err, endpoints.ErrNotConfigured):
-		return errorf(http.StatusConflict, "acme_not_configured", "configure the ACME account and the DNS provider first")
+		return errorf(http.StatusConflict, "acme_not_configured", "configure the ACME account and a DNS provider first")
 	case errors.Is(err, endpoints.ErrInvalidHostname):
 		return field("hostname", "invalid")
 	case errors.Is(err, endpoints.ErrInternalName):
@@ -30,12 +30,30 @@ func endpointsError(err error) error {
 		return field("service", "invalid")
 	case errors.Is(err, endpoints.ErrInvalidEmail):
 		return field("email", "invalid")
-	case errors.Is(err, endpoints.ErrInvalidURL):
-		return field("dns_api_url", "invalid")
-	case errors.Is(err, endpoints.ErrInvalidServerID):
-		return field("dns_server_id", "invalid")
+	case errors.Is(err, endpoints.ErrProviderNotFound):
+		return errNotFound
+	}
+	var fe endpoints.FieldErrors
+	if errors.As(err, &fe) {
+		return fieldErrors(fe).err()
 	}
 	return err
+}
+
+// providerError maps the error of a call to DNS provider APIs: the
+// provider's own answer is shown (it never holds the credentials).
+func providerError(err error, hostname string) error {
+	switch {
+	case errors.Is(err, endpoints.ErrNotConfigured), errors.Is(err, endpoints.ErrProviderNotFound):
+		return endpointsError(err)
+	case errors.Is(err, endpoints.ErrNoZone):
+		e := errorf(http.StatusUnprocessableEntity, "no_zone", "no zone of the DNS providers holds %s", hostname)
+		e.Details = map[string]string{"error": err.Error()}
+		return e
+	}
+	e := errorf(http.StatusBadGateway, "dns_provider_error", "the DNS provider API failed")
+	e.Details = map[string]string{"error": err.Error()}
+	return e
 }
 
 // endpointController is a controller and whether its console has the
@@ -49,9 +67,11 @@ type endpointController struct {
 }
 
 type endpointsResponse struct {
-	Endpoints   []endpoints.Endpoint `json:"endpoints"`
-	Settings    endpoints.Settings   `json:"settings"`
-	Controllers []endpointController `json:"controllers"`
+	Endpoints   []endpoints.Endpoint    `json:"endpoints"`
+	Settings    endpoints.Settings      `json:"settings"`
+	Providers   []endpoints.DNSProvider `json:"providers"`
+	Kinds       []endpoints.Kind        `json:"kinds"`
+	Controllers []endpointController    `json:"controllers"`
 }
 
 func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) error {
@@ -63,11 +83,17 @@ func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	ps, err := s.ep.ListProviders(r.Context())
+	if err != nil {
+		return err
+	}
 	cs, err := s.dc.List(r.Context())
 	if err != nil {
 		return err
 	}
-	out := endpointsResponse{Endpoints: eps, Settings: st, Controllers: []endpointController{}}
+	out := endpointsResponse{
+		Endpoints: eps, Settings: st, Providers: ps, Kinds: endpoints.Kinds(), Controllers: []endpointController{},
+	}
 	for _, c := range cs {
 		out.Controllers = append(out.Controllers, endpointController{
 			ID: c.ID, Hostname: c.Hostname, Role: c.Role, Status: c.Status,
@@ -80,18 +106,13 @@ func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) updateEndpointSettings(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
-		Email       string  `json:"email"`
-		Staging     bool    `json:"staging"`
-		DNSAPIURL   string  `json:"dns_api_url"`
-		DNSServerID string  `json:"dns_server_id"`
-		DNSAPIKey   *string `json:"dns_api_key"`
+		Email   string `json:"email"`
+		Staging bool   `json:"staging"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
-	st, err := s.ep.UpdateSettings(r.Context(), endpoints.SettingsUpdate{
-		Email: req.Email, Staging: req.Staging, DNSAPIURL: req.DNSAPIURL, DNSServerID: req.DNSServerID, DNSAPIKey: req.DNSAPIKey,
-	})
+	st, err := s.ep.UpdateSettings(r.Context(), req.Email, req.Staging)
 	if err != nil {
 		return endpointsError(err)
 	}
@@ -99,34 +120,83 @@ func (s *Server) updateEndpointSettings(w http.ResponseWriter, r *http.Request) 
 	return nil
 }
 
-// checkEndpointDNS checks the DNS provider settings, optionally for a
-// host name (the zone that will hold its challenge record).
-func (s *Server) checkEndpointDNS(w http.ResponseWriter, r *http.Request) error {
+// checkEndpointRoute tells which DNS provider and zone will hold a host
+// name's challenge record.
+func (s *Server) checkEndpointRoute(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Hostname string `json:"hostname"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
-	if req.Hostname != "" {
-		h, err := endpoints.CheckHostname(req.Hostname, "")
-		if err != nil {
-			return endpointsError(err)
-		}
-		req.Hostname = h
-	}
-	zone, err := s.ep.CheckDNS(r.Context(), req.Hostname)
-	switch {
-	case errors.Is(err, endpoints.ErrNotConfigured):
+	h, err := endpoints.CheckHostname(req.Hostname, "")
+	if err != nil {
 		return endpointsError(err)
-	case errors.Is(err, endpoints.ErrNoZone):
-		return errorf(http.StatusUnprocessableEntity, "no_zone", "no zone of the DNS provider holds %s", req.Hostname)
-	case err != nil:
-		e := errorf(http.StatusBadGateway, "dns_provider_error", "the DNS provider API failed")
-		e.Details = map[string]string{"error": err.Error()}
-		return e
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "zone": zone})
+	route, err := s.ep.Route(r.Context(), h)
+	if err != nil {
+		return providerError(err, h)
+	}
+	writeJSON(w, http.StatusOK, route)
+	return nil
+}
+
+type providerRequest struct {
+	Name    string            `json:"name"`
+	Kind    string            `json:"kind"`
+	Config  map[string]string `json:"config"`
+	Secrets map[string]string `json:"secrets"`
+	Zones   []string          `json:"zones"`
+}
+
+func (p providerRequest) input() endpoints.ProviderInput {
+	return endpoints.ProviderInput{Name: p.Name, Kind: p.Kind, Config: p.Config, Secrets: p.Secrets, Zones: p.Zones}
+}
+
+func (s *Server) createDNSProvider(w http.ResponseWriter, r *http.Request) error {
+	var req providerRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.ep.CreateProvider(r.Context(), req.input())
+	if err != nil {
+		return endpointsError(err)
+	}
+	writeJSON(w, http.StatusCreated, p)
+	return nil
+}
+
+func (s *Server) updateDNSProvider(w http.ResponseWriter, r *http.Request) error {
+	var req providerRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.ep.UpdateProvider(r.Context(), r.PathValue("id"), req.input())
+	if err != nil {
+		return endpointsError(err)
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
+func (s *Server) deleteDNSProvider(w http.ResponseWriter, r *http.Request) error {
+	if err := s.ep.DeleteProvider(r.Context(), r.PathValue("id")); err != nil {
+		return endpointsError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// checkDNSProvider calls a provider's API and returns its zones.
+func (s *Server) checkDNSProvider(w http.ResponseWriter, r *http.Request) error {
+	zones, err := s.ep.CheckProvider(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return providerError(err, "")
+	}
+	if zones == nil {
+		zones = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"zones": zones})
 	return nil
 }
 

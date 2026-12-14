@@ -244,17 +244,42 @@ export interface Endpoint {
 export interface ACMESettings {
 	email: string;
 	staging: boolean;
-	dns_provider: string;
-	dns_api_url: string;
-	dns_server_id: string;
-	dns_api_key_set: boolean;
 	directory_url: string;
 	generation: number;
+}
+
+export interface DNSProvider {
+	id: string;
+	name: string;
+	kind: string;
+	config: Record<string, string>;
+	zones: string[];
+	secrets_set: string[];
+	created_at: string;
+	updated_at: string;
+}
+
+export interface DNSProviderKind {
+	id: string;
+	name: string;
+	zones_required?: boolean;
+	fields: { name: string; secret?: boolean; optional?: boolean; default?: string; options?: string[] }[];
+}
+
+// Where a host name's challenge record is published.
+export interface DNSRoute {
+	challenge: string;
+	target: string;
+	provider_id: string;
+	provider: string;
+	zone: string;
 }
 
 export interface EndpointsState {
 	endpoints: Endpoint[];
 	settings: ACMESettings;
+	providers: DNSProvider[];
+	kinds: DNSProviderKind[];
 	controllers: { id: string; hostname: string; role: string; status: string; up_to_date: boolean }[];
 }
 

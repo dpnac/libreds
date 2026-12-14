@@ -41,8 +41,8 @@ const errors: Record<string, string> = {
 	primary_error: 'Le serveur principal n’a pas pu enregistrer ce contrôleur.',
 	fingerprint_mismatch: 'Le serveur principal présente un autre certificat que celui confirmé : vérifiez de nouveau l’empreinte.',
 	endpoint_exists: 'Ce point d’entrée existe déjà.',
-	acme_not_configured: 'Renseignez d’abord le compte ACME et le fournisseur DNS.',
-	no_zone: 'Aucune zone du fournisseur DNS ne contient ce nom.',
+	acme_not_configured: 'Renseignez d’abord le compte ACME et au moins un fournisseur DNS.',
+	no_zone: 'Aucune zone de vos fournisseurs DNS ne contient ce nom.',
 	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
@@ -98,7 +98,10 @@ export const actionLabels: Record<string, string> = {
 	'dc.install': 'Installation d’un contrôleur',
 	'dc.job': 'Tâche d’un contrôleur',
 	'dc.status': 'État d’un contrôleur',
-	'endpoints.settings': 'Compte ACME et fournisseur DNS',
+	'endpoints.settings': 'Compte ACME',
+	'dns_provider.create': 'Fournisseur DNS ajouté',
+	'dns_provider.update': 'Fournisseur DNS modifié',
+	'dns_provider.delete': 'Fournisseur DNS supprimé',
 	'endpoint.create': 'Point d’entrée créé',
 	'endpoint.renew': 'Renouvellement demandé',
 	'endpoint.issue': 'Certificat émis',
@@ -106,6 +109,51 @@ export const actionLabels: Record<string, string> = {
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
 	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'
+};
+
+// DNS provider kinds (ids from GET /endpoints): help, then the label,
+// placeholder and help of each field. {domain} is the public mail domain.
+export interface DNSFieldText {
+	label: string;
+	placeholder?: string;
+	help?: string;
+}
+export const dnsKindTexts: Record<string, { help: string; zonesHelp?: string; fields: Record<string, DNSFieldText> }> = {
+	powerdns: {
+		help: 'API HTTP de PowerDNS Authoritative (api=yes et api-key dans pdns.conf).',
+		fields: {
+			api_url: { label: 'URL de l’API', placeholder: 'https://dns.{domain}:8081' },
+			server_id: { label: 'Identifiant du serveur', placeholder: 'localhost' },
+			api_key: { label: 'Clé d’API', placeholder: 'X-API-Key de PowerDNS' }
+		}
+	},
+	rfc2136: {
+		help: 'Mises à jour dynamiques signées TSIG (BIND, Knot, PowerDNS en mode DNS UPDATE…). Le serveur doit autoriser la clé à modifier les enregistrements TXT _acme-challenge (update-policy).',
+		zonesHelp: 'Ce protocole ne liste pas les zones : indiquez celles que la clé peut modifier.',
+		fields: {
+			server: { label: 'Serveur DNS primaire', placeholder: 'ns1.{domain}:53', help: 'Le serveur qui accepte les mises à jour (port 53 par défaut).' },
+			tsig_key_name: { label: 'Nom de la clé TSIG', placeholder: 'libreds-acme' },
+			tsig_algorithm: { label: 'Algorithme TSIG' },
+			tsig_secret: { label: 'Secret TSIG', placeholder: 'secret en base64 (tsig-keygen)' }
+		}
+	},
+	ovh: {
+		help: 'API OVHcloud. Créez un jeton avec les droits GET, POST et DELETE sur /domain/zone/* (et GET /domain/zone) : l’application key, son secret et la consumer key.',
+		fields: {
+			endpoint: { label: 'Région de l’API' },
+			application_key: { label: 'Application key' },
+			application_secret: { label: 'Application secret' },
+			consumer_key: { label: 'Consumer key' }
+		}
+	},
+	cloudflare: {
+		help: 'Jeton d’API Cloudflare avec la permission Zone → DNS → Edit, limité aux zones concernées.',
+		fields: { api_token: { label: 'Jeton d’API' } }
+	},
+	gandi: {
+		help: 'Jeton d’accès personnel Gandi (PAT) avec le droit de gérer la configuration DNS des domaines.',
+		fields: { api_token: { label: 'Jeton d’accès personnel' } }
+	}
 };
 
 export const failureReasons: Record<string, string> = {
