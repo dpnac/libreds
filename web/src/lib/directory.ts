@@ -114,7 +114,10 @@ const fieldLabels: Record<string, string> = {
 	application_key: 'Application key',
 	application_secret: 'Application secret',
 	consumer_key: 'Consumer key',
-	address: 'Adresse IP'
+	address: 'Adresse IP',
+	usages: 'Usages',
+	allowed_networks: 'Réseaux autorisés',
+	expires_in_days: 'Expiration'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -125,6 +128,8 @@ const fieldCodes: Record<string, string> = {
 	too_many_rows: 'trop de lignes (500 au plus)',
 	cname_conflict: 'un alias (CNAME) ne peut pas coexister avec un autre enregistrement de même nom',
 	internal: 'nom interne : une autorité publique ne peut pas le valider (la console garde son certificat interne pour ces noms)',
+	too_long: 'trop long',
+	too_many: 'trop d’éléments',
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone'
 };
 

@@ -42,6 +42,7 @@ func (e *testEnv) useTestDirectory() {
 		}
 	}
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
+	e.server.dir.SetRevoker(e.server.apppass)
 	// Leftovers of an interrupted run.
 	cleanup := func() {
 		us, _ := d.Users(ctx)

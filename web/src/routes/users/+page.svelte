@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, ApiError, type DirGroup, type DirOU, type DirUser, type ImportResult, type UserTemplate } from '#lib/api.ts';
-	import { formatDate, relative } from '#lib/i18n.ts';
+	import { api, ApiError, type AppPassword, type DirGroup, type DirOU, type DirUser, type ImportResult, type UserTemplate } from '#lib/api.ts';
+	import { appExpiries, appUsageLabel, appUsages, formatDate, relative } from '#lib/i18n.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import { byDN, dirErrorText, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
@@ -252,17 +252,107 @@
 	let leaving = $state<DirUser | null>(null);
 	let offDisable = $state(true);
 	let offGroups = $state(true);
+	let offApp = $state(true);
 	let offError = $state('');
+	function openOffboard(u: DirUser) {
+		leaving = u;
+		offDisable = offGroups = offApp = true;
+		offError = '';
+	}
 	async function offboard(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			const r = await api<{ actions: number }>('POST', `/users/${leaving!.id}/offboard`, { disable: offDisable, remove_groups: offGroups });
+			const r = await api<{ actions: number }>('POST', `/users/${leaving!.id}/offboard`, {
+				disable: offDisable,
+				remove_groups: offGroups,
+				revoke_app_passwords: offApp
+			});
 			toast(`Départ de ${leaving!.login} traité (${r.actions} action${r.actions > 1 ? 's' : ''})`);
+			const id = leaving!.id;
 			leaving = null;
 			await load();
+			if (selectedId === id) await loadAppPasswords(id);
 		} catch (err) {
 			offError = dirErrorText(err);
 		}
+	}
+
+	// ------------------------------------------------- application passwords
+	// Secrets for mail clients and agents (IMAP, SMTP…): never the
+	// directory password, shown once, revocable one by one.
+	let appPasswords = $state<AppPassword[]>([]);
+	let apError = $state('');
+	async function loadAppPasswords(id: string) {
+		apError = '';
+		try {
+			const r = await api<{ app_passwords: AppPassword[] | null }>('GET', `/users/${id}/app-passwords`);
+			if (selectedId === id) appPasswords = r.app_passwords ?? [];
+		} catch (err) {
+			if (selectedId === id) apError = dirErrorText(err);
+		}
+	}
+	$effect(() => {
+		const id = selectedId;
+		appPasswords = [];
+		apError = '';
+		if (id) loadAppPasswords(id);
+	});
+
+	let apFor = $state<DirUser | null>(null);
+	let apName = $state('');
+	let apUsages = $state<string[]>(['imap', 'smtp']);
+	let apNets = $state('');
+	let apExpiry = $state(0);
+	let apFormError = $state('');
+	let apSecret = $state<{ login: string; mail: string; name: string; usages: string[]; password: string } | null>(null);
+	function openAppPassword(u: DirUser) {
+		apFor = u;
+		apName = '';
+		apUsages = ['imap', 'smtp'];
+		apNets = '';
+		apExpiry = 0;
+		apFormError = '';
+	}
+	async function createAppPassword(e: SubmitEvent) {
+		e.preventDefault();
+		apFormError = '';
+		const u = apFor!;
+		try {
+			const r = await api<{ app_password: AppPassword; password: string }>('POST', `/users/${u.id}/app-passwords`, {
+				name: apName.trim(),
+				usages: apUsages,
+				allowed_networks: apNets.split(/[\s,;]+/).filter(Boolean),
+				expires_in_days: apExpiry
+			});
+			apSecret = { login: u.login, mail: u.mail, name: r.app_password.name, usages: r.app_password.usages, password: r.password };
+			copied = false;
+			apFor = null;
+			await loadAppPasswords(u.id);
+		} catch (err) {
+			apFormError = dirErrorText(err);
+		}
+	}
+	async function revokeAppPassword(u: DirUser, p: AppPassword) {
+		if (!window.confirm(`Révoquer « ${p.name} » ? Les appareils et agents qui l’utilisent ne pourront plus se connecter.`)) return;
+		try {
+			await api('DELETE', `/users/${u.id}/app-passwords/${p.id}`);
+			toast(`« ${p.name} » révoqué`);
+			await loadAppPasswords(u.id);
+		} catch (err) {
+			apError = dirErrorText(err);
+		}
+	}
+	const day = (iso: string) => new Date(iso).toLocaleDateString('fr-FR');
+	function apUse(p: AppPassword): string {
+		if (!p.last_used_at) return 'jamais utilisé';
+		const where = [p.last_used_service ? appUsageLabel(p.last_used_service) : '', p.last_used_ip ?? ''].filter(Boolean).join(', ');
+		return `utilisé ${relative(p.last_used_at)}${where ? ` (${where})` : ''}`;
+	}
+	function apExpiryText(p: AppPassword): [string, string] {
+		if (!p.expires_at) return ['sans expiration', ''];
+		const left = (new Date(p.expires_at).getTime() - Date.now()) / 86400000;
+		if (left <= 0) return [`expiré le ${day(p.expires_at)}`, 'bad'];
+		return [`expire le ${day(p.expires_at)}`, left <= 14 ? 'warn' : ''];
 	}
 
 	// ---------------------------------------------------------- CSV import
@@ -443,6 +533,29 @@
 					{/if}
 				</div>
 
+				<div class="stack" style="gap: 8px">
+					<div class="row" style="justify-content: space-between">
+						<b class="small">Mots de passe d’application</b>
+						{#if can('users.password') && !u.builtin}<button type="button" class="btn sm" onclick={() => openAppPassword(u)}>Nouveau</button>{/if}
+					</div>
+					{#each appPasswords as p (p.id)}
+						{@const [exp, expCls] = apExpiryText(p)}
+						<div class="apw">
+							<div class="apw-main">
+								<div><b>{p.name}</b> <span class="muted small">{p.usages.map(appUsageLabel).join(' · ')}</span></div>
+								<div class="muted small">
+									{apUse(p)} · <span class:warn-t={expCls === 'warn'} class:bad-t={expCls === 'bad'}>{exp}</span>
+									{#if p.allowed_networks?.length} · <span class="mono">{p.allowed_networks.join(', ')}</span>{/if}
+								</div>
+							</div>
+							{#if can('users.password')}<button type="button" class="lnk danger-t" onclick={() => revokeAppPassword(u, p)}>Révoquer</button>{/if}
+						</div>
+					{:else}
+						<span class="muted small">Aucun. Pour un client de messagerie ou un agent (IMAP, SMTP…) : il se connecte sans le mot de passe de l’annuaire.</span>
+					{/each}
+					{#if apError}<div class="alert error">{apError}</div>{/if}
+				</div>
+
 				<div class="row">
 					{#if can('users.write')}<button type="button" class="btn sm" onclick={() => openEdit(u)}>Modifier</button>{/if}
 					{#if can('users.password')}<button type="button" class="btn sm" onclick={() => resetPassword(u)}>Réinitialiser le MDP</button>{/if}
@@ -450,7 +563,7 @@
 					{#if can('users.write') && !u.builtin}
 						<button type="button" class="btn sm" class:danger={u.enabled} onclick={() => toggleEnabled(u)}>{u.enabled ? 'Désactiver' : 'Réactiver'}</button>
 						<button type="button" class="btn sm" onclick={() => ((moving = u), (moveTo = u.ou), (moveError = ''))}>Déplacer</button>
-						<button type="button" class="btn sm" onclick={() => ((leaving = u), (offDisable = true), (offGroups = true), (offError = ''))}>Départ…</button>
+						<button type="button" class="btn sm" onclick={() => openOffboard(u)}>Départ…</button>
 						<button type="button" class="btn sm danger" onclick={() => remove(u)}>Supprimer</button>
 					{/if}
 				</div>
@@ -519,6 +632,54 @@
 	</Modal>
 {/if}
 
+{#if apFor}
+	<Modal title="Nouveau mot de passe d’application" onclose={() => (apFor = null)}>
+		<form class="stack" onsubmit={createAppPassword}>
+			<p class="small" style="margin: 0">
+				Pour <b>{apFor.login}</b> : un mot de passe par appareil ou par agent, à utiliser à la place du mot de passe de l’annuaire. Il ne permet
+				ni d’ouvrir une session Windows ou Linux, ni de se connecter à la console.
+			</p>
+			<label class="field">Nom<input class="inp" bind:value={apName} maxlength="64" placeholder="Téléphone, agent de tri…" autocomplete="off" required /></label>
+			<fieldset class="field usages">
+				<legend>Usages</legend>
+				{#each appUsages as x (x.key)}
+					<label class="row"><input type="checkbox" value={x.key} bind:group={apUsages} /> {x.label} <span class="muted small">{x.help}</span></label>
+				{/each}
+			</fieldset>
+			<label class="field">Réseaux autorisés
+				<textarea class="inp mono" rows="2" bind:value={apNets} placeholder="vide : depuis n’importe où · 192.0.2.10 · 198.51.100.0/24"></textarea>
+				<span class="muted small">Adresses ou plages (CIDR) d’où le mot de passe est accepté, une par ligne.</span>
+			</label>
+			<label class="field">Expiration
+				<select class="inp" bind:value={apExpiry}>
+					{#each appExpiries as [d, label] (d)}<option value={d}>{label}</option>{/each}
+				</select>
+			</label>
+			{#if apFormError}<div class="alert error">{apFormError}</div>{/if}
+			<div class="row" style="justify-content: flex-end">
+				<button type="button" class="btn" onclick={() => (apFor = null)}>Annuler</button>
+				<button type="submit" class="btnp" disabled={!apName.trim() || apUsages.length === 0}>Créer</button>
+			</div>
+		</form>
+	</Modal>
+{/if}
+
+{#if apSecret}
+	<Modal title="Mot de passe d’application" onclose={() => ((apSecret = null), (copied = false))}>
+		<div class="stack">
+			<dl class="kv small">
+				<dt>Nom</dt><dd>{apSecret.name}</dd>
+				<dt>Identifiant</dt><dd class="mono">{apSecret.login}</dd>
+				{#if apSecret.mail}<dt>E-mail</dt><dd>{apSecret.mail}</dd>{/if}
+				<dt>Usages</dt><dd>{apSecret.usages.map(appUsageLabel).join(' · ')}</dd>
+			</dl>
+			<p style="margin: 0">À saisir comme mot de passe dans le client de messagerie ou l’agent, avec l’identifiant ou l’e-mail. Il ne sera plus affiché :</p>
+			<code class="otp apw-secret">{apSecret.password}</code>
+			<div class="row"><button type="button" class="btn" onclick={() => copy(apSecret!.password)}>{copied ? 'Copié' : 'Copier'}</button></div>
+		</div>
+	</Modal>
+{/if}
+
 {#if editing}
 	<Modal title="Modifier {editing.login}" onclose={() => (editing = null)}>
 		<form class="stack" onsubmit={saveEdit}>
@@ -570,14 +731,14 @@
 			<p style="margin: 0">Départ de <b>{leaving.login}</b> : choisissez les actions à appliquer.</p>
 			<label class="row"><input type="checkbox" bind:checked={offDisable} /> Désactiver le compte (annuaire, SSO, postes)</label>
 			<label class="row"><input type="checkbox" bind:checked={offGroups} /> Retirer de tous les groupes ({leaving.member_of?.length ?? 0})</label>
+			<label class="row"><input type="checkbox" bind:checked={offApp} /> Révoquer les mots de passe d’application (messagerie, agents)</label>
 			<p class="muted small" style="margin: 0">
-				La révocation des sessions, des jetons, des mots de passe d’application et des clés SSH s’ajoutera avec le SSO et la gestion des
-				appareils.
+				La révocation des sessions, des jetons et des clés SSH s’ajoutera avec le SSO et la gestion des appareils.
 			</p>
 			{#if offError}<div class="alert error">{offError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (leaving = null)}>Annuler</button>
-				<button type="submit" class="btnp danger-btn" disabled={!offDisable && !offGroups}>Appliquer le départ</button>
+				<button type="submit" class="btnp danger-btn" disabled={!offDisable && !offGroups && !offApp}>Appliquer le départ</button>
 			</div>
 		</form>
 	</Modal>
@@ -691,6 +852,14 @@
 
 <style>
 	.tools { margin: 18px 0 14px; justify-content: space-between; }
+	.apw { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+	.apw-main { min-width: 0; overflow-wrap: anywhere; }
+	.apw-secret { overflow-wrap: anywhere; word-break: break-all; }
+	.usages { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; font-size: 13px; }
+	.usages legend { padding: 0; margin-bottom: 4px; }
+	.danger-t { color: var(--danger); }
+	.warn-t { color: var(--warn); }
+	.bad-t { color: var(--danger); }
 	.pills { display: flex; flex-wrap: wrap; gap: 6px; }
 	.pill { font: inherit; font-size: 13px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--text); }
 	.pill.on { background: var(--accent-bg); border-color: #c7d2fe; color: var(--link); font-weight: 600; }

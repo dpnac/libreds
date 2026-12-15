@@ -38,6 +38,11 @@ tags:
       the primary and installed by the companions on every controller
       running a console.
   - name: companion
+  - name: app-passwords
+    description: |
+      Application passwords (lds_app_…): secondary, revocable passwords for applications that cannot
+      do MFA or SSO (IMAP/SMTP clients, scanners, agents). They are kept in LibreDS only and checked
+      for mail servers through POST /auth/check by registered auth clients (lds_svc_… tokens).
     description: >
       Endpoints called by the libreds-dc companion on each domain
       controller. It enrolls with a one-time token, then authenticates with
@@ -1245,7 +1250,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { disable: { type: boolean }, remove_groups: { type: boolean } } }
+            schema: { type: object, properties: { disable: { type: boolean }, remove_groups: { type: boolean }, revoke_app_passwords: { type: boolean } } }
       responses:
         "200":
           description: Done
@@ -1258,6 +1263,236 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /app-passwords:
+    get:
+      tags: [app-passwords]
+      operationId: listAllAppPasswords
+      summary: Every user's application passwords (without secrets)
+      x-permission: users.read
+      responses:
+        "200":
+          description: Application passwords, newest first
+          content:
+            application/json:
+              schema: { type: object, properties: { app_passwords: { type: array, items: { $ref: "#/components/schemas/AppPassword" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/app-passwords:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [app-passwords]
+      operationId: listAppPasswords
+      summary: A user's application passwords (without secrets)
+      x-permission: users.read
+      responses:
+        "200":
+          description: Application passwords, newest first
+          content:
+            application/json:
+              schema: { type: object, properties: { app_passwords: { type: array, items: { $ref: "#/components/schemas/AppPassword" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [app-passwords]
+      operationId: createAppPassword
+      summary: Issue an application password
+      description: The password is returned once and only its hash is kept.
+      x-permission: users.password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, usages]
+              properties:
+                name: { type: string, maxLength: 64, example: Agent mail }
+                usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+                allowed_networks: { type: array, items: { type: string }, description: Addresses or CIDR prefixes; empty allows any address }
+                expires_in_days: { type: integer, minimum: 0, maximum: 730, description: 0 for no expiry }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [app_password, password]
+                properties:
+                  app_password: { $ref: "#/components/schemas/AppPassword" }
+                  password: { type: string, description: "lds_app_<id>_<secret>, shown once", example: lds_app_7Hq2Kx0a_Wb9mR3tLp6ZcVn4YsE8uJdA2f }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/app-passwords/{pid}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+      - { name: pid, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [app-passwords]
+      operationId: revokeAppPassword
+      summary: Revoke an application password
+      x-permission: users.password
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /auth-clients:
+    get:
+      tags: [app-passwords]
+      operationId: listAuthClients
+      summary: Servers allowed to check credentials
+      x-permission: system.read
+      responses:
+        "200":
+          description: Auth clients
+          content:
+            application/json:
+              schema: { type: object, properties: { auth_clients: { type: array, items: { $ref: "#/components/schemas/AuthClient" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [app-passwords]
+      operationId: createAuthClient
+      summary: Register a server allowed to check credentials
+      description: The token is returned once and only its hash is kept.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, usages]
+              properties:
+                name: { type: string, maxLength: 64, example: Serveur de messagerie }
+                usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+                directory_password: { type: boolean, default: false, description: Also accept directory passwords }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [auth_client, token]
+                properties:
+                  auth_client: { $ref: "#/components/schemas/AuthClient" }
+                  token: { type: string, description: "lds_svc_<id>_<secret>, shown once" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /auth-clients/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [app-passwords]
+      operationId: updateAuthClient
+      summary: Change an auth client
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+                directory_password: { type: boolean }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthClient" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [app-passwords]
+      operationId: deleteAuthClient
+      summary: Remove an auth client; its token stops working at once
+      x-permission: settings.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /auth-clients/{id}/token:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [app-passwords]
+      operationId: rotateAuthClient
+      summary: Replace an auth client's token
+      x-permission: settings.write
+      responses:
+        "200":
+          description: The new token, shown once
+          content:
+            application/json:
+              schema: { type: object, required: [token], properties: { token: { type: string } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /auth/check:
+    post:
+      tags: [app-passwords]
+      operationId: checkCredentials
+      summary: Check a login presented to a mail server
+      description: |
+        Called by `libreds dovecot-auth` (Dovecot checkpassword). A password with the lds_app_ prefix is checked
+        against LibreDS only (owner, usage, expiry, allowed networks, account enabled) and never against the
+        directory. Any other password is the directory password, checked with an LDAP bind only when the auth
+        client accepts directory passwords. Failures are rate limited per account and per client. The answer
+        is always 200; `reason` is for the server's log.
+      security: [{ authClient: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, usage]
+              properties:
+                username: { type: string, description: Login, UPN or e-mail address }
+                password: { type: string, format: password }
+                usage: { type: string, enum: [imap, smtp, pop3, dav] }
+                remote_ip: { type: string, description: Address of the application signing in }
+      responses:
+        "200":
+          description: The decision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /groups:
@@ -1910,6 +2145,10 @@ components:
       type: http
       scheme: bearer
       description: Secret returned by /dc/enroll.
+    authClient:
+      type: http
+      scheme: bearer
+      description: Auth client token (lds_svc_…) returned by POST /auth-clients.
 
   parameters:
     ControllerID:
@@ -1941,6 +2180,48 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    AppPassword:
+      type: object
+      properties:
+        id: { type: string }
+        user_id: { type: string, format: uuid }
+        user_login: { type: string }
+        name: { type: string }
+        usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+        allowed_networks: { type: array, items: { type: string } }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        last_used_at: { type: string, format: date-time }
+        last_used_ip: { type: string }
+        last_used_service: { type: string }
+    AuthClient:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+        directory_password: { type: boolean }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        last_used_at: { type: string, format: date-time }
+        last_used_ip: { type: string }
+    CheckResult:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        method: { type: string, enum: [app_password, directory_password] }
+        reason:
+          type: string
+          enum: [invalid_credentials, usage_not_allowed, client_not_allowed, network_not_allowed, expired,
+                 account_disabled, directory_password_not_allowed, unknown_usage, rate_limited]
+        user:
+          type: object
+          properties: { id: { type: string }, login: { type: string }, upn: { type: string }, mail: { type: string } }
+        app_password:
+          type: object
+          properties: { id: { type: string }, name: { type: string } }
     DNSZone:
       type: object
       properties:

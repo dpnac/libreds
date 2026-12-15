@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/dpnac/libreds/internal/adminlink"
+	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
@@ -59,6 +60,9 @@ type Options struct {
 	Replica *replica.Mode
 	// Endpoints manages the public endpoints' certificates.
 	Endpoints *endpoints.Service
+	// AppPasswords stores application passwords and the servers allowed
+	// to check them.
+	AppPasswords *apppass.Store
 }
 
 // Server is the HTTP API.
@@ -78,7 +82,11 @@ type Server struct {
 	proxies  []netip.Prefix
 	origins  map[string]bool
 	authRate *limiter
-	console  *console
+	apppass  *apppass.Store
+	// Failed credential checks, per account and per auth client.
+	checkUserFail   *limiter
+	checkClientFail *limiter
+	console         *console
 	// relay forwards the API to the primary (replica mode).
 	relay atomic.Pointer[http.Handler]
 	// relays: replicas whose console relays the API here.
@@ -92,6 +100,10 @@ func New(o Options) (*Server, error) {
 		version: o.Version, started: time.Now(),
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
+		apppass:  o.AppPasswords,
+
+		checkUserFail:   newLimiter(6, 5),
+		checkClientFail: newLimiter(120, 60),
 	}
 	for _, p := range o.Config.HTTP.TrustedProxies {
 		pfx, err := parsePrefix(p)
@@ -139,6 +151,7 @@ const (
 	partial                  // a session at a stage listed in route.stages
 	full                     // a fully signed-in session, plus route.perm if set
 	controller               // a libreds-dc companion (bearer secret)
+	authClient               // a server checking credentials (bearer token)
 )
 
 type route struct {
@@ -239,6 +252,17 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/dc/jobs/{id}/result", access: controller, handler: s.dcJobResult},
 		{method: "POST", path: "/dc/heartbeat", access: controller, handler: s.dcHeartbeat},
 
+		{method: "GET", path: "/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAllAppPasswords},
+		{method: "GET", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAppPasswords},
+		{method: "POST", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersPassword, handler: s.createAppPassword},
+		{method: "DELETE", path: "/users/{id}/app-passwords/{pid}", access: full, perm: rbac.UsersPassword, handler: s.revokeAppPassword},
+		{method: "GET", path: "/auth-clients", access: full, perm: rbac.SystemRead, handler: s.listAuthClients},
+		{method: "POST", path: "/auth-clients", access: full, perm: rbac.SettingsWrite, handler: s.createAuthClient},
+		{method: "PATCH", path: "/auth-clients/{id}", access: full, perm: rbac.SettingsWrite, handler: s.updateAuthClient},
+		{method: "POST", path: "/auth-clients/{id}/token", access: full, perm: rbac.SettingsWrite, handler: s.rotateAuthClient},
+		{method: "DELETE", path: "/auth-clients/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteAuthClient},
+		{method: "POST", path: "/auth/check", access: authClient, handler: s.checkCredentials},
+
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},
 		{method: "POST", path: "/admins/{id}/reset-mfa", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminMFA},
@@ -277,14 +301,23 @@ func (s *Server) wrap(rt route) http.Handler {
 			return
 		}
 		ctx := r.Context()
-		if rt.access == controller {
+		switch rt.access {
+		case controller:
 			cctx, err := s.authenticateController(r)
 			if err != nil {
 				writeError(w, r, s.log, err)
 				return
 			}
 			ctx = cctx
-		} else if rt.access != public {
+		case authClient:
+			cctx, err := s.authenticateAuthClient(r)
+			if err != nil {
+				writeError(w, r, s.log, err)
+				return
+			}
+			ctx = cctx
+		case public:
+		default:
 			p, err := s.authenticate(r)
 			if err != nil {
 				clearSessionCookie(w, s.cfg.SecureCookies())

@@ -323,20 +323,59 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	if err := d.DeleteUser(ctx, id); err != nil {
 		return fmt.Errorf("delete user: %w", err)
 	}
-	return s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u})
+	if err := s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u}); err != nil {
+		return err
+	}
+	if s.revoker != nil {
+		if _, err := s.revoker.RevokeUser(ctx, u); err != nil {
+			return fmt.Errorf("revoke application passwords: %w", err)
+		}
+	}
+	return nil
+}
+
+// FindUser returns the account a person signs in with (login, UPN or
+// e-mail address) for a credential check. Built-in accounts and the
+// accounts LibreDS uses itself are never found.
+func (s *Service) FindUser(ctx context.Context, name string) (directory.User, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return directory.User{}, err
+	}
+	u, err := d.FindUser(ctx, name)
+	if err != nil {
+		return directory.User{}, fmt.Errorf("find user: %w", err)
+	}
+	if u.Builtin || s.isHidden(u.Login) {
+		return directory.User{}, directory.ErrNotFound
+	}
+	return u, nil
+}
+
+// CheckPassword checks a user's directory password.
+func (s *Service) CheckPassword(ctx context.Context, u directory.User, password string) (bool, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return false, err
+	}
+	ok, err := d.CheckPassword(ctx, u, password)
+	if err != nil {
+		return false, fmt.Errorf("check password: %w", err)
+	}
+	return ok, nil
 }
 
 // Offboarding lists what to do when someone leaves. Revoking sessions,
-// tokens, application passwords and SSH keys arrives with the SSO and
-// device phases.
+// tokens and SSH keys arrives with the SSO and device phases.
 type Offboarding struct {
-	Disable      bool `json:"disable"`
-	RemoveGroups bool `json:"remove_groups"`
+	Disable            bool `json:"disable"`
+	RemoveGroups       bool `json:"remove_groups"`
+	RevokeAppPasswords bool `json:"revoke_app_passwords"`
 }
 
 // Offboard applies the departure actions and returns how many were done.
 func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (directory.User, int, error) {
-	if !in.Disable && !in.RemoveGroups {
+	if !in.Disable && !in.RemoveGroups && !in.RevokeAppPasswords {
 		return directory.User{}, 0, FieldErrors{"actions": "required"}
 	}
 	d, err := s.connect(ctx)
@@ -373,6 +412,16 @@ func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (dire
 		}
 		done["removed_from"] = removed
 		n++
+	}
+	if in.RevokeAppPasswords && s.revoker != nil {
+		k, err := s.revoker.RevokeUser(ctx, before)
+		if err != nil {
+			return directory.User{}, 0, fmt.Errorf("revoke application passwords: %w", err)
+		}
+		if k > 0 {
+			done["app_passwords_revoked"] = k
+			n++
+		}
 	}
 	after, err := d.User(ctx, id)
 	if err != nil {

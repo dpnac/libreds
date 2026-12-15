@@ -44,6 +44,8 @@ const errors: Record<string, string> = {
 	acme_not_configured: 'Renseignez d’abord le compte ACME et au moins un fournisseur DNS.',
 	no_zone: 'Aucune zone de vos fournisseurs DNS ne contient ce nom.',
 	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
+	name_taken: 'Ce nom est déjà utilisé.',
+	too_many: 'Cet utilisateur a déjà 25 mots de passe d’application : révoquez-en un.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 
@@ -106,6 +108,13 @@ export const actionLabels: Record<string, string> = {
 	'endpoint.renew': 'Renouvellement demandé',
 	'endpoint.issue': 'Certificat émis',
 	'endpoint.delete': 'Point d’entrée supprimé',
+	'app_passwords.create': 'Mot de passe d’application créé',
+	'app_passwords.revoke': 'Mot de passe d’application révoqué',
+	'app_passwords.revoke_all': 'Mots de passe d’application révoqués',
+	'auth_clients.create': 'Client d’authentification créé',
+	'auth_clients.update': 'Client d’authentification modifié',
+	'auth_clients.rotate': 'Jeton d’un client d’authentification renouvelé',
+	'auth_clients.delete': 'Client d’authentification supprimé',
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
 	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'
@@ -193,3 +202,22 @@ export function relative(iso?: string | null): string {
 	if (s < 172800) return 'hier';
 	return `il y a ${Math.floor(s / 86400)} jours`;
 }
+
+// Application password usages, in the order of the forms.
+export const appUsages: { key: 'imap' | 'pop3' | 'smtp' | 'dav'; label: string; help: string }[] = [
+	{ key: 'imap', label: 'IMAP', help: 'lire la messagerie' },
+	{ key: 'smtp', label: 'SMTP', help: 'envoyer des e-mails' },
+	{ key: 'pop3', label: 'POP3', help: 'relever la messagerie' },
+	{ key: 'dav', label: 'CalDAV / CardDAV', help: 'agendas et contacts' }
+];
+export const appUsageLabel = (u: string) => appUsages.find((x) => x.key === u)?.label ?? u;
+
+// Expiry choices for a new application password (days, 0 = never).
+export const appExpiries: [number, string][] = [
+	[0, 'Jamais'],
+	[30, '30 jours'],
+	[90, '90 jours'],
+	[180, '6 mois'],
+	[365, '1 an'],
+	[730, '2 ans']
+];

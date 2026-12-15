@@ -297,3 +297,31 @@ export interface DNSRecord {
 	dynamic: boolean;
 	origin: 'manual' | 'samba' | 'dynamic';
 }
+
+export type AppUsage = 'imap' | 'pop3' | 'smtp' | 'dav';
+
+export interface AppPassword {
+	id: string;
+	user_id: string;
+	user_login: string;
+	name: string;
+	usages: AppUsage[];
+	allowed_networks: string[] | null;
+	expires_at?: string;
+	created_at: string;
+	created_by: string;
+	last_used_at?: string;
+	last_used_ip?: string;
+	last_used_service?: string;
+}
+
+export interface AuthClient {
+	id: string;
+	name: string;
+	usages: AppUsage[];
+	directory_password: boolean;
+	created_at: string;
+	created_by: string;
+	last_used_at?: string;
+	last_used_ip?: string;
+}

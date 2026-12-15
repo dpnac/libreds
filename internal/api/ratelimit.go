@@ -56,3 +56,16 @@ func (l *limiter) allow(key string) bool {
 	b.tokens--
 	return true
 }
+
+// blocked reports whether key has no token left, without consuming one:
+// callers that only count failures check it first, then call allow on
+// failure.
+func (l *limiter) blocked(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, ok := l.buckets[key]
+	if !ok {
+		return false
+	}
+	return min(l.burst, b.tokens+l.now().Sub(b.last).Seconds()*l.rate) < 1
+}
