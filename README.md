@@ -68,6 +68,42 @@ Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -u
 À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP
 sont illisibles).
 
+## Ressources machine
+
+Valeurs indicatives par serveur (principal ou réplica), à ajuster selon l'usage réel. La mémoire vive
+est la ressource qui compte : Samba AD et PostgreSQL en consomment l'essentiel.
+
+| Service | Mémoire au repos |
+|---|---|
+| Samba AD (annuaire, Kerberos, DNS) | 400 à 700 Mo |
+| PostgreSQL | 150 à 300 Mo (~100 Mo sur un réplica, dont la console relaie l'API vers le principal) |
+| LibreDS (API, console, tâches) | 50 à 150 Mo |
+| Hydra (SSO) | 50 à 100 Mo |
+| step-ca (certificats, cartes à puce) | 30 à 60 Mo, sur le principal |
+| FreeRADIUS (facultatif) | 30 à 80 Mo |
+| Système (Debian, chrony, SSH, journald) | ~300 Mo |
+
+| Taille du domaine | Par serveur | Disque |
+|---|---|---|
+| Jusqu'à ~100 comptes et ~150 postes | 2 vCPU, 4 Go de RAM, 2 Go de swap | 40 Go SSD |
+| 100 à 1 000 comptes | 2 à 4 vCPU, 8 Go de RAM | 60 à 80 Go SSD |
+| Au-delà de 1 000 comptes | 4 vCPU, 8 à 16 Go de RAM | 100 Go SSD ou plus |
+
+2 Go de RAM avec du swap suffisent pour un essai, pas pour la production : les mises à jour de Samba
+et les migrations de la base demandent de la marge.
+
+- **Machine virtuelle complète** (KVM, VMware, Hyper-V…), pas un conteneur OpenVZ/LXC : Samba AD a
+  besoin des attributs étendus et des ACL du système de fichiers.
+- **Disque SSD** : Samba et PostgreSQL font beaucoup de petites écritures.
+- **Processeur garanti** plutôt qu'en rafale (« burst ») : connexions Kerberos et signatures de
+  certificats doivent répondre sans attendre.
+- **Latence entre contrôleurs** : confortable sous 50 ms, acceptable jusqu'à ~150 ms ; quelques Go par
+  mois de trafic suffisent pour un petit domaine.
+- **Disque, ce qui grossit** : système et paquets ~5 Go ; annuaire et SYSVOL quelques centaines de Mo ;
+  base PostgreSQL surtout par les journaux (audit, connexions), de l'ordre de 1 à 5 Go par an pour
+  100 comptes ; sauvegardes locales 2 à 3 fois la base avant copie ailleurs ; journaux système à
+  plafonner (`SystemMaxUse=1G` dans `/etc/systemd/journald.conf`).
+
 ## Développement
 
 Prérequis : Go (voir `go.mod`), Node 22, PostgreSQL.
