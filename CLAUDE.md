@@ -31,7 +31,7 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
 | `cmd/libreds-dc` | Go | Compagnon des contrôleurs : santé, réplication, synchro SYSVOL |
 | PostgreSQL | — | État LibreDS + **file de tâches** (pas de NATS : moins de dépendances) |
 | Ory Hydra | reconditionné en `libreds-hydra` | Serveur OIDC/OAuth 2.0 ; LibreDS fournit login + consent + MFA |
-| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats SSH |
+| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats SSH, certificats KDC et de carte à puce |
 | FreeRADIUS | Recommends | RADIUS / 802.1X (PEAP-MSCHAPv2 contre l'AD, EAP-TLS avec les certificats machines) |
 
 Connecteurs derrière des interfaces Go (`UserProvider`, `GroupProvider`, `DNSProvider`,
@@ -93,6 +93,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
    contrôleur unique… chaque point avec son impact et un lien vers la correction.
 9. **Conformité RGPD / NIS2** : journal d'audit infalsifiable (chaîne d'empreintes vérifiable),
    durées de conservation par journal, demandes des personnes (export, effacement) avec échéance.
+10. **Carte à puce / PKINIT** : ouverture de session Windows et Linux avec une clé USB ou une carte PIV ;
+   paire de clés générée sur la carte, code PIN jamais transmis ; certificat de connexion (UPN,
+   extension SID pour la liaison forte) émis par step-ca ; certificats KDC des contrôleurs et PKINIT
+   du KDC Samba ; CA publiée dans NTAuth par l'agent ou une GPO ; CRL servie par les contrôleurs ;
+   attribution, suspension, renouvellement, révocation (perte, départ en un clic) ; SSSD `p11_child`
+   sous Linux. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
 
 ## Découpage proposé
 
@@ -105,7 +111,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 4. **Appareils et accès** : agent Linux puis Windows, enrôlement, inventaire, sudo AD, certificats,
    autorité SSH (module 3), RADIUS / 802.1X (module 2).
 5. **Sécurité avancée** : accès conditionnel, élévation temporaire, LAPS, passkeys, journal des connexions,
-   passe d'accès temporaire (module 6), score de sécurité (module 8).
+   passe d'accès temporaire (module 6), cartes à puce PKINIT (module 10), score de sécurité (module 8).
 6. **Gouvernance** : cycle de vie, revues d'accès, demandes d'accès (module 4), conformité RGPD / NIS2 (module 9).
 7. **Exploitation** : supervision, sites et topologie (module 7), corbeille (module 5), sauvegardes, webhooks,
    mises à jour depuis la console.
