@@ -168,14 +168,28 @@ sudo apt update && sudo apt install libreds-agent`);
 `
 			: '';
 		const dns = created.dns ? ` --dns ${created.dns}` : '';
-		return `$ErrorActionPreference = 'Stop'
+		// One block: pasted in a console, it stops at the first error.
+		// curl.exe (Windows 10 and later) downloads without trusting the
+		// console's certificate; Windows PowerShell's script callback fails
+		// there ("unexpected error on send"), a certificate policy does not.
+		return `& {
+$ErrorActionPreference = 'Stop'
 ${nrpt}$msi = "$env:TEMP\\libreds-agent.msi"
-[Net.ServicePointManager]::SecurityProtocol = 'Tls12'
-[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-$tls = @{}
-if ($PSVersionTable.PSVersion.Major -ge 6) { $tls.SkipCertificateCheck = $true }
-Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(w.msi_url)} -OutFile $msi @tls
-[Net.ServicePointManager]::ServerCertificateValidationCallback = $null
+$url = ${psQuote(w.msi_url)}
+if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+  curl.exe -k -f -sS -o $msi $url
+  if ($LASTEXITCODE -ne 0) { throw "Téléchargement de l'installateur impossible (curl : code $LASTEXITCODE)" }
+} elseif ($PSVersionTable.PSVersion.Major -ge 6) {
+  Invoke-WebRequest -UseBasicParsing -SkipCertificateCheck -Uri $url -OutFile $msi
+} else {
+  if (-not ('LibreDSTrustAll' -as [type])) {
+    Add-Type 'public class LibreDSTrustAll : System.Net.ICertificatePolicy { public bool CheckValidationResult(System.Net.ServicePoint s, System.Security.Cryptography.X509Certificates.X509Certificate c, System.Net.WebRequest r, int p) { return true; } }'
+  }
+  $policy = [Net.ServicePointManager]::CertificatePolicy
+  [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+  [Net.ServicePointManager]::CertificatePolicy = New-Object LibreDSTrustAll
+  try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $msi } finally { [Net.ServicePointManager]::CertificatePolicy = $policy }
+}
 if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ${psQuote(w.msi_sha256)}) { throw 'Installateur altéré : empreinte SHA-256 différente' }
 $p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $msi + '"'), '/qn' -Wait -PassThru
 if ($p.ExitCode -ne 0) { throw "msiexec : code $($p.ExitCode)" }
@@ -185,7 +199,8 @@ $ErrorActionPreference = 'Continue'
 $rc = $LASTEXITCODE
 Remove-Item Env:LIBREDS_AGENT_TOKEN
 if ($rc -ne 0) { throw "Jonction non terminée (code $rc) : corrigez la cause puis relancez la commande join" }
-Restart-Computer -Confirm`;
+Restart-Computer -Confirm
+}`;
 	});
 	const isWindows = (d: Device) => d.facts.platform === 'windows';
 	const tokenState = (t: DeviceToken) =>

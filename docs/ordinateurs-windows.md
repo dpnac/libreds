@@ -36,9 +36,10 @@ Le script :
 
 1. si le nom de la console est dans le domaine AD, ajoute une règle NRPT qui le fait résoudre par le
    contrôleur principal (l'agent la remplace par celle du domaine une fois joint) ;
-2. télécharge l'installateur (`libreds-agent.msi`) depuis la console et vérifie son empreinte
-   SHA-256, donnée par la console avec le jeton (le certificat de la console peut ne pas encore être
-   reconnu par Windows : c'est l'empreinte qui fait foi) ;
+2. télécharge l'installateur (`libreds-agent.msi`) depuis la console, avec `curl.exe` (Windows 10 et
+   plus récents) ou PowerShell, et vérifie son empreinte SHA-256, donnée par la console avec le jeton
+   (le certificat de la console peut ne pas encore être reconnu par Windows : c'est l'empreinte qui
+   fait foi) ;
 3. l'installe dans `C:\Program Files\LibreDS` avec le service **LibreDS Agent** (`libreds-agent`) ;
 4. lance `libreds-agent.exe join`, avec le jeton passé par une variable d'environnement (jamais sur la
    ligne de commande). L'agent :
@@ -50,6 +51,8 @@ Le script :
      confie à la hiérarchie du domaine ; `--no-ntp` laisse l'horloge telle quelle ;
    - joint le domaine avec ce mot de passe (jonction « non sécurisée » d'un compte pré-créé, sans
      identifiant d'administrateur), que Windows remplace après le redémarrage.
+
+Le script forme un seul bloc (`& { … }`) : collé dans PowerShell, il s'arrête à la première erreur.
 
 Si la jonction échoue (DNS, horloge, réseau), corriger la cause puis relancer la commande `join` :
 elle reprend sans nouveau jeton.
