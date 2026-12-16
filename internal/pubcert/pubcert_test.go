@@ -112,3 +112,33 @@ func TestWriteRejects(t *testing.T) {
 		t.Error("mismatched key accepted")
 	}
 }
+
+func TestSSOMarkers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "public")
+	a := testCert(t, "sso.example.org", time.Now().Add(90*24*time.Hour))
+	a.Service = "sso"
+	b := testCert(t, "console.example.org", time.Now().Add(90*24*time.Hour))
+	if _, err := Write(dir, []dcproto.ConsoleCert{a, b}, -1, -1); err != nil {
+		t.Fatal(err)
+	}
+	if got := SSOHosts(dir); len(got) != 1 || !got["sso.example.org"] {
+		t.Fatalf("SSOHosts = %v", got)
+	}
+	if changed, err := Write(dir, []dcproto.ConsoleCert{a, b}, -1, -1); err != nil || changed {
+		t.Fatalf("second Write = %v, %v", changed, err)
+	}
+	// Back to a console name: the marker goes, the certificate stays.
+	a.Service = ""
+	if changed, err := Write(dir, []dcproto.ConsoleCert{a, b}, -1, -1); err != nil || !changed {
+		t.Fatalf("Write = %v, %v", changed, err)
+	}
+	if got := SSOHosts(dir); len(got) != 0 {
+		t.Fatalf("SSOHosts = %v", got)
+	}
+	if m, err := Load(dir); err != nil || m["sso.example.org"] == nil {
+		t.Fatalf("Load = %v, %v", m, err)
+	}
+	if got := SSOHosts(filepath.Join(dir, "missing")); len(got) != 0 {
+		t.Fatalf("missing dir: %v", got)
+	}
+}

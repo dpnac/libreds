@@ -166,6 +166,20 @@ func TestEndpointsAPI(t *testing.T) {
 	ro.expectErr(403, "forbidden", "DELETE", "/endpoints/dns-providers/"+pid, nil)
 	ro.expectErr(403, "forbidden", "POST", "/endpoints", map[string]any{"hostname": "api.entreprise.fr", "service": "api"})
 	ro.expectErr(403, "forbidden", "DELETE", "/endpoints/"+id, nil)
+	ro.expectErr(403, "forbidden", "PATCH", "/endpoints/"+id, map[string]any{"service": "sso"})
+
+	// The service of a name can change (sso restricts it to the single
+	// sign-on); audited.
+	if f := fields(t, admin.do("PATCH", "/endpoints/"+id, map[string]any{"service": "tout"})); f["service"] != "invalid" {
+		t.Errorf("service = %v", f)
+	}
+	admin.expectErr(404, "not_found", "PATCH", "/endpoints/00000000-0000-0000-0000-000000000000", map[string]any{"service": "sso"})
+	if up := admin.must(200, "PATCH", "/endpoints/"+id, map[string]any{"service": "sso"}); up["service"] != "sso" {
+		t.Fatalf("updated = %v", up)
+	}
+	if ev := admin.must(200, "GET", "/audit?action=endpoint.update", nil)["events"].([]any); len(ev) != 1 {
+		t.Errorf("endpoint.update audit = %v", ev)
+	}
 
 	admin.must(204, "DELETE", "/endpoints/"+id, nil)
 	admin.expectErr(404, "not_found", "DELETE", "/endpoints/"+id, nil)

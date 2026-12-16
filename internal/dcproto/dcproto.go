@@ -42,6 +42,9 @@ type ConsoleCert struct {
 	Hostname string `json:"hostname"`
 	CertPEM  string `json:"cert_pem"`
 	KeyPEM   string `json:"key_pem"`
+	// Service is the endpoint's service; "sso" restricts the name to the
+	// single sign-on (no administration console).
+	Service string `json:"service,omitempty"`
 }
 
 // ConsoleCertsPayload is the payload of JobConsoleCerts: the full set of

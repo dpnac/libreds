@@ -1,6 +1,7 @@
 // Package pubcert stores the public endpoints' certificates where the
 // console loads them: one <hostname>.crt (chain) and <hostname>.key per
-// name, in a directory owned by the console's user. The primary writes
+// name, plus <hostname>.sso for a name restricted to the single sign-on,
+// in a directory owned by the console's user. The primary writes
 // them itself; the companions write them on the other hosts.
 package pubcert
 
@@ -25,6 +26,27 @@ import (
 )
 
 var hostRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// A marker file <hostname>.sso restricts the name to the single sign-on.
+const (
+	ssoService = "sso"
+	ssoSuffix  = ".sso"
+)
+
+// SSOHosts returns the names of dir restricted to the single sign-on.
+func SSOHosts(dir string) map[string]bool {
+	out := map[string]bool{}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if h, ok := strings.CutSuffix(e.Name(), ssoSuffix); ok && !e.IsDir() && ValidHostname(h) {
+			out[h] = true
+		}
+	}
+	return out
+}
 
 // ValidHostname reports whether h is a lowercase DNS name usable as a file
 // name here.
@@ -63,6 +85,14 @@ func Write(dir string, certs []dcproto.ConsoleCert, uid, gid int) (bool, error) 
 			}
 			changed = changed || ch
 		}
+		if c.Service == ssoService {
+			keep[c.Hostname+ssoSuffix] = true
+			ch, err := writeFile(filepath.Join(dir, c.Hostname+ssoSuffix), []byte(ssoService+"\n"), 0o644, uid, gid)
+			if err != nil {
+				return changed, err
+			}
+			changed = changed || ch
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -70,7 +100,7 @@ func Write(dir string, certs []dcproto.ConsoleCert, uid, gid int) (bool, error) 
 	}
 	for _, e := range entries {
 		n := e.Name()
-		if keep[n] || e.IsDir() || (!strings.HasSuffix(n, ".crt") && !strings.HasSuffix(n, ".key")) {
+		if keep[n] || e.IsDir() || (!strings.HasSuffix(n, ".crt") && !strings.HasSuffix(n, ".key") && !strings.HasSuffix(n, ssoSuffix)) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, n)); err != nil {

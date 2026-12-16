@@ -173,6 +173,11 @@ func TestSSOAPI(t *testing.T) {
 	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 	admin.enroll()
 	withHydra := env.useSSO()
+	// The issuer's name is restricted to the single sign-on: the sign-in
+	// through Hydra below goes through that filter.
+	env.server.ssoHosts = &ssoHostCache{load: func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"sso.example.test": true}, nil
+	}}
 
 	// A directory user with a temporary password.
 	cu := admin.must(201, "POST", "/users", map[string]any{"given_name": "Emma", "family_name": "Moreau"})
@@ -353,6 +358,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 
 	// Sign-in through Hydra: authorization code flow.
 	br := env.browserClient()
+	br.expectErr(404, "not_found", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 	q := url.Values{"client_id": {id}, "response_type": {"code"}, "scope": {"openid profile email"},
 		"redirect_uri": {"https://wiki.example.test/cb"}, "state": {"etat-0123456789"}, "nonce": {"nonce-0123456789"}}
 	loc := br.follow(ssoIssuer + "/oauth2/auth?" + q.Encode())
@@ -413,6 +419,11 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 	bot := env.client()
 	bot.hdr = []string{"Authorization", "Bearer " + at}
 	bot.must(200, "GET", "/sso/clients", nil)
+	// The same on the issuer's name, restricted to the single sign-on.
+	sbot := env.browserClient()
+	sbot.hdr = bot.hdr
+	sbot.must(200, "GET", "/sso/clients", nil)
+	sbot.expectErr(403, "forbidden", "GET", "/users", nil)
 	bot.expectErr(403, "forbidden", "PUT", "/sso/settings", map[string]any{"enabled": false})
 	bot.expectErr(403, "forbidden", "GET", "/users", nil)
 	// A new secret ends the tokens of the old one.

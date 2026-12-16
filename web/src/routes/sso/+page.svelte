@@ -267,7 +267,10 @@
 			<label class="field" style="flex: 2 1 320px"
 				>Adresse de l’émetteur
 				<input class="inp mono" bind:value={sIssuer} placeholder="https://sso.entreprise.fr" disabled={!write} />
-				<span class="muted small">Adresse publique HTTPS de cette console, que les applications utilisent (un point d’entrée Let’s Encrypt est recommandé).</span>
+				<span class="muted small"
+					>Adresse publique HTTPS de cette console, que les applications utilisent (un point d’entrée Let’s Encrypt est recommandé). Déclarez ce nom
+					avec le service « SSO seulement » dans <a href="/endpoints">Points d’entrée</a> : la console d’administration n’y répondra pas.</span
+				>
 			</label>
 			<label class="field" style="flex: 1 1 140px"
 				>Durée de session (heures)

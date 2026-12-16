@@ -36,10 +36,13 @@
 	// ------------------------------------------------------------ table
 	const services: Record<Endpoint['service'], string> = {
 		console: 'Console & SSO',
+		sso: 'SSO seulement',
 		enroll: 'Enrôlement des appareils',
 		api: 'API',
 		custom: 'Personnalisé'
 	};
+	const ssoHint =
+		'Ce nom ne sert que la connexion unique : pages de connexion, Mon espace, serveur OpenID Connect et API des comptes de service. La console d’administration y répond « introuvable ».';
 	const issuers: Record<Endpoint['issuer'], string> = {
 		acme: 'Let’s Encrypt (public) — DNS-01',
 		internal: 'CA interne — reconnue par les ordinateurs inscrits',
@@ -65,6 +68,17 @@
 		} catch (err) {
 			error = dirErrorText(err);
 		}
+	}
+
+	async function setService(e: Endpoint, service: Endpoint['service']) {
+		if (service === e.service) return;
+		try {
+			await api('PATCH', `/endpoints/${e.id}`, { service });
+			toast(`${e.hostname} : ${services[service]}`);
+		} catch (err) {
+			error = dirErrorText(err);
+		}
+		await load();
 	}
 
 	async function remove(e: Endpoint) {
@@ -324,7 +338,13 @@
 							{e.hostname}
 							{#if e.status === 'failed' && e.last_error}<div class="err small">{e.last_error}</div>{/if}
 						</th>
-						<td>{services[e.service] ?? e.service}</td>
+						<td>
+							{#if canWrite}
+								<select class="inp svc" aria-label="Service de {e.hostname}" value={e.service} onchange={(ev) => setService(e, ev.currentTarget.value as Endpoint['service'])}>
+									{#each Object.entries(services) as [k, label] (k)}<option value={k}>{label}</option>{/each}
+								</select>
+							{:else}{services[e.service] ?? e.service}{/if}
+						</td>
 						<td>
 							{#if e.issuer === 'internal'}<span class="chip accent" title="Reconnu par les ordinateurs inscrits">CA interne</span>
 							{:else if e.issuer === 'self'}<span class="chip warn" title="Non reconnu par les navigateurs : pour les tests">Auto-signé</span>
@@ -457,6 +477,9 @@
 					{#each Object.entries(services) as [k, label] (k)}<option value={k}>{label}</option>{/each}
 				</select>
 			</label>
+			{#if nService === 'sso'}
+				<div class="muted small">{ssoHint}</div>
+			{/if}
 			<label class="field">Certificat
 				<select class="inp" bind:value={nIssuer} onchange={previewRoute}>
 					{#each Object.entries(issuers) as [k, label] (k)}
@@ -543,4 +566,5 @@
 	.ok { color: var(--ok); font-weight: 600; }
 	.okmsg { color: var(--ok); margin-top: 4px; word-break: break-word; }
 	.chip + .chip { margin-left: 4px; }
+	.svc { padding: 4px 6px; font-size: 13px; width: auto; max-width: 100%; }
 </style>

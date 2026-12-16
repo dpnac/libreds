@@ -36,6 +36,23 @@ Les secrets de Hydra (signature des jetons, cookies) sont générés à l'activa
 maîtresse (`/var/lib/libreds/master.key`). Après un changement de l'adresse de l'émetteur, reconfigurez les applications : les jetons déjà émis
 portent l'ancienne.
 
+### Séparer le SSO de la console d'administration
+
+Dans **Points d'entrée**, déclarez le nom de l'émetteur avec le service **SSO seulement** (colonne
+« Service », modifiable à tout moment). Sur ce nom, LibreDS ne sert plus que :
+
+- les pages de connexion (`/connexion…`) et **Mon espace** (`/compte`), et leur API (`/api/v1/sign-in…`,
+  `/api/v1/account…`) ; l'adresse racine renvoie vers `/compte` ;
+- les points de terminaison OpenID Connect (`/oauth2/…`, `/.well-known/…`, `/userinfo`) ;
+- l'API d'administration **avec un jeton de compte de service** (`Authorization: Bearer`) : les routes
+  réservées aux administrateurs connectés, limitées aux portées du compte.
+
+La console d'administration, sa connexion (`/api/v1/auth/login`), l'assistant d'initialisation, la
+spécification OpenAPI et les routes des agents et des compagnons répondent « introuvable » (404) sur ce
+nom. Administrez depuis un autre nom, par exemple `console.entreprise.lan` (certificat de la CA interne),
+ou l'adresse du contrôleur. Le changement s'applique en moins de 15 secondes sur le contrôleur
+principal ; les réplicas le reçoivent avec les certificats (compagnon 0.4.1).
+
 Points de terminaison (affichés dans la page) :
 
 | | Adresse |

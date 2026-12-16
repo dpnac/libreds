@@ -233,7 +233,7 @@ export interface ImportResult {
 export interface Endpoint {
 	id: string;
 	hostname: string;
-	service: 'console' | 'enroll' | 'api' | 'custom';
+	service: 'console' | 'sso' | 'enroll' | 'api' | 'custom';
 	issuer: 'acme' | 'internal' | 'self';
 	status: 'pending' | 'issuing' | 'valid' | 'failed';
 	last_error?: string;

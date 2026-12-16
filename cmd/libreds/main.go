@@ -33,6 +33,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -303,11 +304,27 @@ func runServe(ctx context.Context, args []string) error {
 	if hydra != nil {
 		ssoProxy = hydra.Proxy()
 	}
+	// Names restricted to the single sign-on: the primary reads its
+	// endpoints, a replica the markers its companion writes.
+	ssoHosts := func(ctx context.Context) (map[string]bool, error) {
+		hosts := pubcert.SSOHosts(publicCertDir(e.cfg))
+		if rep != nil {
+			return hosts, nil
+		}
+		names, err := epSvc.SSOHosts(ctx)
+		if err != nil {
+			return hosts, err //nolint:wrapcheck // wrapped by endpoints.
+		}
+		for _, h := range names {
+			hosts[h] = true
+		}
+		return hosts, nil
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy,
+		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts,
 	})
 	if err != nil {
 		return err

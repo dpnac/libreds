@@ -520,6 +520,33 @@ func TestInternalAndSelfSigned(t *testing.T) {
 	if sl.Issuer.String() != sl.Subject.String() || time.Until(sl.NotAfter) < 360*24*time.Hour {
 		t.Errorf("self-signed certificate: issuer %s, not after %s", sl.Issuer, sl.NotAfter)
 	}
+	// A name restricted to the single sign-on: the bundle and the local
+	// copy tell it, with a new generation for the other consoles.
+	b, err := Bundle(ctx, e.pool, s.box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetService(ctx, self.ID, "tout"); !errors.Is(err, ErrInvalidService) {
+		t.Fatalf("invalid service = %v", err)
+	}
+	if _, err := s.SetService(ctx, self.ID, ServiceSSO); err != nil {
+		t.Fatal(err)
+	}
+	b2, err := Bundle(ctx, e.pool, s.box)
+	if err != nil || b2.Generation != b.Generation+1 {
+		t.Fatalf("generation %d -> %d, %v", b.Generation, b2.Generation, err)
+	}
+	for _, c := range b2.Certs {
+		if want := map[bool]string{true: ServiceSSO}[c.Hostname == "bac-a-sable.entreprise.lan"]; c.Service != want {
+			t.Errorf("%s service = %q", c.Hostname, c.Service)
+		}
+	}
+	if h, err := s.SSOHosts(ctx); err != nil || len(h) != 1 || h[0] != "bac-a-sable.entreprise.lan" {
+		t.Errorf("SSOHosts = %v, %v", h, err)
+	}
+	if h := pubcert.SSOHosts(s.LocalDir); len(h) != 1 || !h["bac-a-sable.entreprise.lan"] {
+		t.Errorf("local markers = %v", h)
+	}
 	// Renewal without an ACME account still covers them.
 	if _, err := e.pool.Exec(ctx, `UPDATE endpoints SET not_after = now() + interval '1 day'`); err != nil {
 		t.Fatal(err)

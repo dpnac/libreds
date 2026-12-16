@@ -220,8 +220,27 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return endpointsError(err)
 	}
+	s.ssoHosts.reset()
 	s.queue.Notify()
 	writeJSON(w, http.StatusCreated, e)
+	return nil
+}
+
+// updateEndpoint changes the service an endpoint's name is for.
+func (s *Server) updateEndpoint(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Service string `json:"service"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	e, err := s.ep.SetService(r.Context(), r.PathValue("id"), req.Service)
+	if err != nil {
+		return endpointsError(err)
+	}
+	s.ssoHosts.reset()
+	s.queue.Notify()
+	writeJSON(w, http.StatusOK, e)
 	return nil
 }
 
@@ -239,6 +258,7 @@ func (s *Server) deleteEndpoint(w http.ResponseWriter, r *http.Request) error {
 	if err := s.ep.Delete(r.Context(), r.PathValue("id")); err != nil {
 		return endpointsError(err)
 	}
+	s.ssoHosts.reset()
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

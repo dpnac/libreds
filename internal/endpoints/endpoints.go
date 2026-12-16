@@ -70,8 +70,13 @@ const (
 var Issuers = []string{IssuerACME, IssuerInternal, IssuerSelf}
 
 // Services an endpoint can be declared for. They are all served by the
-// console's HTTPS listener; the service is informative.
-var Services = []string{"console", "enroll", "api", "custom"}
+// console's HTTPS listener; only "sso" changes what answers on the name.
+var Services = []string{"console", "sso", "enroll", "api", "custom"}
+
+// ServiceSSO restricts a name to the single sign-on: sign-in pages,
+// Mon espace, the OAuth 2.0 server and the API for service accounts; the
+// administration console does not answer there.
+const ServiceSSO = "sso"
 
 // Errors.
 var (
@@ -431,6 +436,58 @@ func (s *Service) Renew(ctx context.Context, id string) (Endpoint, error) {
 	return out, err //nolint:wrapcheck // wrapped in the callback.
 }
 
+// SetService changes the service of an endpoint. The consoles of the
+// controllers learn it with the certificates.
+func (s *Service) SetService(ctx context.Context, id, service string) (Endpoint, error) {
+	if !slices.Contains(Services, service) {
+		return Endpoint{}, ErrInvalidService
+	}
+	var out Endpoint
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		e, err := s.get(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if e.Service == service {
+			out = e
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE endpoints SET service = $2, updated_at = now() WHERE id = $1`, e.ID, service); err != nil {
+			return fmt.Errorf("update endpoint: %w", err)
+		}
+		if e.certPEM != "" {
+			if err := bumpGeneration(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if out, err = s.get(ctx, tx, e.ID); err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{ //nolint:wrapcheck // wrapped by audit.
+			Action: "endpoint.update", TargetType: "endpoint", TargetID: e.ID, TargetName: e.Hostname,
+			Before: e.AuditView(), After: out.AuditView(),
+		})
+	})
+	if err != nil {
+		return Endpoint{}, err //nolint:wrapcheck // wrapped in the callback.
+	}
+	s.syncLocal(ctx)
+	return out, nil
+}
+
+// SSOHosts lists the names restricted to the single sign-on.
+func (s *Service) SSOHosts(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT hostname FROM endpoints WHERE service = $1`, ServiceSSO)
+	if err != nil {
+		return nil, fmt.Errorf("list sso endpoints: %w", err)
+	}
+	hosts, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("list sso endpoints: %w", err)
+	}
+	return hosts, nil
+}
+
 // Delete removes an endpoint; its certificate leaves every console.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -471,7 +528,7 @@ func Bundle(ctx context.Context, q db.Querier, box *secretbox.Box) (dcproto.Cons
 		return p, fmt.Errorf("load certificate generation: %w", err)
 	}
 	rows, err := q.Query(ctx, `
-SELECT id, hostname, cert_pem, key_pem FROM endpoints WHERE cert_pem <> '' AND key_pem IS NOT NULL ORDER BY hostname`)
+SELECT id, hostname, cert_pem, key_pem, service FROM endpoints WHERE cert_pem <> '' AND key_pem IS NOT NULL ORDER BY hostname`)
 	if err != nil {
 		return p, fmt.Errorf("load certificates: %w", err)
 	}
@@ -480,7 +537,8 @@ SELECT id, hostname, cert_pem, key_pem FROM endpoints WHERE cert_pem <> '' AND k
 		var id string
 		var c dcproto.ConsoleCert
 		var sealed []byte
-		if err := rows.Scan(&id, &c.Hostname, &c.CertPEM, &sealed); err != nil {
+		var service string
+		if err := rows.Scan(&id, &c.Hostname, &c.CertPEM, &sealed, &service); err != nil {
 			return p, fmt.Errorf("scan certificate: %w", err)
 		}
 		key, err := box.Open(sealed, keyAD(id))
@@ -488,6 +546,9 @@ SELECT id, hostname, cert_pem, key_pem FROM endpoints WHERE cert_pem <> '' AND k
 			return p, fmt.Errorf("open %s key: %w", c.Hostname, err)
 		}
 		c.KeyPEM = string(key)
+		if service == ServiceSSO {
+			c.Service = ServiceSSO
+		}
 		p.Certs = append(p.Certs, c)
 	}
 	if err := rows.Err(); err != nil {

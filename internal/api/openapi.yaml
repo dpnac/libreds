@@ -2348,7 +2348,7 @@ paths:
               required: [hostname, service]
               properties:
                 hostname: { type: string, example: portail.entreprise.fr }
-                service: { type: string, enum: [console, enroll, api, custom] }
+                service: { $ref: "#/components/schemas/EndpointService" }
                 issuer: { type: string, enum: [acme, internal, self], default: acme }
       responses:
         "201":
@@ -2559,6 +2559,34 @@ paths:
   /endpoints/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [endpoints]
+      operationId: updateEndpoint
+      summary: Change the service a name is for
+      description: >
+        Takes effect within 15 seconds on the primary; the replicas' consoles
+        follow with the next public certificates.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service]
+              properties:
+                service: { $ref: "#/components/schemas/EndpointService" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Endpoint" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
     delete:
       tags: [endpoints]
       operationId: deleteEndpoint
@@ -3508,12 +3536,21 @@ components:
       properties:
         name: { type: string }
         dn: { type: string }
+    EndpointService:
+      type: string
+      enum: [console, sso, enroll, api, custom]
+      description: >
+        What the name is for. sso restricts it to the single sign-on: the
+        OpenID Connect endpoints, the sign-in pages, Mon espace with its API
+        (/sign-in, /account) and, with a service account's bearer token, the
+        administration API; the administration console and its other routes
+        answer 404 on that name. The other values are informative.
     Endpoint:
       type: object
       properties:
         id: { type: string, format: uuid }
         hostname: { type: string }
-        service: { type: string, enum: [console, enroll, api, custom] }
+        service: { $ref: "#/components/schemas/EndpointService" }
         issuer: { type: string, enum: [acme, internal, self], description: "Let's Encrypt (ACME), internal CA or self-signed" }
         status: { type: string, enum: [pending, issuing, valid, failed] }
         last_error: { type: string, description: Error of the last attempt (status failed) }

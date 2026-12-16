@@ -191,5 +191,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   réconciliés dans Hydra) et répond aux demandes de connexion, consentement et déconnexion. Sessions des
   utilisateurs de l'annuaire : cookie `libreds_sso` (étapes `mfa`, `password`, `enroll`, `full`), routes
   `access: user` (`/sign-in…`, `/account…`). Pages de la console hors session d'administrateur : `/connexion…`
-  et `/compte` (`isUserPage` dans `+layout.svelte`). Comptes de service : jeton Bearer sur l'API, portées =
-  permissions (`rbac.Known`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.
+  et `/compte` (`isUserPage` dans `+layout.svelte`). Point d'entrée de service `sso` : le nom ne sert que le SSO
+  (filtre `ssoAllowed` dans `internal/api/ssohost.go`, avant le relais d'un réplica) ; noms lus dans
+  `endpoints` sur le primaire et dans les marqueurs `<nom>.sso` de `tls/public` (`pubcert`) partout.
+  Comptes de service : jeton Bearer sur l'API, portées = permissions (`rbac.Known`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.

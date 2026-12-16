@@ -76,6 +76,9 @@ type Options struct {
 	// SSOProxy forwards the public OpenID Connect endpoints to Hydra
 	// (nil: they answer 404).
 	SSOProxy http.Handler
+	// SSOHosts lists the names restricted to the single sign-on (endpoint
+	// service "sso"); nil: none.
+	SSOHosts func(context.Context) (map[string]bool, error)
 }
 
 // Server is the HTTP API.
@@ -100,6 +103,7 @@ type Server struct {
 	agentMSI *agentFile
 	sso      *sso.Service
 	ssoProxy http.Handler
+	ssoHosts *ssoHostCache
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -123,6 +127,7 @@ func New(o Options) (*Server, error) {
 		agentMSI: newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		sso:      o.SSO,
 		ssoProxy: o.SSOProxy,
+		ssoHosts: &ssoHostCache{load: o.SSOHosts},
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -275,6 +280,7 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/endpoints/dns-providers/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteDNSProvider},
 		{method: "POST", path: "/endpoints/dns-providers/{id}/check", access: full, perm: rbac.SettingsWrite, handler: s.checkDNSProvider},
 		{method: "POST", path: "/endpoints/{id}/renew", access: full, perm: rbac.SettingsWrite, handler: s.renewEndpoint},
+		{method: "PATCH", path: "/endpoints/{id}", access: full, perm: rbac.SettingsWrite, handler: s.updateEndpoint},
 		{method: "DELETE", path: "/endpoints/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteEndpoint},
 
 		{method: "POST", path: "/dc/enroll", access: public, limited: true, handler: s.dcEnroll},
@@ -379,7 +385,22 @@ func (s *Server) Handler() http.Handler {
 		}
 	}
 	mux.Handle("/", s.console)
+	admin := s.ssoRoutes()
 	return s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.ssoHosts.has(r.Context(), s, requestHost(r)) {
+			if r.URL.Path == "/" {
+				http.Redirect(w, r, "/compte", http.StatusFound)
+				return
+			}
+			if !ssoAllowed(r, admin) {
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					writeError(w, r, s.log, errNotFound)
+				} else {
+					http.NotFound(w, r)
+				}
+				return
+			}
+		}
 		if h := s.relay.Load(); h != nil && relayed(r.URL.Path) {
 			(*h).ServeHTTP(w, r)
 			return
