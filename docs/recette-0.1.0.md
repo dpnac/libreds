@@ -70,10 +70,10 @@ domaine de messagerie `entreprise.fr`.
 Suivre [messagerie.md](messagerie.md) sur le serveur de messagerie, puis :
 
 - [ ] Console : client d'authentification « Serveur de messagerie » (usages IMAP, SMTP) ; jeton dans
-      `/etc/libreds/mail-auth.token` (0640, groupe dovecot).
+      `/etc/libreds/auth-check.token` (0640, groupe dovecot).
 - [ ] Utilisateur : mot de passe d'application « Téléphone » (IMAP, SMTP), affiché une seule fois.
 - [ ] `sudo doveadm auth test -x service=imap <adresse>` avec ce mot de passe → succès ;
-      avec un mot de passe faux → échec, raison dans le journal (`journalctl -t libreds-mail-auth`
+      avec un mot de passe faux → échec, raison dans le journal (`journalctl -t libreds-auth-check`
       sous PAM, journal Dovecot sous checkpassword).
 - [ ] Client de messagerie réel en IMAP + SMTP (submission) avec le mot de passe d'application.
 - [ ] Mot de passe d'application limité à IMAP → l'envoi SMTP est refusé.

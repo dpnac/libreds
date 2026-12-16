@@ -148,6 +148,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Bearer), toujours 200 ; seuls les `invalid_credentials` du mot de passe de l'annuaire comptent dans la
   limitation de débit (par compte + adresse, par adresse), jamais les mots de passe d'application.
   Création pour un compte privilégié (compte lié, groupes d'administration) : `admins.write`.
-  `mail-auth` renvoie à Dovecot le nom canonique du compte (`username = mail|login|upn`).
-  Pont messagerie : `libreds mail-auth` (`cmd/libreds/mailauth.go`), PAM `pam_exec` (Dovecot 2.4) ou
-  checkpassword (Dovecot 2.3), doc `docs/messagerie.md` ; le runtime Go exige `vsz_limit = 2G` côté Dovecot.
+  `auth-check` renvoie le nom canonique du compte (`username = mail|login|upn`).
+  Pont d'authentification : `libreds auth-check` (`cmd/libreds/authcheck.go`), PAM `pam_exec` (Dovecot 2.4,
+  autres services PAM) ou checkpassword (Dovecot 2.3) ; service → usage par la clé `services`
+  (défaut : messagerie) ; doc `docs/messagerie.md` ; le runtime Go exige `vsz_limit = 2G` côté Dovecot.

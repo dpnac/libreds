@@ -34,7 +34,7 @@ Debian 13 (trixie) est la seule cible prise en charge : le dépôt APT ne publie
 tests portent sur elle. Les binaires (Go, statiques) et les commandes `samba-tool` utilisées
 fonctionneraient sur Debian 12, mais Samba 4.17 de bookworm n'est plus maintenu par Samba (seulement
 par les correctifs de sécurité Debian) et ce couple n'est pas testé : à éviter pour les contrôleurs.
-Pour un serveur de messagerie Debian 12, le pont `libreds mail-auth` (binaire statique) convient :
+Pour un serveur de messagerie Debian 12, le pont `libreds auth-check` (binaire statique) convient :
 il a été testé avec Dovecot 2.3 (checkpassword et PAM), la version de bookworm.
 
 ```sh
@@ -79,7 +79,7 @@ La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse
 programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cette adresse.
 
 Messagerie (IMAP, POP3, SMTP) : les mots de passe d'application LibreDS se branchent sur Dovecot et
-Postfix avec `libreds mail-auth` (PAM sous Dovecot 2.4, checkpassword sous Dovecot 2.3), sans jamais
+Postfix avec `libreds auth-check` (PAM sous Dovecot 2.4, checkpassword sous Dovecot 2.3), sans jamais
 envoyer à Samba un mot de passe d'application : voir [docs/messagerie.md](docs/messagerie.md).
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.

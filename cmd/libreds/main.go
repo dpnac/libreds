@@ -48,7 +48,7 @@ Commands:
   migrate        apply database migrations (with -backup-dir: pg_dump first)
   setup-token    print the one-time token for the first-administrator setup
   admin          administrator recovery: create, reset-password, reset-mfa
-  mail-auth      check a mail login for Dovecot (checkpassword) or PAM (pam_exec)
+  auth-check      check a password with LibreDS for Dovecot (checkpassword) or PAM (pam_exec)
   version        print the version
 
 Run "libreds <command> -h" for the flags of a command.
@@ -77,8 +77,8 @@ func main() {
 		err = runSetupToken(ctx, args)
 	case "admin":
 		err = runAdmin(ctx, args)
-	case "mail-auth":
-		mailAuthMain(ctx, args)
+	case "auth-check":
+		authCheckMain(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":

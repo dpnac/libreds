@@ -51,8 +51,8 @@ console (jamais le mot de passe).
 
 ## Sur le serveur de messagerie
 
-La commande `libreds mail-auth` fait le lien entre Dovecot (et Postfix, via l'authentification SASL
-de Dovecot) et la console. Elle ne lit ni la base ni l'annuaire : elle n'a besoin que de l'URL de la
+La commande `libreds auth-check` fait le lien entre Dovecot (et Postfix, via l'authentification SASL
+de Dovecot) et la console ; elle sert aussi à d'autres services PAM (voir « Autres services » plus bas). Elle ne lit ni la base ni l'annuaire : elle n'a besoin que de l'URL de la
 console et du jeton du client d'authentification.
 
 Si Dovecot tourne sur une autre machine que la console, copiez-y le binaire (programme Go autonome,
@@ -62,18 +62,20 @@ sans dépendance) plutôt que d'installer le paquet `libreds`, qui crée une bas
 sudo install -m 755 libreds /usr/local/bin/libreds   # copié depuis /usr/bin/libreds de la console
 ```
 
-Configuration `/etc/libreds/mail-auth.conf` :
+Configuration `/etc/libreds/auth-check.conf` :
 
 ```ini
 # URL de la console (https://, ou http:// sur la boucle locale seulement)
 url = https://console.example.org
 # Fichier du jeton lds_svc_… du client d'authentification
-token_file = /etc/libreds/mail-auth.token
+token_file = /etc/libreds/auth-check.token
 # CA interne de LibreDS (/var/lib/libreds/tls/ca.crt de la console), si l'URL n'a pas de
 # certificat public
 ca_file = /etc/libreds/ca.crt
 # Nom des comptes pour Dovecot (ses boîtes) : mail (défaut), login ou upn
 username = mail
+# Service Dovecot ou PAM → usage LibreDS (défaut : celui-ci ; le préfixe libreds- est ignoré)
+services = imap:imap, pop3:pop3, smtp:smtp, submission:smtp
 # Délai maximal d'une vérification (défaut 5s)
 timeout = 5s
 ```
@@ -81,28 +83,29 @@ timeout = 5s
 **Nom de connexion.** Une personne peut se connecter avec son identifiant, son UPN, son adresse ou un
 alias ; LibreDS vérifie le compte, puis Dovecot reçoit le nom choisi par `username` :
 
-- avec checkpassword (Dovecot 2.3), `mail-auth` renomme la connexion : une boîte n'est jamais ouverte
+- avec checkpassword (Dovecot 2.3), `auth-check` renomme la connexion : une boîte n'est jamais ouverte
   sous le nom d'un alias (qui pourrait être l'ancienne adresse d'un collègue) ;
 - avec PAM (Dovecot 2.4), qui ne peut pas renommer, seul ce nom est accepté (l'adresse e-mail avec
   `username = mail`) : les autres sont refusés, avec la raison dans le journal.
 
 Gardez le `userdb` de Dovecot sur le même nom (`%{user}` / `%u`).
 
-Le jeton ne doit être lisible que par root et Dovecot. `mail-auth` refuse un jeton lisible par tous, et
+Le jeton ne doit être lisible que par root et Dovecot. `auth-check` refuse un jeton lisible par tous, et
 une configuration, un jeton ou une CA modifiables par d'autres utilisateurs (qui pourraient envoyer les
 mots de passe ailleurs) ; il ne suit pas les redirections HTTP :
 
 ```sh
-sudo install -m 640 -g dovecot /dev/null /etc/libreds/mail-auth.token
-sudoedit /etc/libreds/mail-auth.token   # collez le jeton affiché par la console
+sudo install -m 640 -g dovecot /dev/null /etc/libreds/auth-check.token
+sudoedit /etc/libreds/auth-check.token   # collez le jeton affiché par la console
 ```
 
-Les usages viennent du service Dovecot : `imap`, `pop3`, `smtp` (Postfix) et `submission` (SMTP).
-Les autres services (`lmtp`, `sieve`…) sont refusés.
+Les usages viennent du service Dovecot, d'après `services` : `imap`, `pop3`, `smtp` (Postfix) et
+`submission` (SMTP) par défaut. Les services absents de la liste (`lmtp`, `sieve`…) sont refusés.
+L'option `-usage imap` impose l'usage quel que soit le service.
 
 ### Limite mémoire de Dovecot
 
-`mail-auth` est un programme Go : au démarrage, il réserve environ 1,5 Go d'espace d'adressage
+`auth-check` est un programme Go : au démarrage, il réserve environ 1,5 Go d'espace d'adressage
 **virtuel** (il n'en utilise réellement que quelques Mo). Dovecot limite ses processus d'authentification
 à 256 Mo par défaut (`default_vsz_limit`), ce qui fait échouer le programme avec
 `fatal error: failed to reserve page summary memory`. Relevez la limite du processus qui le lance
@@ -122,7 +125,7 @@ Dovecot 2.4 n'a plus de pilote checkpassword : on passe par PAM et `pam_exec`, f
 ```sh
 for s in imap pop3 smtp submission; do
 sudo tee /etc/pam.d/libreds-$s >/dev/null <<'EOF'
-auth    required  pam_exec.so expose_authtok quiet /usr/local/bin/libreds mail-auth
+auth    required  pam_exec.so expose_authtok quiet /usr/local/bin/libreds auth-check
 account required  pam_permit.so
 EOF
 done
@@ -160,7 +163,7 @@ checkpassword (le plus simple) :
 ```
 passdb {
   driver = checkpassword
-  args = /usr/local/bin/libreds mail-auth
+  args = /usr/local/bin/libreds auth-check
 }
 
 userdb {
@@ -173,7 +176,7 @@ service auth {
 }
 ```
 
-Dovecot ajoute lui-même le programme de réponse (`checkpassword-reply`) aux arguments ; `mail-auth`
+Dovecot ajoute lui-même le programme de réponse (`checkpassword-reply`) aux arguments ; `auth-check`
 l'exécute quand la connexion est acceptée. Pour PAM en 2.3 : `passdb { driver = pam args = libreds-%s }`
 avec les mêmes fichiers `/etc/pam.d/libreds-*` et `service auth-worker { vsz_limit = 2G }`.
 
@@ -210,13 +213,38 @@ sudo doveadm auth test -x service=imap -x rip=192.0.2.10 c.martin
 
 `doveadm` demande le mot de passe (il n'apparaît pas dans l'historique du shell). En cas de refus, la
 raison donnée par LibreDS est journalisée, par exemple
-`libreds mail-auth: refused user="c.martin" usage=imap reason=usage_not_allowed` : dans le journal de
-Dovecot avec checkpassword, dans le journal système avec PAM (`journalctl -t libreds-mail-auth`,
+`libreds auth-check: refused user="c.martin" usage=imap reason=usage_not_allowed` : dans le journal de
+Dovecot avec checkpassword, dans le journal système avec PAM (`journalctl -t libreds-auth-check`,
 `pam_exec` ne transmet pas la sortie du programme). La console journalise aussi chaque vérification.
 Un échec temporaire (« temp_fail » avec checkpassword) signale trop d'erreurs récentes (`rate_limited`), une console injoignable, un jeton révoqué
 ou une configuration invalide, avec sa cause dans le même journal. Tous les mots de passe refusés sans
-aucune ligne `libreds-mail-auth` : le programme ne démarre pas, vérifiez `vsz_limit` (plus haut) et le
+aucune ligne `libreds-auth-check` : le programme ne démarre pas, vérifiez `vsz_limit` (plus haut) et le
 chemin du programme dans les fichiers PAM.
+
+## Autres services (PAM)
+
+`auth-check` n'est pas propre à la messagerie : tout logiciel qui authentifie par PAM (serveur FTP,
+Apache avec `mod_authnz_pam`…) peut vérifier ses connexions auprès de LibreDS de la même façon. Un
+fichier PAM pour le service, et sa correspondance dans `services` :
+
+```sh
+sudo tee /etc/pam.d/vsftpd >/dev/null <<'FIN'
+auth    required  pam_exec.so expose_authtok quiet /usr/local/bin/libreds auth-check
+account required  pam_permit.so
+FIN
+```
+
+```ini
+# /etc/libreds/auth-check.conf
+username = login
+services = vsftpd:ftp
+```
+
+Le service doit exécuter `auth-check` en root, ou sous un utilisateur qui peut lire le jeton
+(groupe du fichier). La console ne connaît aujourd'hui que les usages `imap`, `pop3`, `smtp` et `dav` :
+un autre usage est refusé (`unknown_usage` dans le journal) tant qu'il n'a pas été ajouté à LibreDS.
+SSH, VPN et Wi-Fi ne passent pas par là : certificats SSH (autorité SSH) et RADIUS sont prévus dans
+la feuille de route.
 
 ## Exemple : un agent qui lit une boîte en IMAP
 

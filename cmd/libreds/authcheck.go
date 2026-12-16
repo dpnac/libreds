@@ -24,9 +24,10 @@ import (
 	"github.com/dpnac/libreds/internal/dcproto"
 )
 
-// mail-auth lets a mail server (Dovecot, and Postfix through Dovecot SASL)
-// check IMAP, POP3 and SMTP logins with LibreDS: application passwords,
-// and the directory password when the auth client allows it. It asks the
+// auth-check lets a server check a user's password with LibreDS:
+// application passwords, and the directory password when the auth client
+// allows it. Mail first (Dovecot, and Postfix through Dovecot SASL), and
+// any PAM service whose name maps to a usage (key services). It asks the
 // console (POST /api/v1/auth/check) with an auth client token and never
 // reads the database or the directory itself.
 //
@@ -46,16 +47,20 @@ const (
 	exitTemporary = 111
 )
 
-// DefaultMailAuthConfig is the configuration file read by default.
-const DefaultMailAuthConfig = "/etc/libreds/mail-auth.conf"
+// DefaultAuthCheckConfig is the configuration file read by default.
+const DefaultAuthCheckConfig = "/etc/libreds/auth-check.conf"
 
 // maxCredentials bounds the credentials read from Dovecot or PAM
 // (Dovecot sends at most 512 bytes).
 const maxCredentials = 4096
 
-// mailAuthConfig is the mail-auth configuration file: "key = value"
+// defaultServices maps the Dovecot and PAM service names to LibreDS
+// usages unless the configuration sets services.
+var defaultServices = map[string]string{"imap": "imap", "pop3": "pop3", "smtp": "smtp", "submission": "smtp"}
+
+// authCheckConfig is the auth-check configuration file: "key = value"
 // lines, "#" comments.
-type mailAuthConfig struct {
+type authCheckConfig struct {
 	URL       string        // console URL, https://
 	TokenFile string        // file holding the auth client token
 	CAFile    string        // internal CA to trust (optional)
@@ -64,10 +69,13 @@ type mailAuthConfig struct {
 	// mailboxes): mail (default), login or upn. People may sign in with
 	// any of the three; see canonicalUser.
 	Username string
+	// Services maps a service name (lower case, without the "libreds-"
+	// prefix of the PAM files) to the LibreDS usage it checks.
+	Services map[string]string
 }
 
-func loadMailAuthConfig(path string) (mailAuthConfig, error) {
-	cfg := mailAuthConfig{Timeout: 5 * time.Second, Username: "mail"}
+func loadAuthCheckConfig(path string) (authCheckConfig, error) {
+	cfg := authCheckConfig{Timeout: 5 * time.Second, Username: "mail", Services: defaultServices}
 	if err := checkPrivate(path, false); err != nil {
 		return cfg, err
 	}
@@ -99,6 +107,12 @@ func loadMailAuthConfig(path string) (mailAuthConfig, error) {
 				return cfg, fmt.Errorf("%s:%d: username: mail, login or upn expected", path, n)
 			}
 			cfg.Username = value
+		case "services":
+			m, err := parseServices(value)
+			if err != nil {
+				return cfg, fmt.Errorf("%s:%d: services: %w", path, n, err)
+			}
+			cfg.Services = m
 		case "timeout":
 			d, err := time.ParseDuration(value)
 			if err != nil || d <= 0 || d > time.Minute {
@@ -125,6 +139,37 @@ func loadMailAuthConfig(path string) (mailAuthConfig, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// parseServices reads "service:usage" pairs separated by commas or
+// spaces, such as "imap:imap, submission:smtp, vsftpd:ftp". The console
+// refuses a usage it does not know (reason unknown_usage).
+func parseServices(v string) (map[string]string, error) {
+	m := map[string]string{}
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+		svc, usage, ok := strings.Cut(f, ":")
+		svc, usage = strings.ToLower(svc), strings.ToLower(usage)
+		if !ok || !validName(svc) || !validName(usage) {
+			return nil, fmt.Errorf("%q: service:usage expected (letters, digits, - and _)", f)
+		}
+		m[strings.TrimPrefix(svc, "libreds-")] = usage
+	}
+	if len(m) == 0 {
+		return nil, errors.New("at least one service:usage pair expected")
+	}
+	return m, nil
+}
+
+func validName(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func isLoopbackHost(h string) bool {
@@ -168,27 +213,22 @@ func checkPrivate(path string, secret bool) error {
 	return nil
 }
 
-// mailUsage maps a Dovecot or PAM service name to a LibreDS usage.
-func mailUsage(service string) (string, bool) {
-	s := strings.TrimPrefix(strings.ToLower(service), "libreds-")
-	switch s {
-	case "imap", "pop3":
-		return s, true
-	case "smtp", "submission":
-		return "smtp", true
-	}
-	return "", false
+// serviceUsage maps a Dovecot or PAM service name to a LibreDS usage
+// ("libreds-imap", the PAM file of the imap service, is imap).
+func serviceUsage(services map[string]string, service string) (string, bool) {
+	u, ok := services[strings.TrimPrefix(strings.ToLower(service), "libreds-")]
+	return u, ok
 }
 
-// mailCheck is one credential check.
-type mailCheck struct {
+// credCheck is one credential check.
+type credCheck struct {
 	Username string `json:"username"`
 	Password string `json:"password"` //nolint:gosec // G117: sent to the console, never logged.
 	Usage    string `json:"usage"`
 	RemoteIP string `json:"remote_ip,omitempty"`
 }
 
-type mailCheckResult struct {
+type credCheckResult struct {
 	OK     bool   `json:"ok"`
 	Method string `json:"method"`
 	Reason string `json:"reason"`
@@ -199,10 +239,10 @@ type mailCheckResult struct {
 	} `json:"user"`
 }
 
-// canonicalUser is the name of the account for the mail server: a person
-// may sign in with an alias (another address, the login), but the mailbox
-// opened must be the account's own, never the one the alias names.
-func canonicalUser(cfg mailAuthConfig, res mailCheckResult) string {
+// canonicalUser is the name of the account for the server: a person may
+// sign in with an alias (another address, the login), but the mailbox (or
+// home) opened must be the account's own, never the one the alias names.
+func canonicalUser(cfg authCheckConfig, res credCheckResult) string {
 	if res.User == nil {
 		return ""
 	}
@@ -216,10 +256,10 @@ func canonicalUser(cfg mailAuthConfig, res mailCheckResult) string {
 }
 
 // errTemporary marks a failure that is not a refusal (network, server,
-// configuration): the mail server answers "try again later".
+// configuration): the server answers "try again later".
 var errTemporary = errors.New("temporary failure")
 
-func newMailAuthClient(cfg mailAuthConfig) (*http.Client, error) {
+func newAuthCheckClient(cfg authCheckConfig) (*http.Client, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
@@ -245,10 +285,10 @@ func newMailAuthClient(cfg mailAuthConfig) (*http.Client, error) {
 	}, nil
 }
 
-// checkMail asks the console. A refusal is a result with OK false; an
+// checkCredentials asks the console. A refusal is a result with OK false; an
 // error wraps errTemporary.
-func checkMail(ctx context.Context, hc *http.Client, cfg mailAuthConfig, token string, c mailCheck) (mailCheckResult, error) {
-	var res mailCheckResult
+func checkCredentials(ctx context.Context, hc *http.Client, cfg authCheckConfig, token string, c credCheck) (credCheckResult, error) {
+	var res credCheckResult
 	body, err := json.Marshal(c) //nolint:gosec // G117: the password goes to the console, never to a log.
 	if err != nil {
 		return res, fmt.Errorf("%w: %w", errTemporary, err)
@@ -259,7 +299,7 @@ func checkMail(ctx context.Context, hc *http.Client, cfg mailAuthConfig, token s
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("User-Agent", "libreds-mail-auth/"+version)
+	req.Header.Set("User-Agent", "libreds-auth-check/"+version)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return res, fmt.Errorf("%w: console: %w", errTemporary, err)
@@ -283,17 +323,17 @@ func splitNul(b []byte) []string {
 	return strings.Split(string(b), "\x00")
 }
 
-// mailAuthInput is what Dovecot or PAM gives: credentials and context.
-type mailAuthInput struct {
+// authCheckInput is what Dovecot or PAM gives: credentials and context.
+type authCheckInput struct {
 	pam      bool
-	check    mailCheck
+	check    credCheck
 	service  string
 	replyCmd []string // checkpassword: the reply program and its arguments
 }
 
-// readMailAuthInput reads the request in the mode the environment shows.
-func readMailAuthInput(getenv func(string) string, stdin, fd3 io.Reader, usageFlag string, args []string) (mailAuthInput, error) {
-	var in mailAuthInput
+// readAuthCheckInput reads the request in the mode the environment shows.
+func readAuthCheckInput(getenv func(string) string, stdin, fd3 io.Reader, args []string) (authCheckInput, error) {
+	var in authCheckInput
 	if t := getenv("PAM_TYPE"); t != "" {
 		in.pam = true
 		if t != "auth" {
@@ -304,7 +344,7 @@ func readMailAuthInput(getenv func(string) string, stdin, fd3 io.Reader, usageFl
 			return in, fmt.Errorf("%w: read password: %w", errTemporary, err)
 		}
 		pw, _, _ := strings.Cut(string(data), "\x00")
-		in.check = mailCheck{Username: getenv("PAM_USER"), Password: pw, RemoteIP: getenv("PAM_RHOST")}
+		in.check = credCheck{Username: getenv("PAM_USER"), Password: pw, RemoteIP: getenv("PAM_RHOST")}
 		in.service = getenv("PAM_SERVICE")
 	} else {
 		if getenv("AUTHORIZED") != "" {
@@ -322,68 +362,66 @@ func readMailAuthInput(getenv func(string) string, stdin, fd3 io.Reader, usageFl
 		if len(f) < 2 {
 			return in, fmt.Errorf("%w: malformed checkpassword input", errTemporary)
 		}
-		in.check = mailCheck{Username: f[0], Password: f[1], RemoteIP: getenv("TCPREMOTEIP")}
+		in.check = credCheck{Username: f[0], Password: f[1], RemoteIP: getenv("TCPREMOTEIP")}
 		in.service = getenv("SERVICE")
 		in.replyCmd = args
 		if len(in.replyCmd) == 0 {
 			return in, fmt.Errorf("%w: no checkpassword reply program given", errTemporary)
 		}
 	}
-	svc := in.service
-	if usageFlag != "" {
-		svc = usageFlag
-	}
-	u, ok := mailUsage(svc)
-	if !ok {
-		return in, fmt.Errorf("service %q: imap, pop3, smtp or submission expected", svc)
-	}
-	in.check.Usage = u
 	if in.check.Username == "" || in.check.Password == "" {
 		return in, errors.New("empty user name or password")
 	}
 	return in, nil
 }
 
-// runMailAuth decides; it returns the exit code, or 0 with the reply
+// runAuthCheck decides; it returns the exit code, or 0 with the reply
 // program to execute and the user name (checkpassword success).
-func runMailAuth(ctx context.Context, args []string, getenv func(string) string, stdin, fd3 io.Reader, stderr io.Writer) (int, []string, string) {
-	fs := flag.NewFlagSet("mail-auth", flag.ContinueOnError)
+func runAuthCheck(ctx context.Context, args []string, getenv func(string) string, stdin, fd3 io.Reader, stderr io.Writer) (int, []string, string) {
+	fs := flag.NewFlagSet("auth-check", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	configPath := fs.String("config", DefaultMailAuthConfig, "configuration file (url, token_file, ca_file, timeout)")
-	usageFlag := fs.String("usage", "", "imap, pop3 or smtp (default: from the Dovecot or PAM service name)")
+	configPath := fs.String("config", DefaultAuthCheckConfig, "configuration file (url, token_file, ca_file, username, services, timeout)")
+	usageFlag := fs.String("usage", "", "LibreDS usage to check, such as imap or smtp (default: from the Dovecot or PAM service name, see services)")
 	if err := fs.Parse(args); err != nil {
 		return 2, nil, ""
 	}
 	fail := func(err error) (int, []string, string) {
-		fmt.Fprintln(stderr, "libreds mail-auth:", err)
+		fmt.Fprintln(stderr, "libreds auth-check:", err)
 		if errors.Is(err, errTemporary) {
 			return exitTemporary, nil, ""
 		}
 		return exitDenied, nil, ""
 	}
-	in, err := readMailAuthInput(getenv, stdin, fd3, *usageFlag, fs.Args())
+	in, err := readAuthCheckInput(getenv, stdin, fd3, fs.Args())
 	if err != nil {
 		return fail(err)
 	}
-	cfg, err := loadMailAuthConfig(*configPath)
+	cfg, err := loadAuthCheckConfig(*configPath)
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", errTemporary, err))
+	}
+	if *usageFlag != "" {
+		in.check.Usage = strings.ToLower(*usageFlag)
+	} else if u, ok := serviceUsage(cfg.Services, in.service); ok {
+		in.check.Usage = u
+	} else {
+		return fail(fmt.Errorf("service %q has no usage (configuration: services)", in.service))
 	}
 	token, err := readToken(cfg.TokenFile)
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", errTemporary, err))
 	}
-	hc, err := newMailAuthClient(cfg)
+	hc, err := newAuthCheckClient(cfg)
 	if err != nil {
 		return fail(fmt.Errorf("%w: %w", errTemporary, err))
 	}
-	res, err := checkMail(ctx, hc, cfg, token, in.check)
+	res, err := checkCredentials(ctx, hc, cfg, token, in.check)
 	if err != nil {
 		return fail(err)
 	}
 	if !res.OK {
 		// The reason helps the administrator; never the password.
-		fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q usage=%s reason=%s\n", in.check.Username, in.check.Usage, res.Reason)
+		fmt.Fprintf(stderr, "libreds auth-check: refused user=%q usage=%s reason=%s\n", in.check.Username, in.check.Usage, res.Reason)
 		if res.Reason == "rate_limited" {
 			// Not a wrong password: the client should try again later.
 			return exitTemporary, nil, ""
@@ -392,14 +430,14 @@ func runMailAuth(ctx context.Context, args []string, getenv func(string) string,
 	}
 	user := canonicalUser(cfg, res)
 	if user == "" {
-		fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q: the account has no %s (configuration: username)\n", in.check.Username, cfg.Username)
+		fmt.Fprintf(stderr, "libreds auth-check: refused user=%q: the account has no %s (configuration: username)\n", in.check.Username, cfg.Username)
 		return exitDenied, nil, ""
 	}
 	if in.pam {
-		// PAM cannot rename the user: only the name the mail server knows
-		// the account by is accepted.
+		// PAM cannot rename the user: only the name the server knows the
+		// account by is accepted.
 		if !strings.EqualFold(user, strings.TrimSpace(in.check.Username)) {
-			fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q: sign in as %q (configuration: username = %s)\n", in.check.Username, user, cfg.Username)
+			fmt.Fprintf(stderr, "libreds auth-check: refused user=%q: sign in as %q (configuration: username = %s)\n", in.check.Username, user, cfg.Username)
 			return exitDenied, nil, ""
 		}
 		return 0, nil, user
@@ -407,9 +445,9 @@ func runMailAuth(ctx context.Context, args []string, getenv func(string) string,
 	return 0, in.replyCmd, user
 }
 
-// mailAuthMain is the mail-auth command: it never returns on a
+// authCheckMain is the auth-check command: it never returns on a
 // checkpassword success (the reply program replaces it).
-func mailAuthMain(ctx context.Context, args []string) {
+func authCheckMain(ctx context.Context, args []string) {
 	var fd3 io.Reader
 	if os.Getenv("PAM_TYPE") == "" {
 		if f := os.NewFile(3, "credentials"); f != nil {
@@ -417,15 +455,15 @@ func mailAuthMain(ctx context.Context, args []string) {
 		}
 	}
 	// pam_exec discards the output of the program: under PAM, messages go
-	// to the system journal (tag libreds-mail-auth); Dovecot logs the
+	// to the system journal (tag libreds-auth-check); Dovecot logs the
 	// output of a checkpassword program itself.
 	var stderr io.Writer = os.Stderr
 	if os.Getenv("PAM_TYPE") != "" {
-		if w, err := syslog.New(syslog.LOG_AUTHPRIV|syslog.LOG_NOTICE, "libreds-mail-auth"); err == nil {
+		if w, err := syslog.New(syslog.LOG_AUTHPRIV|syslog.LOG_NOTICE, "libreds-auth-check"); err == nil {
 			stderr = w
 		}
 	}
-	code, reply, user := runMailAuth(ctx, args, os.Getenv, os.Stdin, fd3, stderr)
+	code, reply, user := runAuthCheck(ctx, args, os.Getenv, os.Stdin, fd3, stderr)
 	if w, ok := stderr.(*syslog.Writer); ok {
 		_ = w.Close()
 	}
@@ -436,7 +474,7 @@ func mailAuthMain(ctx context.Context, args []string) {
 	// the name Dovecot sent).
 	prog, err := exec.LookPath(reply[0])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "libreds mail-auth: reply program:", err)
+		fmt.Fprintln(os.Stderr, "libreds auth-check: reply program:", err)
 		os.Exit(exitTemporary)
 	}
 	// USER is the account's name for Dovecot (replacing any USER already
@@ -444,7 +482,7 @@ func mailAuthMain(ctx context.Context, args []string) {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "USER=") })
 	env = append(env, "USER="+user)
 	if err := syscall.Exec(prog, reply, env); err != nil { //nolint:gosec // program given by Dovecot.
-		fmt.Fprintln(os.Stderr, "libreds mail-auth: exec reply program:", err)
+		fmt.Fprintln(os.Stderr, "libreds auth-check: exec reply program:", err)
 		os.Exit(exitTemporary)
 	}
 }
