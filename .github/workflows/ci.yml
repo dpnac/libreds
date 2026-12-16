@@ -15,7 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17
+        # Docker Hub's official image through AWS's public mirror: Docker Hub
+        # limits anonymous pulls (429) on shared runners.
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: libreds
           POSTGRES_PASSWORD: libreds
