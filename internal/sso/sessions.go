@@ -33,7 +33,7 @@ const (
 	MethodRecovery = "recovery"
 )
 
-// ErrSessionInvalid: no session, expired, or revoked.
+// ErrSessionInvalid means no session, an expired or a revoked one.
 var ErrSessionInvalid = errors.New("sso: session invalid")
 
 const (

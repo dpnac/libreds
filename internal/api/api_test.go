@@ -43,6 +43,8 @@ type testEnv struct {
 	pool    *pgxpool.Pool
 	dataDir string
 	ep      *endpoints.Service
+	// hydraReady receives when Hydra answers (useSSO).
+	hydraReady chan struct{}
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -102,6 +104,8 @@ type client struct {
 	hc  *http.Client
 	// hdr are headers sent with every request (name, value, …).
 	hdr []string
+	// base replaces the test server's URL (another host name).
+	base string
 }
 
 func (e *testEnv) client() *client {
@@ -131,7 +135,11 @@ func (c *client) do(method, path string, body any, hdr ...string) resp {
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, c.env.srv.URL+apiPrefix+path, rd)
+	base := c.env.srv.URL
+	if c.base != "" {
+		base = c.base
+	}
+	req, err := http.NewRequest(method, base+apiPrefix+path, rd)
 	if err != nil {
 		c.env.t.Fatal(err)
 	}

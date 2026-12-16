@@ -548,7 +548,7 @@ func (s *Service) revokeClient(ctx context.Context, id string) {
 func (s *Service) syncClient(ctx context.Context, c Client) {
 	h, err := s.hydra()
 	if err != nil {
-		s.setSyncError(ctx, c.ID, "Hydra indisponible : la modification sera appliquée à son redémarrage.")
+		s.setSyncError(ctx, c.ID, "Hydra indisponible : la modification sera appliquée à son redémarrage.") //nolint:misspell // French.
 		return
 	}
 	err = h.SetClient(ctx, c.desired())

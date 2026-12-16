@@ -16,7 +16,7 @@ import (
 	"github.com/dpnac/libreds/internal/org"
 )
 
-// ErrInvalidCode: wrong TOTP or recovery code.
+// ErrInvalidCode means a wrong TOTP or recovery code.
 var ErrInvalidCode = errors.New("sso: invalid code")
 
 // MFAState is the second factor of a user.

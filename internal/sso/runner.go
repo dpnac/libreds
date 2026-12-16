@@ -181,7 +181,7 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 	env := append(os.Environ(), "DSN="+r.DSN)
 
 	mctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	mig := exec.CommandContext(mctx, r.Binary, "migrate", "sql", "up", "-e", "--yes", "--config", conf)
+	mig := exec.CommandContext(mctx, r.Binary, "migrate", "sql", "up", "-e", "--yes", "--config", conf) //nolint:gosec // the binary comes from the configuration.
 	mig.Env = env
 	out, err := mig.CombinedOutput()
 	cancel()
@@ -194,7 +194,7 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 	}
 	pctx, stop := context.WithCancel(ctx)
 	defer stop()
-	cmd := exec.CommandContext(pctx, r.Binary, "serve", "all", "--config", conf, "--sqa-opt-out")
+	cmd := exec.CommandContext(pctx, r.Binary, "serve", "all", "--config", conf, "--sqa-opt-out") //nolint:gosec // the binary comes from the configuration.
 	cmd.Env = env
 	cmd.SysProcAttr = childAttr()
 	cmd.Cancel = func() error { return terminate(cmd.Process) }
@@ -225,12 +225,16 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 	case <-changed:
 		r.ready.Store(false)
 		stop()
-		<-done
+		if err := <-done; err != nil {
+			r.Log.Debug("Hydra stopped", "err", err)
+		}
 		r.Log.Info("Hydra restarted with a new configuration")
 		return errRestart
 	case <-ctx.Done():
-		<-done
-		return ctx.Err()
+		if err := <-done; err != nil {
+			r.Log.Debug("Hydra stopped", "err", err)
+		}
+		return ctx.Err() //nolint:wrapcheck // the caller's own context.
 	}
 }
 

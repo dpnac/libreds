@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// ErrHydraUnavailable: Hydra is not running (not installed, SSO off, or
+// ErrHydraUnavailable means Hydra is not running (not installed, SSO off, or
 // still starting).
 var ErrHydraUnavailable = errors.New("sso: Hydra is not available")
 
@@ -43,11 +43,6 @@ func NewAdmin(socket string) *Admin {
 		IdleConnTimeout: time.Minute,
 	}
 	return &Admin{http: &http.Client{Transport: tr, Timeout: 15 * time.Second}, base: "http://hydra"}
-}
-
-// newAdminURL returns a client for an admin API at a base URL (tests).
-func newAdminURL(base string) *Admin {
-	return &Admin{http: &http.Client{Timeout: 15 * time.Second}, base: strings.TrimSuffix(base, "/")}
 }
 
 // hydraError is an error body of the Hydra API.

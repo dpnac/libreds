@@ -415,6 +415,20 @@ func TestSambaPasswordChange(t *testing.T) {
 		t.Fatal("must change still set")
 	}
 
+	// The names a person signs in with, implicit ones included.
+	dom := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
+	netbios := strings.ToUpper(strings.Split(dom, ".")[0])
+	for _, n := range []string{"change.test", "CHANGE.TEST@" + strings.ToUpper(dom), netbios + `\change.test`} {
+		if f, err := d.FindUser(ctx, n); err != nil || f.GUID != u.GUID {
+			t.Errorf("FindUser(%s) = %v, %v", n, f.Login, err)
+		}
+	}
+	for _, n := range []string{"change.test@example.test", `AUTRE\change.test`, "@" + dom, netbios + `\`} {
+		if _, err := d.FindUser(ctx, n); !errors.Is(err, directory.ErrNotFound) {
+			t.Errorf("FindUser(%s) = %v", n, err)
+		}
+	}
+
 	// Nested groups.
 	outer, err := d.CreateGroup(ctx, directory.GroupInput{Name: ptr("chg-outer"), OU: &ou.DN, Type: ptr(directory.GroupSecurity), Scope: ptr(directory.ScopeGlobal)})
 	if err != nil {

@@ -25,7 +25,15 @@ func (d *Directory) FindUser(ctx context.Context, name string) (directory.User, 
 	}
 	defer c.Close()
 	e := ldap.EscapeFilter(name)
-	filter := "(&" + userFilter + "(|(sAMAccountName=" + e + ")(userPrincipalName=" + e + ")(mail=" + e + ")(proxyAddresses=smtp:" + e + ")))"
+	alt := ""
+	// The implicit names of an account, as Windows accepts them:
+	// login@<AD domain> and DOMAIN\login (first label of the domain).
+	if local, domain, ok := strings.Cut(name, "@"); ok && local != "" && strings.EqualFold(domain, d.cfg.Domain) {
+		alt = "(sAMAccountName=" + ldap.EscapeFilter(local) + ")"
+	} else if dom, login, ok := strings.Cut(name, `\`); ok && login != "" && strings.EqualFold(dom, strings.Split(d.cfg.Domain, ".")[0]) {
+		alt = "(sAMAccountName=" + ldap.EscapeFilter(login) + ")"
+	}
+	filter := "(&" + userFilter + "(|(sAMAccountName=" + e + ")(userPrincipalName=" + e + ")(mail=" + e + ")(proxyAddresses=smtp:" + e + ")" + alt + "))"
 	es, err := search(c, d.base, ldap.ScopeWholeSubtree, filter, userAttrs)
 	if err != nil {
 		return directory.User{}, err
