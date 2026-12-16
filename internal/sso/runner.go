@@ -54,7 +54,7 @@ type Runner struct {
 	// Schema is the PostgreSQL schema of the DSN's search_path, created
 	// before Hydra's migrations (default: Schema).
 	Schema string
-	Log *slog.Logger
+	Log    *slog.Logger
 	// OnReady runs each time Hydra (re)starts and answers.
 	OnReady func(ctx context.Context)
 
