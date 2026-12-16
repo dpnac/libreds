@@ -438,8 +438,9 @@ func TestSeccompHint(t *testing.T) {
 }
 
 // TestServiceUnitAllowsHydra: Hydra's Go runtime raises its open files
-// limit with setrlimit, which the libreds unit denies with @resources;
-// the unit must allow it again after the deny list (systemd applies
+// limit with setrlimit (@resources) and Hydra chowns its Unix sockets
+// with fchownat (@chown, in @privileged), both denied by the libreds unit;
+// the unit must allow them again after the deny list (systemd applies
 // SystemCallFilter lines in order).
 func TestServiceUnitAllowsHydra(t *testing.T) {
 	b, err := os.ReadFile("../../packaging/libreds.service")
@@ -453,14 +454,15 @@ func TestServiceUnitAllowsHydra(t *testing.T) {
 		switch {
 		case ok && strings.HasPrefix(v, "~") && strings.Contains(v, "@resources"):
 			denied = i
-		case ok && slices.Contains(strings.Fields(v), "setrlimit"):
+		case ok && slices.Contains(strings.Fields(v), "setrlimit") &&
+			(slices.Contains(strings.Fields(v), "@chown") || slices.Contains(strings.Fields(v), "fchownat")):
 			allowed = i
 		case strings.HasPrefix(strings.TrimSpace(l), "LimitNOFILE="):
 			limit = true
 		}
 	}
 	if denied >= 0 && allowed < denied {
-		t.Errorf("setrlimit is denied by @resources (line %d) and not allowed after it (line %d)", denied+1, allowed+1)
+		t.Errorf("setrlimit and fchownat are denied (line %d) and not allowed after it (line %d)", denied+1, allowed+1)
 	}
 	if !limit {
 		t.Error("LimitNOFILE is not set")

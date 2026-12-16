@@ -1,6 +1,6 @@
 # LibreDS 0.4.2 — notes de version
 
-Correction : Hydra ne démarrait pas sous systemd.
+Correction : Hydra ne démarrait pas sous systemd (incomplète : voir [0.4.3](notes-0.4.3.md)).
 
 ## Correction
 
