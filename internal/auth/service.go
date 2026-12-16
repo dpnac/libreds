@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -111,6 +112,18 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 SELECT id, username, password_hash, disabled, failed_logins, locked_until, totp_enabled, must_change_password
 FROM accounts WHERE username = $1 FOR UPDATE`, username).Scan(
 			&r.id, &r.username, &r.hash, &r.disabled, &r.failed, &r.lockedUntil, &r.totpEnabled, &r.mustChange)
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The person may have typed the login with a domain of the
+			// organisation (login@AD domain, login@mail domain, NETBIOS\login).
+			if short, ok, aerr := orgAlias(ctx, tx, username); aerr != nil {
+				return aerr
+			} else if ok {
+				err = tx.QueryRow(ctx, `
+SELECT id, username, password_hash, disabled, failed_logins, locked_until, totp_enabled, must_change_password
+FROM accounts WHERE username = $1 FOR UPDATE`, short).Scan(
+					&r.id, &r.username, &r.hash, &r.disabled, &r.failed, &r.lockedUntil, &r.totpEnabled, &r.mustChange)
+			}
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			_, _ = VerifyPassword(password, dummyHash)
 			return s.loginFailure(ctx, tx, "", username, "unknown_account")
@@ -638,4 +651,27 @@ WHERE expires_at < now()
 		return 0, fmt.Errorf("purge sessions: %w", err)
 	}
 	return tag.RowsAffected(), nil
+}
+
+// orgAlias turns login@<AD domain>, login@<mail domain> and NETBIOS\login
+// into login when the domain is the organisation's. ok is false for any
+// other form, or before the organisation is configured.
+func orgAlias(ctx context.Context, q pgx.Tx, username string) (string, bool, error) {
+	var short, domain, netbios string
+	if i := strings.LastIndexByte(username, '@'); i > 0 && i < len(username)-1 {
+		short, domain = username[:i], username[i+1:]
+	} else if i := strings.IndexByte(username, '\\'); i > 0 && i < len(username)-1 {
+		netbios, short = username[:i], username[i+1:]
+	} else {
+		return "", false, nil
+	}
+	var ok bool
+	err := q.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM organization
+WHERE ($1 <> '' AND (lower(ad_domain) = $1 OR lower(mail_domain) = $1))
+   OR ($2 <> '' AND lower(netbios_name) = $2))`, domain, netbios).Scan(&ok)
+	if err != nil {
+		return "", false, fmt.Errorf("check login domain: %w", err)
+	}
+	return short, ok, nil
 }

@@ -242,6 +242,14 @@ func TestSignInFlow(t *testing.T) {
 	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
 	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": "Wrong-passw0rd"})
 	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": "nobody", "password": adminPass})
+	// Organisation domains are accepted after the login, other ones are not.
+	for _, u := range []string{adminUser + "@entreprise.lan", adminUser + "@Entreprise.FR", "ENTREPRISE\\" + adminUser} {
+		if b := c.must(200, "POST", "/auth/login", map[string]string{"username": u, "password": adminPass}); b["stage"] != "enroll" {
+			t.Fatalf("login %s: stage = %v", u, b["stage"])
+		}
+	}
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser + "@example.test", "password": adminPass})
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": "OTHER\\" + adminUser, "password": adminPass})
 	if b := c.must(200, "POST", "/auth/login", map[string]string{"username": "ADMIN", "password": adminPass}); b["stage"] != "enroll" {
 		t.Fatalf("stage after password = %v, want enroll", b["stage"])
 	}
