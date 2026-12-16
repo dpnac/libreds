@@ -61,6 +61,10 @@ sudo libreds setup-token        # jeton à usage unique pour créer le premier a
 la machine devient le contrôleur principal à la fin de l'assistant. Sur une machine qui ne doit être
 que console : `sudo apt install --no-install-recommends libreds`.
 
+Pendant l'installation, le paquet `krb5-config` pose des questions Kerberos : indiquez le domaine AD
+prévu en majuscules (`AD.ENTREPRISE.FR`) et laissez les serveurs vides. Peu importe la réponse :
+`/etc/krb5.conf` est remplacé par celui de Samba à la création du domaine.
+
 La console est servie en HTTPS sur le port 443 (`https://<serveur>`), avec un certificat émis par
 l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, à importer dans les navigateurs pour
 supprimer l'avertissement), couvrant le nom et les adresses de la machine et renouvelé automatiquement.
