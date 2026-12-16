@@ -52,6 +52,24 @@
 	}
 
 	const json = (v: unknown) => JSON.stringify(v, null, 2);
+
+	// Fields whose value differs between before and after (timestamps of
+	// the change itself left out).
+	function changes(e: AuditEvent): { key: string; before: string; after: string }[] {
+		const b = e.before, a = e.after;
+		const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+		if (!isObj(b) || !isObj(a)) return [];
+		const show = (v: unknown): string => {
+			if (v === undefined || v === null || v === '') return '—';
+			if (typeof v === 'boolean') return v ? 'oui' : 'non';
+			if (Array.isArray(v)) return v.length === 0 ? '—' : v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ');
+			return typeof v === 'string' ? v : JSON.stringify(v);
+		};
+		const keys = [...new Set([...Object.keys(b), ...Object.keys(a)])].filter((k) => k !== 'updated_at' && k !== 'changed');
+		return keys
+			.filter((k) => JSON.stringify(b[k]) !== JSON.stringify(a[k]))
+			.map((k) => ({ key: k, before: show(b[k]), after: show(a[k]) }));
+	}
 </script>
 
 <svelte:head><title>Journal d’audit — LibreDS</title></svelte:head>
@@ -80,21 +98,21 @@
 <div class="row" style="gap: 24px; align-items: flex-start">
 	<section class="card" style="flex: 3 1 560px; min-width: 0; overflow-x: auto">
 		<table class="t">
-			<thead><tr><th>Date</th><th>Acteur</th><th>Action</th><th>Cible</th><th>Résultat</th><th class="hide-m">IP</th></tr></thead>
+			<thead><tr><th>Date</th><th>Acteur</th>{#if !selected}<th>Action</th>{/if}<th>Cible</th><th>Résultat</th>{#if !selected}<th class="hide-m">IP</th>{/if}</tr></thead>
 			<tbody>
 				{#each events as e (e.id)}
 					<tr class="clickable" class:sel={selected?.id === e.id} onclick={() => (selected = e)}>
 						<td class="small" style="white-space: nowrap">{formatDate(e.occurred_at)}</td>
 						<td>{e.actor_name}</td>
-						<td>{actionLabels[e.action] ?? e.action}</td>
+						{#if !selected}<td>{actionLabels[e.action] ?? e.action}</td>{/if}
 						<td>{e.target_name ?? ''}</td>
 						<td>
 							{#if e.outcome === 'success'}<span class="chip ok">Succès</span>{:else}<span class="chip bad" title={describe(e)}>Échec</span>{/if}
 						</td>
-						<td class="hide-m mono small">{e.actor_ip ?? ''}</td>
+						{#if !selected}<td class="hide-m mono small">{e.actor_ip ?? ''}</td>{/if}
 					</tr>
 				{:else}
-					<tr><td colspan="6" class="muted">Aucun événement.</td></tr>
+					<tr><td colspan={selected ? 4 : 6} class="muted">Aucun événement.</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -104,7 +122,8 @@
 	</section>
 
 	{#if selected}
-		<section class="card pad stack" style="flex: 2 1 320px; min-width: 0">
+		<!-- The action and the address move here: the list keeps its width. -->
+		<section class="card pad stack detail" style="flex: 2 1 320px; min-width: 0">
 			<div class="row" style="justify-content: space-between">
 				<h2>{actionLabels[selected.action] ?? selected.action}</h2>
 				<button type="button" class="lnk" onclick={() => (selected = null)}>Fermer</button>
@@ -119,6 +138,19 @@
 				{#if selected.request_id}<dt>Requête</dt><dd class="mono">{selected.request_id}</dd>{/if}
 				{#if selected.user_agent}<dt>Navigateur</dt><dd>{selected.user_agent}</dd>{/if}
 			</dl>
+			{#if changes(selected).length > 0}
+				<div>
+					<div class="small" style="font-weight: 600; margin-bottom: 4px">Modifications</div>
+					<table class="t small changes">
+						<thead><tr><th>Champ</th><th>Avant</th><th>Après</th></tr></thead>
+						<tbody>
+							{#each changes(selected) as c (c.key)}
+								<tr><td class="mono key">{c.key}</td><td>{c.before}</td><td>{c.after}</td></tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			{/if}
 			{#if selected.before !== undefined}<div><div class="small" style="font-weight: 600; margin-bottom: 4px">Avant</div><pre class="json">{json(selected.before)}</pre></div>{/if}
 			{#if selected.after !== undefined}<div><div class="small" style="font-weight: 600; margin-bottom: 4px">Après</div><pre class="json">{json(selected.after)}</pre></div>{/if}
 			{#if selected.details}<div><div class="small" style="font-weight: 600; margin-bottom: 4px">Détails</div><pre class="json">{json(selected.details)}</pre></div>{/if}
@@ -130,4 +162,7 @@
 	.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 	.kv dt { color: var(--muted); }
 	.kv dd { margin: 0; word-break: break-word; }
+	.detail { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+	.changes td { vertical-align: top; overflow-wrap: anywhere; }
+	.changes td.key { white-space: nowrap; overflow-wrap: normal; }
 </style>
