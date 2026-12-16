@@ -2502,6 +2502,7 @@ components:
               last_success: { type: string, format: date-time }
               failures: { type: integer }
               error: { type: string }
+              pending: { type: boolean, description: No failure, but no replication yet. }
         sysvol:
           type: object
           properties:

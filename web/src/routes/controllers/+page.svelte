@@ -317,7 +317,7 @@ sudo apt update && sudo apt install libreds-dc`);
 						<dt>Réplication</dt>
 						<dd>
 							{#each c.health.replication ?? [] as l, i (i)}
-								<div><span class="chip {l.ok ? 'ok' : 'bad'}">{l.ok ? 'OK' : 'Échec'}</span> {l.partner} → {c.hostname} · <span class="muted">{l.naming_context}</span> · {l.ok ? relative(l.last_success) : l.error}</div>
+								<div><span class="chip {l.pending ? 'warn' : l.ok ? 'ok' : 'bad'}">{l.pending ? 'En attente' : l.ok ? 'OK' : 'Échec'}</span> {l.partner} → {c.hostname} · <span class="muted">{l.naming_context}</span> · {l.pending ? 'pas encore répliqué' : l.ok ? relative(l.last_success) : l.error}</div>
 							{:else}
 								<span class="muted">aucun lien pour l’instant</span>
 							{/each}

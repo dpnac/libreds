@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
 )
@@ -145,5 +146,32 @@ func TestWriteFileUnderUmask(t *testing.T) {
 	}
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
 		t.Errorf("file mode %v", fi.Mode())
+	}
+}
+
+// TestParseShowreplStates: a link never replicated yet is pending, not
+// failed, and samba-tool's local times keep their offset.
+func TestParseShowreplStates(t *testing.T) {
+	local := time.Local
+	time.Local = time.FixedZone("CET", 3600)
+	defer func() { time.Local = local }()
+	links, err := parseShowrepl(`WARNING: x
+{"repsFrom": [
+ {"NC dn": "DC=entreprise,DC=lan", "DSA": "Site\\DC2", "last attempt message": "was successful", "consecutive failures": 0, "last success": "Wed Dec 16 11:54:14 2026 CET", "is deleted": false},
+ {"NC dn": "CN=Configuration,DC=entreprise,DC=lan", "DSA": "Site\\DC2", "last attempt message": "was successful", "consecutive failures": 0, "last success": "NTTIME(0)", "is deleted": false},
+ {"NC dn": "DC=ForestDnsZones,DC=entreprise,DC=lan", "DSA": "Site\\DC2", "last attempt message": "failed, result 64 (WERR_NETNAME_DELETED)", "consecutive failures": 1, "last success": "NTTIME(0)", "is deleted": false}
+]}`)
+	if err != nil || len(links) != 3 {
+		t.Fatalf("links = %+v, %v", links, err)
+	}
+	want := time.Date(2026, 12, 16, 10, 54, 14, 0, time.UTC)
+	if l := links[0]; !l.OK || l.Pending || l.LastSuccess == nil || !l.LastSuccess.Equal(want) || l.Partner != "DC2" {
+		t.Errorf("replicated link = %+v (last success %v)", l, l.LastSuccess)
+	}
+	if l := links[1]; !l.OK || !l.Pending || l.Error != "" {
+		t.Errorf("pending link = %+v", l)
+	}
+	if l := links[2]; l.OK || l.Pending || l.Error != "failed, result 64 (WERR_NETNAME_DELETED)" {
+		t.Errorf("failed link = %+v", l)
 	}
 }

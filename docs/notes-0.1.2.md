@@ -18,6 +18,12 @@ fournisseur cloud (systemd-resolved actif).
   pouvait échouer (tâche « Échec », rattrapée par la copie périodique 5 minutes plus tard). Elle est
   maintenant réessayée pendant environ une minute et demie.
 
+**État de la réplication (page Contrôleurs de domaine)**
+- Un lien qui n'a encore jamais répliqué, sans aucun échec (`last success: NTTIME(0)`, juste après une
+  jonction), s'affiche « En attente » au lieu de « Échec · was successful ».
+- L'heure de la dernière réplication, donnée par Samba dans le fuseau du serveur (`CET`…), était lue
+  comme UTC : « il y a … » était décalé d'une heure.
+
 ## Mise à jour depuis la 0.1.1
 
 Sur chaque serveur :

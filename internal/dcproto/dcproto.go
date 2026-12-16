@@ -176,6 +176,9 @@ type ReplLink struct {
 	LastSuccess   *time.Time `json:"last_success,omitempty"`
 	Failures      int        `json:"failures"`
 	Error         string     `json:"error,omitempty"`
+	// Pending: no failure, but no replication yet either (a link just
+	// created, before its first periodic pull).
+	Pending bool `json:"pending,omitempty"`
 }
 
 // SysvolStatus is the state of the SYSVOL synchronisation.
