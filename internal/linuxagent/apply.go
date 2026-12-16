@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
 )
 
@@ -30,22 +31,6 @@ const (
 	origSuffix = ".libreds-orig"
 )
 
-// writeAtomic writes data to path through a temporary file.
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
-	if err := os.WriteFile(tmp, data, mode); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	// WriteFile keeps the mode of an existing file and applies the umask.
-	if err := os.Chmod(tmp, mode); err != nil {
-		return fmt.Errorf("chmod %s: %w", path, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename %s: %w", path, err)
-	}
-	return nil
-}
-
 // mkdirPublic creates a world-readable directory (and parents) whatever
 // the umask, and repairs one left private.
 func mkdirPublic(dir string) error {
@@ -60,7 +45,7 @@ func mkdirPublic(dir string) error {
 
 // put writes a managed file when its content differs, keeping the
 // original once. It reports whether it changed the file.
-func (a *Agent) put(path string, data []byte, mode os.FileMode) (bool, error) {
+func (a *Linux) put(path string, data []byte, mode os.FileMode) (bool, error) {
 	p := a.path(path)
 	old, err := os.ReadFile(p)
 	if err == nil && bytes.Equal(old, data) {
@@ -78,19 +63,20 @@ func (a *Agent) put(path string, data []byte, mode os.FileMode) (bool, error) {
 	if err := mkdirPublic(filepath.Dir(p)); err != nil {
 		return false, err
 	}
-	return true, writeAtomic(p, data, mode)
+	return true, agent.WriteAtomic(p, data, mode)
 }
 
 // Apply writes the configuration for a policy and restarts what changed.
 // first is the run right after the domain join.
-func (a *Agent) Apply(ctx context.Context, p agentproto.Policy, first bool) error {
-	if a.state.ManageDNS && !first {
-		if err := a.applyDNS(ctx, p.Domain); err != nil {
+// Apply implements agent.System.
+func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy, first bool) error {
+	if st.ManageDNS && !first {
+		if err := a.applyDNS(ctx, st, p.Domain); err != nil {
 			return fmt.Errorf("DNS : %w", err)
 		}
 	}
-	if a.state.ManageNTP && !first {
-		if err := a.applyNTP(ctx, p.Domain); err != nil {
+	if st.ManageNTP && !first {
+		if err := a.applyNTP(ctx, st, p.Domain); err != nil {
 			return fmt.Errorf("NTP : %w", err)
 		}
 	}
@@ -136,7 +122,7 @@ func namesChanged(old, conf string) bool {
 
 // ------------------------------------------------------------ DNS and time
 
-func (a *Agent) active(ctx context.Context, unit string) bool {
+func (a *Linux) active(ctx context.Context, unit string) bool {
 	_, err := a.Run(ctx, "systemctl", "is-active", "--quiet", unit)
 	return err == nil
 }
@@ -145,7 +131,7 @@ func (a *Agent) active(ctx context.Context, unit string) bool {
 // systemd-resolved, only those of the domain (the server keeps its
 // resolvers for the rest); otherwise, through /etc/resolv.conf (the
 // controllers forward the other names).
-func (a *Agent) applyDNS(ctx context.Context, d agentproto.Domain) error {
+func (a *Linux) applyDNS(ctx context.Context, st *agent.State, d agentproto.Domain) error {
 	var addrs []string
 	for _, c := range d.Controllers {
 		addrs = append(addrs, c.Address)
@@ -153,7 +139,7 @@ func (a *Agent) applyDNS(ctx context.Context, d agentproto.Domain) error {
 	if len(addrs) == 0 {
 		return errors.New("aucun contrôleur actif")
 	}
-	a.state.ManageDNS = true
+	st.ManageDNS = true
 	if a.active(ctx, "systemd-resolved") {
 		conf := header + "[Resolve]\nDNS=" + strings.Join(addrs, " ") + "\nDomains=~" + d.Name + "\n"
 		changed, err := a.put(resolvedDropIn, []byte(conf), 0o644)
@@ -163,8 +149,8 @@ func (a *Agent) applyDNS(ctx context.Context, d agentproto.Domain) error {
 		_, err = a.Run(ctx, "systemctl", "restart", "systemd-resolved")
 		return err
 	}
-	st, err := os.Lstat(a.path(resolvConf))
-	if err == nil && st.Mode()&os.ModeSymlink != 0 {
+	fi, err := os.Lstat(a.path(resolvConf))
+	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return errors.New("/etc/resolv.conf est géré par un autre service : faites résoudre le domaine par ses contrôleurs, puis relancez avec --no-dns")
 	}
 	conf := header + "search " + d.Name + "\n"
@@ -180,12 +166,12 @@ func (a *Agent) applyDNS(ctx context.Context, d agentproto.Domain) error {
 
 // applyNTP synchronises the clock on the controllers: Kerberos refuses a
 // clock more than five minutes off.
-func (a *Agent) applyNTP(ctx context.Context, d agentproto.Domain) error {
+func (a *Linux) applyNTP(ctx context.Context, st *agent.State, d agentproto.Domain) error {
 	if _, err := os.Stat(a.path(chronyDir)); err != nil {
 		a.Log.Warn("chrony sans /etc/chrony/conf.d : horloge non configurée par l'agent")
 		return nil //nolint:nilerr // no chrony configuration directory: leave time alone.
 	}
-	a.state.ManageNTP = true
+	st.ManageNTP = true
 	conf := header
 	for _, c := range d.Controllers {
 		conf += "server " + c.Address + " iburst prefer\n"
@@ -223,7 +209,7 @@ func Krb5Conf(d agentproto.Domain) string {
 	return b.String()
 }
 
-func (a *Agent) applyKerberos(d agentproto.Domain) (bool, error) {
+func (a *Linux) applyKerberos(d agentproto.Domain) (bool, error) {
 	if d.Realm == "" || d.Name == "" {
 		return false, errors.New("domaine inconnu")
 	}
@@ -300,7 +286,7 @@ func Sudoers(p agentproto.Policy) string {
 	return b.String()
 }
 
-func (a *Agent) applySudo(ctx context.Context, p agentproto.Policy) error {
+func (a *Linux) applySudo(ctx context.Context, p agentproto.Policy) error {
 	conf := Sudoers(p)
 	path := a.path(sudoersFile)
 	if conf == "" {
@@ -325,13 +311,13 @@ func (a *Agent) applySudo(ctx context.Context, p agentproto.Policy) error {
 	if _, err := a.Run(ctx, "visudo", "-cf", tmp); err != nil {
 		return fmt.Errorf("règles sudo refusées par visudo : %w", err)
 	}
-	return writeAtomic(path, []byte(conf), 0o440)
+	return agent.WriteAtomic(path, []byte(conf), 0o440)
 }
 
 // ------------------------------------------------------------ PAM
 
 // enableMkhomedir creates the home directory at the first login.
-func (a *Agent) enableMkhomedir(ctx context.Context) error {
+func (a *Linux) enableMkhomedir(ctx context.Context) error {
 	if _, err := a.Run(ctx, "pam-auth-update", "--enable", "mkhomedir"); err == nil {
 		return nil
 	}
@@ -344,7 +330,7 @@ func (a *Agent) enableMkhomedir(ctx context.Context) error {
 
 // ------------------------------------------------------------ facts
 
-func (a *Agent) shortHostname() (string, error) {
+func (a *Linux) shortHostname() (string, error) {
 	h, err := a.Hostname()
 	if err != nil {
 		return "", fmt.Errorf("host name: %w", err)
@@ -356,12 +342,12 @@ func (a *Agent) shortHostname() (string, error) {
 	return h, nil
 }
 
-// Facts describes the server.
-func (a *Agent) Facts() agentproto.Facts {
-	f := agentproto.Facts{Arch: runtime.GOARCH, AgentVersion: a.Version, Addresses: []string{}}
+// Facts implements agent.System.
+func (a *Linux) Facts(st *agent.State) agentproto.Facts {
+	f := agentproto.Facts{Platform: agentproto.PlatformLinux, Arch: runtime.GOARCH, Addresses: []string{}}
 	f.Hostname, _ = a.shortHostname()
-	if a.state.Policy.Domain.Name != "" && f.Hostname != "" {
-		f.FQDN = f.Hostname + "." + a.state.Policy.Domain.Name
+	if st.Policy.Domain.Name != "" && f.Hostname != "" {
+		f.FQDN = f.Hostname + "." + st.Policy.Domain.Name
 	}
 	if data, err := os.ReadFile(a.path("/etc/os-release")); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {

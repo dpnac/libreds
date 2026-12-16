@@ -1131,6 +1131,12 @@ paths:
                   value: { type: string, description: "lds_enr_<id>_<secret>" }
                   url: { type: string, description: Public URL of the console }
                   ca_sha256: { type: string, description: SHA-256 of the internal CA (automatic TLS) }
+                  windows:
+                    type: object
+                    description: Windows agent installer served by the console (absent when not installed)
+                    properties:
+                      msi_url: { type: string }
+                      msi_sha256: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -1338,8 +1344,9 @@ paths:
       operationId: agentEnroll
       summary: Exchange an enrollment token for a computer account and a device secret
       description: >
-        Creates the computer account with a one-time password that adcli
-        joins with (and replaces), and the device. Rate limited per address.
+        Creates the computer account with a one-time password the agent
+        joins with (adcli on Linux, an unsecured join on Windows; the agent
+        then replaces it), and the device. Rate limited per address.
       security: []
       requestBody:
         required: true
@@ -1371,11 +1378,29 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /agent/windows.msi:
+    get:
+      tags: [agent]
+      operationId: agentWindowsMSI
+      summary: Download the Windows agent installer
+      description: |
+        The MSI shipped in the libreds package. Its SHA-256 (also in the
+        X-Checksum-Sha256 header) is part of the install command the console
+        gives with an enrollment token, so the download can go over a
+        certificate Windows does not trust yet. 404 when not installed.
+      security: []
+      responses:
+        "200":
+          description: Installer
+          content:
+            application/x-msi:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/Error" }
   /agent/sync:
     post:
       tags: [agent]
       operationId: agentSync
-      summary: Report the server's state and get its policy
+      summary: Report the computer's state and get its policy
       security: [{ device: [] }]
       requestBody:
         required: true
@@ -2598,6 +2623,7 @@ components:
     DeviceFacts:
       type: object
       properties:
+        platform: { type: string, enum: [linux, windows], description: Empty for agents before 0.3.0 (Linux) }
         hostname: { type: string }
         fqdn: { type: string }
         os: { type: string }

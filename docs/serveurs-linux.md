@@ -7,7 +7,7 @@ reste ensuite actif et applique les règles définies dans LibreDS :
 - **Règles d'accès (HBAC)** : groupes de l'annuaire autorisés à ouvrir une session (SSH, console) ;
 - **Règles sudo** : groupes autorisés à lancer toute commande en root, avec leur mot de passe ou sans
   (case « Sans mot de passe ») ;
-- **Noms courts** (page Serveurs Linux, activé par défaut) : `p.martin` plutôt que
+- **Noms courts** (page Ordinateurs, activé par défaut) : `p.martin` plutôt que
   `p.martin@entreprise.lan`, dossier `/home/p.martin`.
 
 Une modification dans la console arrive sur les serveurs en une minute au plus ; une modification locale
@@ -28,7 +28,7 @@ des fichiers gérés est corrigée à la synchronisation suivante.
 
 ## Joindre un serveur
 
-1. Console → **Appareils → Serveurs Linux → Ajouter un serveur** : nom du jeton, validité (1 h à 30 jours),
+1. Console → **Appareils → Ordinateurs → Ajouter un ordinateur** (onglet Linux) : nom du jeton, validité (1 h à 30 jours),
    nombre de serveurs qu'il peut inscrire, unité d'organisation des comptes d'ordinateur (par défaut
    `CN=Computers`). Le jeton n'est affiché qu'une fois, avec les commandes à copier.
 2. Sur le serveur, installer l'agent depuis le dépôt LibreDS (mêmes commandes que pour `libreds-dc`,
@@ -85,7 +85,7 @@ toutes les commandes (`ALL`) ; il faut aussi une règle d'accès pour ouvrir la 
 
 ## Contrôleurs de domaine
 
-Les règles sudo qui visent « Tous les serveurs » s'appliquent aussi aux contrôleurs de domaine : le
+Les règles sudo qui visent « Tous les ordinateurs » s'appliquent aussi aux contrôleurs de domaine : le
 compagnon `libreds-dc` les écrit dans `/etc/sudoers.d/libreds-dc` (vérifié par `visudo`, retiré quand
 aucune règle ne s'applique) et se met à jour chaque minute. Sur un contrôleur, les comptes gardent le
 préfixe du domaine (`ENTREPRISE\p.martin`, noms de winbind) et seuls les membres de Domain Admins
@@ -106,7 +106,7 @@ sudo -l -U p.martin                # droits sudo
 journalctl -u libreds-agent -n 50
 ```
 
-La page **Serveurs Linux** indique pour chaque serveur : « À jour » (règles actuelles appliquées),
+La page **Ordinateurs** indique pour chaque serveur : « À jour » (règles actuelles appliquées),
 « En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes) ou
 « Erreur » avec le message de l'agent.
 
@@ -122,6 +122,6 @@ jeton.
 - Les règles sudo sont écrites par l'agent dans `/etc/sudoers.d/libreds` ; leur stockage en objets
   `sudoRole` dans l'annuaire (lus par SSSD) viendra avec les groupes de commandes.
 - Les règles visent des groupes ; pas encore d'utilisateurs isolés ni de groupes de serveurs.
-- Serveurs Linux seulement : les postes Windows viendront avec l'agent Windows.
-- Sur les contrôleurs, seules les règles sudo « Tous les serveurs » s'appliquent ; une règle limitée à
+- Ordinateurs Windows : voir [ordinateurs-windows.md](ordinateurs-windows.md).
+- Sur les contrôleurs, seules les règles sudo « Tous les ordinateurs » s'appliquent ; une règle limitée à
   des serveurs choisis ne vise que des serveurs inscrits par `libreds-agent`.

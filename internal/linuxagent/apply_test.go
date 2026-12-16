@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
 )
 
@@ -47,12 +48,10 @@ func (f *fakeRunner) ran(cmd string) bool {
 	return slices.ContainsFunc(f.calls, func(c []string) bool { return strings.Join(c, " ") == cmd })
 }
 
-func newTestAgent(t *testing.T, r *fakeRunner) *Agent {
+func newTestAgent(t *testing.T, r *fakeRunner) *Linux {
 	t.Helper()
-	root := t.TempDir()
-	return &Agent{
-		Root: root, StateDir: filepath.Join(root, "var/lib/libreds-agent"), Version: "test",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: r.run,
+	return &Linux{
+		Root: t.TempDir(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: r.run,
 		Hostname: func() (string, error) { return "srv-web1.local", nil },
 	}
 }
@@ -123,7 +122,8 @@ func TestApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := a.Apply(ctx, testPolicy, true); err != nil {
+	st := &agent.State{}
+	if err := a.Apply(ctx, st, testPolicy, true); err != nil {
 		t.Fatal(err)
 	}
 	if orig, _ := os.ReadFile(a.path(krb5Conf + origSuffix)); !strings.Contains(string(orig), "distribution file") {
@@ -140,7 +140,7 @@ func TestApply(t *testing.T) {
 	}
 	// Nothing changed: nothing restarted.
 	r.calls = nil
-	if err := a.Apply(ctx, testPolicy, false); err != nil {
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.calls) != 0 {
@@ -150,7 +150,7 @@ func TestApply(t *testing.T) {
 	if err := os.WriteFile(a.path(sssdConf), []byte("[sssd]\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Apply(ctx, testPolicy, false); err != nil {
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil {
 		t.Fatal(err)
 	}
 	if !r.ran("systemctl restart sssd") || r.ran("sss_cache -E") {
@@ -161,7 +161,7 @@ func TestApply(t *testing.T) {
 	p := testPolicy
 	p.ShortNames = false
 	p.Sudo = nil
-	if err := a.Apply(ctx, p, false); err != nil {
+	if err := a.Apply(ctx, st, p, false); err != nil {
 		t.Fatal(err)
 	}
 	if !r.ran("sss_cache -E") || !r.ran("systemctl restart sssd") {
@@ -172,7 +172,7 @@ func TestApply(t *testing.T) {
 	}
 	// visudo refuses: the file in place stays.
 	r.fail = func(name string, _ []string) bool { return name == "visudo" }
-	if err := a.Apply(ctx, testPolicy, false); err == nil || !strings.Contains(err.Error(), "visudo") {
+	if err := a.Apply(ctx, st, testPolicy, false); err == nil || !strings.Contains(err.Error(), "visudo") {
 		t.Errorf("err = %v", err)
 	}
 	if _, err := os.Stat(a.path(sudoersFile)); !errors.Is(err, os.ErrNotExist) {
@@ -182,10 +182,11 @@ func TestApply(t *testing.T) {
 
 func TestApplyDNSAndNTP(t *testing.T) {
 	ctx := context.Background()
+	st := &agent.State{}
 	// With systemd-resolved: a routing-only drop-in.
 	r := &fakeRunner{}
 	a := newTestAgent(t, r)
-	if err := a.applyDNS(ctx, testPolicy.Domain); err != nil {
+	if err := a.applyDNS(ctx, st, testPolicy.Domain); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(a.path(resolvedDropIn))
@@ -204,7 +205,7 @@ func TestApplyDNSAndNTP(t *testing.T) {
 	if err := os.WriteFile(a.path(resolvConf), []byte("nameserver 203.0.113.53\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.applyDNS(ctx, testPolicy.Domain); err != nil {
+	if err := a.applyDNS(ctx, st, testPolicy.Domain); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(a.path(resolvConf))
@@ -218,18 +219,18 @@ func TestApplyDNSAndNTP(t *testing.T) {
 	a = newTestAgent(t, r)
 	_ = os.MkdirAll(a.path("/etc"), 0o755)
 	_ = os.Symlink("/run/somewhere/resolv.conf", a.path(resolvConf))
-	if err := a.applyDNS(ctx, testPolicy.Domain); err == nil || !strings.Contains(err.Error(), "--no-dns") {
+	if err := a.applyDNS(ctx, st, testPolicy.Domain); err == nil || !strings.Contains(err.Error(), "--no-dns") {
 		t.Errorf("err = %v", err)
 	}
 
 	// NTP: chrony sources on the controllers.
 	r = &fakeRunner{}
 	a = newTestAgent(t, r)
-	if err := a.applyNTP(ctx, testPolicy.Domain); err != nil || a.state.ManageNTP {
-		t.Fatalf("without chrony: %v %v", err, a.state.ManageNTP)
+	if err := a.applyNTP(ctx, st, testPolicy.Domain); err != nil || st.ManageNTP {
+		t.Fatalf("without chrony: %v %v", err, st.ManageNTP)
 	}
 	_ = os.MkdirAll(a.path(chronyDir), 0o755)
-	if err := a.applyNTP(ctx, testPolicy.Domain); err != nil {
+	if err := a.applyNTP(ctx, st, testPolicy.Domain); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(a.path(chronyFile))

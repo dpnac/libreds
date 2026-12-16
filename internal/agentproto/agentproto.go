@@ -1,5 +1,5 @@
 // Package agentproto holds the messages exchanged between libreds-agent
-// (on a Linux server joined to the domain) and the LibreDS API. It has no
+// (on a Linux server or a Windows computer joined to the domain) and the LibreDS API. It has no
 // dependency so that the agent stays small.
 package agentproto
 
@@ -14,11 +14,20 @@ const (
 // SyncInterval is how often, in seconds, the agent asks for its policy.
 const SyncInterval = 60
 
-// Facts describe the server, as reported by the agent.
+// Platforms.
+const (
+	PlatformLinux   = "linux"
+	PlatformWindows = "windows"
+)
+
+// Facts describe the computer, as reported by the agent.
 type Facts struct {
+	// Platform is linux or windows (empty: an agent older than 0.3.0,
+	// on Linux).
+	Platform     string   `json:"platform,omitempty"`
 	Hostname     string   `json:"hostname"` // short host name
 	FQDN         string   `json:"fqdn"`
-	OS           string   `json:"os"` // PRETTY_NAME of os-release
+	OS           string   `json:"os"` // PRETTY_NAME of os-release, or the Windows edition
 	OSID         string   `json:"os_id"`
 	OSVersion    string   `json:"os_version"`
 	Kernel       string   `json:"kernel"`

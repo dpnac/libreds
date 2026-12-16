@@ -37,6 +37,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # MSI de l'agent Windows (wixl, de msitools).
+      - name: Installer wixl
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wixl
+
       - name: Construire les paquets (.deb, .rpm) et la release GitHub
         uses: goreleaser/goreleaser-action@v6
         with:

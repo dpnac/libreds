@@ -4,13 +4,13 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.2.1 (socle, annuaire, serveurs Linux)
+## État : 0.3.0 (socle, annuaire, serveurs Linux et ordinateurs Windows)
 
 Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
-messagerie, et début de la phase 4 : serveurs Linux joints au domaine par `libreds-agent`, règles
-d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
-[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md) et
-[0.2.1](docs/notes-0.2.1.md),
+messagerie, et début de la phase 4 : serveurs Linux et ordinateurs Windows joints au domaine par
+`libreds-agent`, règles d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
+[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
+[0.2.1](docs/notes-0.2.1.md) et [0.3.0](docs/notes-0.3.0.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
@@ -29,6 +29,8 @@ et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en ser
 - Points d'entrée publics (Let's Encrypt DNS-01) et mots de passe d'application (IMAP, POP3, SMTP).
 - Serveurs Linux : jonction au domaine par jeton (`libreds-agent join`, sans mot de passe
   d'administrateur), règles d'accès (HBAC) et sudo (avec ou sans mot de passe), noms courts.
+- Ordinateurs Windows : installateur MSI servi par la console, jonction par jeton, groupes des règles
+  sudo dans Administrateurs, groupes des règles d'accès autorisés à ouvrir une session.
 - Console SvelteKit : les sections des phases suivantes (SSO, appareils, politiques…) annoncent la
   phase qui les livre.
 - Paquets `.deb`/`.rpm` (GoReleaser + nfpm), unité systemd durcie, CI.
@@ -108,7 +110,7 @@ Avec systemd-resolved (images cloud), le compagnon confie les noms du domaine à
 noms extérieurs (`dns forwarder`). Sur les contrôleurs, seuls les membres de Domain Admins ouvrent une
 session avec un compte du domaine (`require_membership_of` de pam_winbind), avec `/bin/bash` et un
 dossier personnel créé à la première connexion. `sudo` suit les règles sudo de la console qui visent
-« Tous les serveurs » (par défaut : Domain Admins, avec mot de passe ; case « Sans mot de passe »),
+« Tous les ordinateurs » (par défaut : Domain Admins, avec mot de passe ; case « Sans mot de passe »),
 écrites par le compagnon dans `/etc/sudoers.d/libreds-dc` (comptes `NETBIOS\identifiant`).
 
 La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse déclarée, et un autre
@@ -119,8 +121,9 @@ Postfix avec `libreds auth-check` (PAM sous Dovecot 2.4, checkpassword sous Dove
 envoyer à Samba un mot de passe d'application : voir [docs/messagerie.md](docs/messagerie.md).
 
 Serveurs Linux membres du domaine : `sudo libreds-agent join --url … --token …` avec un jeton de la page
-Serveurs Linux ; qui s'y connecte et qui y utilise sudo se règle dans la console : voir
-[docs/serveurs-linux.md](docs/serveurs-linux.md).
+Ordinateurs ; qui s'y connecte et qui y utilise sudo se règle dans la console : voir
+[docs/serveurs-linux.md](docs/serveurs-linux.md). Ordinateurs Windows : script PowerShell donné par la même page,
+voir [docs/ordinateurs-windows.md](docs/ordinateurs-windows.md).
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 

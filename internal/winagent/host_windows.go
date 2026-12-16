@@ -1,0 +1,177 @@
+//go:build windows
+
+package winagent
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+)
+
+// systemHost calls Windows.
+type systemHost struct{}
+
+var (
+	netapi32                    = windows.NewLazySystemDLL("netapi32.dll")
+	procNetJoinDomain           = netapi32.NewProc("NetJoinDomain")
+	procNetLocalGroupAddMembers = netapi32.NewProc("NetLocalGroupAddMembers")
+	procNetLocalGroupDelMembers = netapi32.NewProc("NetLocalGroupDelMembers")
+)
+
+// NetJoinDomain flags (lmjoin.h).
+const (
+	netsetupJoinDomain       = 0x00000001
+	netsetupJoinUnsecure     = 0x00000040
+	netsetupMachinePwdPassed = 0x00000080
+)
+
+// Error codes of the local group functions (winerror.h).
+const (
+	errorMemberNotInAlias = 1377
+	errorMemberInAlias    = 1378
+)
+
+// joinErrors explain the usual failures of NetJoinDomain.
+var joinErrors = map[syscall.Errno]string{
+	5:    "accès refusé",
+	53:   "contrôleur injoignable (réseau, pare-feu)",
+	1326: "mot de passe à usage unique refusé (compte d'ordinateur recréé ou déjà utilisé ?)",
+	1355: "domaine introuvable : le DNS de l'ordinateur ne résout pas le domaine",
+	1398: "écart d'horloge trop grand avec le contrôleur",
+	2691: "l'ordinateur est déjà joint à un domaine",
+}
+
+func (systemHost) ComputerName() (string, error) {
+	n, err := windows.ComputerName()
+	if err != nil {
+		return "", fmt.Errorf("GetComputerName: %w", err)
+	}
+	return n, nil
+}
+
+func (systemHost) OSInfo() OSInfo {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE)
+	if err != nil {
+		return OSInfo{Product: "Windows"}
+	}
+	defer k.Close()
+	str := func(n string) string { v, _, _ := k.GetStringValue(n); return v }
+	o := OSInfo{Product: str("ProductName"), Release: str("DisplayVersion")}
+	build := str("CurrentBuildNumber")
+	major, _, _ := k.GetIntegerValue("CurrentMajorVersionNumber")
+	minor, _, _ := k.GetIntegerValue("CurrentMinorVersionNumber")
+	o.Version = fmt.Sprintf("%d.%d.%s", major, minor, build)
+	o.Build = build
+	if ubr, _, err := k.GetIntegerValue("UBR"); err == nil {
+		o.Build = fmt.Sprintf("%s.%d", build, ubr)
+	}
+	// Windows 11 still says "Windows 10" in ProductName.
+	if n := atoi(build); n >= 22000 && strings.HasPrefix(o.Product, "Windows 10") {
+		o.Product = "Windows 11" + strings.TrimPrefix(o.Product, "Windows 10")
+	}
+	if o.Release == "" {
+		o.Release = str("ReleaseId")
+	}
+	return o
+}
+
+func atoi(s string) int {
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+func (systemHost) BootTime() time.Time { return time.Now().Add(-windows.DurationSinceBoot()) }
+
+func (systemHost) Join(domain, password string) error {
+	d, err := windows.UTF16PtrFromString(domain)
+	if err != nil {
+		return fmt.Errorf("domain: %w", err)
+	}
+	p, err := windows.UTF16PtrFromString(password)
+	if err != nil {
+		return errors.New("invalid one-time password")
+	}
+	r, _, _ := procNetJoinDomain.Call(0, uintptr(unsafe.Pointer(d)), 0, 0, uintptr(unsafe.Pointer(p)), //nolint:gosec // G103: Win32 call.
+		netsetupJoinDomain|netsetupJoinUnsecure|netsetupMachinePwdPassed)
+	if r == 0 {
+		return nil
+	}
+	code := syscall.Errno(r)
+	if msg, ok := joinErrors[code]; ok {
+		return fmt.Errorf("%s (erreur %d)", msg, r)
+	}
+	return fmt.Errorf("NetJoinDomain : %w (erreur %d)", code, r)
+}
+
+func (systemHost) LookupSID(account string) (string, error) {
+	sid, _, _, err := windows.LookupSID("", account)
+	if err != nil {
+		return "", fmt.Errorf("LookupAccountName: %w", err)
+	}
+	return sid.String(), nil
+}
+
+// groupName is the local (translated) name of a builtin group.
+func groupName(sid string) (*uint16, error) {
+	s, err := windows.StringToSid(sid)
+	if err != nil {
+		return nil, fmt.Errorf("SID %s: %w", sid, err)
+	}
+	name, _, _, err := s.LookupAccount("")
+	if err != nil {
+		return nil, fmt.Errorf("group %s: %w", sid, err)
+	}
+	return windows.UTF16PtrFromString(name) //nolint:wrapcheck // plain conversion.
+}
+
+// localGroupMembers calls NetLocalGroupAddMembers or DelMembers with one
+// LOCALGROUP_MEMBERS_INFO_0 (a SID).
+func localGroupMembers(proc *windows.LazyProc, group, member string) (syscall.Errno, error) {
+	g, err := groupName(group)
+	if err != nil {
+		return 0, err
+	}
+	m, err := windows.StringToSid(member)
+	if err != nil {
+		return 0, fmt.Errorf("SID %s: %w", member, err)
+	}
+	info := struct{ sid *windows.SID }{m}
+	r, _, _ := proc.Call(0, uintptr(unsafe.Pointer(g)), 0, uintptr(unsafe.Pointer(&info)), 1) //nolint:gosec // G103: Win32 call.
+	return syscall.Errno(r), nil
+}
+
+func (systemHost) AddMember(group, member string) (bool, error) {
+	code, err := localGroupMembers(procNetLocalGroupAddMembers, group, member)
+	switch {
+	case err != nil:
+		return false, err
+	case code == 0:
+		return true, nil
+	case code == errorMemberInAlias:
+		return false, nil
+	}
+	return false, fmt.Errorf("NetLocalGroupAddMembers: %w", code)
+}
+
+func (systemHost) RemoveMember(group, member string) error {
+	code, err := localGroupMembers(procNetLocalGroupDelMembers, group, member)
+	switch {
+	case err != nil:
+		return err
+	case code == 0, code == errorMemberNotInAlias:
+		return nil
+	}
+	return fmt.Errorf("NetLocalGroupDelMembers: %w", code)
+}

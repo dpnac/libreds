@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/linuxagent"
 )
 
@@ -58,20 +59,23 @@ func TestAgentJoin(t *testing.T) {
 		}
 		return nil, nil
 	}
-	a := &linuxagent.Agent{
-		Root: root, StateDir: filepath.Join(root, "var/lib/libreds-agent"), Version: "test",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: run, RunInput: runInput,
-		Hostname: func() (string, error) { return "srvapi2", nil },
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &agent.Agent{
+		StateDir: filepath.Join(root, "var/lib/libreds-agent"), Version: "test", Log: log,
+		System: &linuxagent.Linux{
+			Root: root, Log: log, Run: run, RunInput: runInput,
+			Hostname: func() (string, error) { return "srvapi2", nil },
+		},
 	}
 	if _, err := exec.LookPath("visudo"); err != nil {
 		t.Skip("visudo not installed")
 	}
 	ctx := context.Background()
-	if err := a.Join(ctx, linuxagent.JoinOptions{URL: env.srv.URL, Token: "lds_enr_bad"}); err == nil || !strings.Contains(err.Error(), "jeton") {
+	if err := a.Join(ctx, agent.JoinOptions{URL: env.srv.URL, Token: "lds_enr_bad"}); err == nil || !strings.Contains(err.Error(), "jeton") {
 		t.Fatalf("bad token: %v", err)
 	}
 	_ = os.RemoveAll(a.StateDir)
-	if err := a.Join(ctx, linuxagent.JoinOptions{URL: env.srv.URL, Token: token}); err != nil {
+	if err := a.Join(ctx, agent.JoinOptions{URL: env.srv.URL, Token: token}); err != nil {
 		t.Fatal(err)
 	}
 	st := a.State()

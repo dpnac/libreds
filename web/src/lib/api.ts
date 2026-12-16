@@ -328,6 +328,7 @@ export interface AuthClient {
 }
 
 export interface DeviceFacts {
+	platform?: 'linux' | 'windows';
 	hostname: string;
 	fqdn: string;
 	os: string;

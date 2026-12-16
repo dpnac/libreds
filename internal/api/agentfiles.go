@@ -1,0 +1,81 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// defaultAgentDir holds the agent installers in the libreds package.
+const defaultAgentDir = "/usr/share/libreds/agent"
+
+// agentFile is an installer the console serves, with its SHA-256 (put in
+// the install command, so the download needs no trusted certificate).
+type agentFile struct {
+	path string
+
+	mu      sync.Mutex
+	modTime time.Time
+	size    int64
+	hash    string
+}
+
+func newAgentFile(dir, name string) *agentFile {
+	if dir == "" {
+		dir = defaultAgentDir
+	}
+	return &agentFile{path: filepath.Join(dir, name)}
+}
+
+// sum returns the file's SHA-256, computed again when the file changes
+// (a package upgrade).
+func (f *agentFile) sum() (string, os.FileInfo, error) {
+	st, err := os.Stat(f.path)
+	if err != nil {
+		return "", nil, err //nolint:wrapcheck // os.ErrNotExist is checked.
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.hash != "" && st.ModTime().Equal(f.modTime) && st.Size() == f.size {
+		return f.hash, st, nil
+	}
+	in, err := os.Open(f.path)
+	if err != nil {
+		return "", nil, fmt.Errorf("open %s: %w", f.path, err)
+	}
+	defer in.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, in); err != nil {
+		return "", nil, fmt.Errorf("read %s: %w", f.path, err)
+	}
+	f.hash, f.modTime, f.size = hex.EncodeToString(h.Sum(nil)), st.ModTime(), st.Size()
+	return f.hash, st, nil
+}
+
+// agentWindowsMSI serves the Windows agent installer.
+func (s *Server) agentWindowsMSI(w http.ResponseWriter, r *http.Request) error {
+	sum, st, err := s.agentMSI.sum()
+	if errors.Is(err, os.ErrNotExist) {
+		return errNotFound
+	}
+	if err != nil {
+		return err
+	}
+	in, err := os.Open(s.agentMSI.path)
+	if err != nil {
+		return fmt.Errorf("open installer: %w", err)
+	}
+	defer in.Close()
+	w.Header().Set("Content-Type", "application/x-msi")
+	w.Header().Set("Content-Disposition", `attachment; filename="libreds-agent.msi"`)
+	w.Header().Set("X-Checksum-Sha256", sum)
+	http.ServeContent(w, r, "libreds-agent.msi", st.ModTime(), in)
+	return nil
+}

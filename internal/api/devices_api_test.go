@@ -2,7 +2,12 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
+	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -34,6 +39,30 @@ func TestDevicesAPI(t *testing.T) {
 	// Tokens.
 	admin.expectErr(422, "validation_failed", "POST", "/devices/tokens", map[string]any{"name": "", "uses": 5000})
 	admin.expectErr(422, "validation_failed", "POST", "/devices/tokens", map[string]any{"name": "x", "ou": "OU=Absente,DC=example,DC=test"})
+	// Windows installer: absent, then served with its SHA-256.
+	env.server.agentMSI = newAgentFile(t.TempDir(), "libreds-agent-windows-amd64.msi")
+	env.client().expectErr(404, "not_found", "GET", "/agent/windows.msi", nil)
+	if tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Sans MSI"}); tr["windows"] != nil {
+		t.Fatalf("token = %v", tr)
+	}
+	msi := []byte("MSI fictif")
+	if err := os.WriteFile(env.server.agentMSI.path, msi, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(msi)
+	tw := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Postes Windows"})["windows"].(map[string]any)
+	if tw["msi_sha256"] != hex.EncodeToString(sum[:]) || !strings.HasSuffix(tw["msi_url"].(string), "/api/v1/agent/windows.msi") {
+		t.Fatalf("windows = %v", tw)
+	}
+	res, err := http.Get(env.srv.URL + apiPrefix + "/agent/windows.msi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != 200 || string(got) != string(msi) || res.Header.Get("X-Checksum-Sha256") != tw["msi_sha256"] {
+		t.Fatalf("msi = %d %q %v", res.StatusCode, got, res.Header)
+	}
 	tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Serveurs web"})
 	value := tr["value"].(string)
 	tokID := tr["token"].(map[string]any)["id"].(string)

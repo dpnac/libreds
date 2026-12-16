@@ -29,6 +29,20 @@ builds:
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
 
+  # Windows agent: packaged as an MSI only (wixl, from msitools), shipped
+  # in the libreds package (the console serves it) and with the release.
+  - id: libreds-agent-windows
+    main: ./cmd/libreds-agent
+    binary: libreds-agent
+    env: [CGO_ENABLED=0]
+    goos: [windows]
+    goarch: [amd64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+    hooks:
+      post:
+        - sh packaging/windows/build-msi.sh "{{ .Path }}" "{{ .Version }}"
+
   - id: libreds-dc
     main: ./cmd/libreds-dc
     binary: libreds-dc
@@ -69,6 +83,10 @@ nfpms:
       - src: packaging/libreds.example.yaml
         dst: /etc/libreds/libreds.yaml
         type: config|noreplace
+      # Windows agent installer, served by the console (Appareils).
+      - src: dist/windows/libreds-agent-windows-amd64.msi
+        dst: /usr/share/libreds/agent/libreds-agent-windows-amd64.msi
+        file_info: {mode: 0644}
       - src: LICENSE
         dst: /usr/share/doc/libreds/copyright
         file_info: {mode: 0644}
@@ -153,6 +171,12 @@ nfpms:
 
 checksum:
   name_template: SHA256SUMS
+  extra_files:
+    - glob: dist/windows/libreds-agent-windows-amd64.msi
+      name_template: "libreds-agent_{{ .Version }}_windows_amd64.msi"
 
 release:
   prerelease: auto   # v1.2.0-rc1 => pré-release GitHub
+  extra_files:
+    - glob: dist/windows/libreds-agent-windows-amd64.msi
+      name_template: "libreds-agent_{{ .Version }}_windows_amd64.msi"

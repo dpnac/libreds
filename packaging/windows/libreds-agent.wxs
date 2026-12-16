@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LibreDS agent for Windows, built with wixl (msitools) by build-msi.sh. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="LibreDS Agent" Language="1036" Codepage="1252"
+           Version="$(var.Version)" Manufacturer="DPNAC"
+           UpgradeCode="6b0b2f3e-1d4c-4a59-9a47-0c2f6f3b1a10">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Manufacturer="DPNAC" Description="LibreDS Agent $(var.Version)"
+             Comments="Joint l'ordinateur au domaine et applique les règles LibreDS."/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="Une version plus récente de LibreDS Agent est installée."/>
+    <Media Id="1" Cabinet="agent.cab" EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="LibreDS">
+          <Component Id="Agent" Guid="3f0e3c55-8b8a-4a3e-9f62-2a9b0d1c4e71" Win64="yes">
+            <File Id="AgentExe" Name="libreds-agent.exe" Source="$(var.Exe)" KeyPath="yes"/>
+            <!-- Waits for "libreds-agent join"; then syncs with the console. -->
+            <ServiceInstall Id="AgentService" Name="libreds-agent" DisplayName="LibreDS Agent"
+                            Description="Applique les règles LibreDS (administrateurs, ouverture de session)."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Arguments="run"/>
+            <ServiceControl Id="AgentServiceControl" Name="libreds-agent" Start="install" Stop="both" Remove="uninstall" Wait="yes"/>
+          </Component>
+          <Component Id="License" Guid="9c4b1e27-5d0a-4f3b-8e61-7a2d3c4b5e60" Win64="yes">
+            <File Id="LicenseTxt" Name="LICENSE.txt" Source="$(var.License)" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Level="1">
+      <ComponentRef Id="Agent"/>
+      <ComponentRef Id="License"/>
+    </Feature>
+  </Product>
+</Wix>

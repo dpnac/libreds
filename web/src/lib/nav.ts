@@ -35,7 +35,7 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Appareils',
 		items: [
-			{ path: '/devices', label: 'Serveurs Linux', phase: 1, perm: 'devices.read' },
+			{ path: '/devices', label: 'Ordinateurs', phase: 1, perm: 'devices.read' },
 			{ path: '/device-groups', label: 'Groupes d’appareils', phase: 4 },
 			{ path: '/apps', label: 'Applications', phase: 4 },
 			{ path: '/shares', label: 'Partages & imprimantes', phase: 4 },

@@ -66,6 +66,9 @@ type Options struct {
 	AppPasswords *apppass.Store
 	// Devices manages the servers joined by libreds-agent and their rules.
 	Devices *devices.Service
+	// AgentDir holds the agent installers the console serves
+	// (default /usr/share/libreds/agent).
+	AgentDir string
 }
 
 // Server is the HTTP API.
@@ -87,6 +90,7 @@ type Server struct {
 	authRate *limiter
 	apppass  *apppass.Store
 	devices  *devices.Service
+	agentMSI *agentFile
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -107,6 +111,7 @@ func New(o Options) (*Server, error) {
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
 		devices:  o.Devices,
+		agentMSI: newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -292,6 +297,7 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/policies/sudo/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRule},
 		{method: "POST", path: "/agent/enroll", access: public, limited: true, handler: s.agentEnroll},
 		{method: "POST", path: "/agent/sync", access: device, handler: s.agentSync},
+		{method: "GET", path: "/agent/windows.msi", access: public, handler: s.agentWindowsMSI},
 
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},

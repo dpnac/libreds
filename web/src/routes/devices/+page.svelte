@@ -44,6 +44,8 @@
 	});
 
 	function deviceState(d: Device): [string, string, string] {
+		// winagent.ErrRestartRequired: the join completes at the next start.
+		if (d.last_error?.startsWith('redémarrage requis')) return ['À redémarrer', 'warn', 'Redémarrez l’ordinateur pour terminer la jonction au domaine ; les règles s’appliquent ensuite.'];
 		if (d.last_error) return ['Erreur', 'bad', d.last_error];
 		if (!d.last_seen_at || Date.now() - new Date(d.last_seen_at).getTime() > 10 * 60000) return ['Injoignable', 'warn', 'L’agent ne s’est pas manifesté depuis plus de 10 minutes.'];
 		if (!d.up_to_date) return ['En attente', 'warn', 'Les dernières règles seront appliquées à la prochaine synchronisation (une minute au plus).'];
@@ -79,8 +81,10 @@
 	let tOU = $state('');
 	let tError = $state('');
 	let ous = $state<DirOU[]>([]);
-	let created = $state<{ name: string; value: string; url: string; ca_sha256?: string } | null>(null);
+	type WindowsInstaller = { msi_url: string; msi_sha256: string };
+	let created = $state<{ name: string; value: string; url: string; ca_sha256?: string; windows?: WindowsInstaller } | null>(null);
 	let copied = $state('');
+	let platform = $state<'linux' | 'windows'>('linux');
 
 	async function openToken() {
 		tName = '';
@@ -99,13 +103,13 @@
 		e.preventDefault();
 		tError = '';
 		try {
-			const r = await api<{ token: DeviceToken; value: string; url: string; ca_sha256?: string }>('POST', '/devices/tokens', {
+			const r = await api<{ token: DeviceToken; value: string; url: string; ca_sha256?: string; windows?: WindowsInstaller }>('POST', '/devices/tokens', {
 				name: tName.trim(),
 				expires_in_hours: tHours,
 				uses: tUses,
 				ou: tOU
 			});
-			created = { name: r.token.name, value: r.value, url: r.url || location.origin, ca_sha256: r.ca_sha256 };
+			created = { name: r.token.name, value: r.value, url: r.url || location.origin, ca_sha256: r.ca_sha256, windows: r.windows };
 			copied = '';
 			tOpen = false;
 			await load();
@@ -114,7 +118,7 @@
 		}
 	}
 	async function revoke(t: DeviceToken) {
-		if (!window.confirm(`Révoquer le jeton « ${t.name} » ? Les serveurs déjà inscrits ne sont pas touchés.`)) return;
+		if (!window.confirm(`Révoquer le jeton « ${t.name} » ? Les ordinateurs déjà inscrits ne sont pas touchés.`)) return;
 		try {
 			await api('DELETE', `/devices/tokens/${t.id}`);
 			toast(`Jeton « ${t.name} » révoqué`);
@@ -144,24 +148,51 @@ sudo apt update && sudo apt install libreds-agent`);
 		const pin = created.ca_sha256 && created.url.startsWith('https://') ? ` \\\n  --ca-sha256 ${created.ca_sha256}` : '';
 		return `sudo libreds-agent join --url ${created.url} \\\n  --token ${created.value}${pin}`;
 	});
+	// Windows: PowerShell as administrator. The installer is checked by its
+	// SHA-256 (the console's certificate may not be trusted by Windows yet);
+	// the token goes through the environment, not the command line.
+	const psQuote = (s: string) => `'${s.replaceAll("'", "''")}'`;
+	const windowsCommand = $derived.by(() => {
+		if (!created?.windows) return '';
+		const w = created.windows;
+		const pin = created.ca_sha256 && created.url.startsWith('https://') ? ` --ca-sha256 ${created.ca_sha256}` : '';
+		return `$ErrorActionPreference = 'Stop'
+$msi = "$env:TEMP\\libreds-agent.msi"
+[Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+[Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
+Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(w.msi_url)} -OutFile $msi
+[Net.ServicePointManager]::ServerCertificateValidationCallback = $null
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ${psQuote(w.msi_sha256)}) { throw 'Installateur altéré : empreinte SHA-256 différente' }
+$p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $msi + '"'), '/qn' -Wait -PassThru
+if ($p.ExitCode -ne 0) { throw "msiexec : code $($p.ExitCode)" }
+$env:LIBREDS_AGENT_TOKEN = ${psQuote(created.value)}
+$ErrorActionPreference = 'Continue'
+& "$env:ProgramFiles\\LibreDS\\libreds-agent.exe" join --url ${psQuote(created.url)}${pin}
+$rc = $LASTEXITCODE
+Remove-Item Env:LIBREDS_AGENT_TOKEN
+if ($rc -ne 0) { throw "Jonction non terminée (code $rc) : corrigez la cause puis relancez la commande join" }
+Restart-Computer -Confirm`;
+	});
+	const isWindows = (d: Device) => d.facts.platform === 'windows';
 	const tokenState = (t: DeviceToken) =>
 		t.uses_left < 1 ? 'épuisé' : new Date(t.expires_at).getTime() < Date.now() ? 'expiré' : `${t.uses_left} restant${t.uses_left > 1 ? 's' : ''}`;
 	const base = $derived(ous[0] ? baseDN(ous[0].dn) : '');
 </script>
 
-<svelte:head><title>Serveurs Linux — LibreDS</title></svelte:head>
+<svelte:head><title>Ordinateurs — LibreDS</title></svelte:head>
 
 <div class="page-head">
 	<div>
-		<div class="muted small">Appareils / Serveurs Linux</div>
-		<h1>Serveurs Linux</h1>
+		<div class="muted small">Appareils / Ordinateurs</div>
+		<h1>Ordinateurs</h1>
 		<p>
-			Serveurs joints au domaine{#if org}{' '}<b>{org.ad_domain}</b>{/if} par l’agent <code>libreds-agent</code> : un jeton suffit, aucun mot de
-			passe d’administrateur du domaine n’est saisi sur le serveur. L’agent applique ensuite les
-			<a href="/hbac">règles d’accès</a> et les <a href="/sudo">règles sudo</a>, et corrige toute modification locale.
+			Serveurs Linux et ordinateurs Windows joints au domaine{#if org}{' '}<b>{org.ad_domain}</b>{/if} par l’agent <code>libreds-agent</code> : un
+			jeton suffit, aucun mot de passe d’administrateur du domaine n’est saisi sur l’ordinateur. L’agent applique ensuite les
+			<a href="/hbac">règles d’accès</a> et les <a href="/sudo">règles sudo</a> (sous Windows : le groupe Administrateurs), et corrige toute
+			modification locale.
 		</p>
 	</div>
-	{#if canWrite}<button type="button" class="btnp" onclick={openToken}>+ Ajouter un serveur</button>{/if}
+	{#if canWrite}<button type="button" class="btnp" onclick={openToken}>+ Ajouter un ordinateur</button>{/if}
 </div>
 
 {#if error}<div class="alert error" style="margin-bottom: 12px">{error}</div>{/if}
@@ -171,7 +202,7 @@ sudo apt update && sudo apt install libreds-agent`);
 		<label class="row" style="align-items: flex-start; gap: 10px; flex-wrap: nowrap">
 			<input type="checkbox" checked={settings.short_names} disabled={!canPolicies} onchange={(e) => saveShortNames(e.currentTarget.checked)} />
 			<span>
-				<b>Noms courts sur les serveurs</b><br />
+				<b>Noms courts sur les serveurs Linux</b><br />
 				<span class="muted small">
 					Les comptes se connectent avec leur seul identifiant (<span class="mono">ssh p.martin@serveur</span>, dossier
 					<span class="mono">/home/p.martin</span>) plutôt qu’avec <span class="mono">p.martin@{org?.ad_domain ?? 'domaine'}</span>. Le changement
@@ -185,7 +216,7 @@ sudo apt update && sudo apt install libreds-agent`);
 {#if devices}
 	<section class="card">
 		<div class="row" style="justify-content: space-between; padding: 14px 20px">
-			<h2>{devices.length} serveur{devices.length > 1 ? 's' : ''}</h2>
+			<h2>{devices.length} ordinateur{devices.length > 1 ? 's' : ''}</h2>
 		</div>
 		<div style="overflow-x: auto">
 			<table class="t" style="min-width: 760px">
@@ -204,14 +235,17 @@ sudo apt update && sudo apt install libreds-agent`);
 						{@const [label, cls, help] = deviceState(d)}
 						<tr>
 							<td><b class="mono nowrap">{d.dns_host_name || d.name}</b><div class="muted small">inscrit le {formatDate(d.enrolled_at)}</div></td>
-							<td class="small">{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}</div></td>
+							<td class="small">
+								<span class="chip">{isWindows(d) ? 'Windows' : 'Linux'}</span>
+								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}</div>
+							</td>
 							<td class="mono small">{d.facts.addresses?.length ? d.facts.addresses.join(', ') : d.last_seen_ip || '—'}</td>
 							<td class="small">{relative(d.last_seen_at)}</td>
-							<td><span class="chip {cls}" title={help}>{label}</span>{#if d.last_error}<div class="small bad-t err">{d.last_error}</div>{/if}</td>
+							<td><span class="chip {cls}" title={help}>{label}</span>{#if d.last_error && cls === 'bad'}<div class="small bad-t err">{d.last_error}</div>{/if}</td>
 							{#if canWrite}<td style="text-align: right"><button type="button" class="lnk bad-t" onclick={() => remove(d)}>Supprimer</button></td>{/if}
 						</tr>
 					{:else}
-						<tr><td colspan="6" class="muted small">Aucun serveur. « Ajouter un serveur » crée un jeton et la commande à lancer sur le serveur.</td></tr>
+						<tr><td colspan="6" class="muted small">Aucun ordinateur. « Ajouter un ordinateur » crée un jeton et la commande à lancer dessus.</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -244,13 +278,13 @@ sudo apt update && sudo apt install libreds-agent`);
 {/if}
 
 {#if tOpen}
-	<Modal title="Ajouter un serveur" onclose={() => (tOpen = false)}>
+	<Modal title="Ajouter un ordinateur" onclose={() => (tOpen = false)}>
 		<form class="stack" onsubmit={createToken}>
 			<p class="muted small" style="margin: 0">
-				Le jeton permet d’inscrire un ou plusieurs serveurs Debian ou Ubuntu. Leur nom d’hôte devient le nom de l’ordinateur dans l’annuaire (15
-				caractères au plus).
+				Le jeton permet d’inscrire un ou plusieurs ordinateurs : serveurs Debian ou Ubuntu, Windows 10, 11 ou Server 2016 et plus récents. Leur
+				nom devient le nom de l’ordinateur dans l’annuaire (15 caractères au plus).
 			</p>
-			<label class="field">Nom du jeton<input class="inp" bind:value={tName} maxlength="64" placeholder="Serveurs web" autocomplete="off" required /></label>
+			<label class="field">Nom du jeton<input class="inp" bind:value={tName} maxlength="64" placeholder="Serveurs web, postes de la compta…" autocomplete="off" required /></label>
 			<div class="row" style="gap: 12px">
 				<label class="field" style="flex: 1">
 					Validité
@@ -261,7 +295,7 @@ sudo apt update && sudo apt install libreds-agent`);
 						<option value={720}>30 jours</option>
 					</select>
 				</label>
-				<label class="field" style="flex: 1">Nombre de serveurs<input class="inp" type="number" min="1" max="1000" bind:value={tUses} /></label>
+				<label class="field" style="flex: 1">Nombre d’ordinateurs<input class="inp" type="number" min="1" max="1000" bind:value={tUses} /></label>
 			</div>
 			{#if ous.length}
 				<label class="field">
@@ -282,19 +316,44 @@ sudo apt update && sudo apt install libreds-agent`);
 {/if}
 
 {#if created}
-	<Modal title="Inscrire un serveur — {created.name}" onclose={() => ((created = null), (copied = ''))}>
+	<Modal title="Inscrire un ordinateur — {created.name}" onclose={() => ((created = null), (copied = ''))}>
 		<div class="stack">
-			<p style="margin: 0"><b>1.</b> Sur le serveur, installez l’agent depuis le dépôt LibreDS :</p>
-			<pre class="snippet">{aptCommands}</pre>
-			<div class="row"><button type="button" class="btn sm" onclick={() => copy('apt', aptCommands)}>{copied === 'apt' ? 'Copié' : 'Copier'}</button></div>
-			<p style="margin: 0"><b>2.</b> Joignez-le au domaine (le jeton ne sera plus affiché) :</p>
-			<pre class="snippet secret">{joinCommand}</pre>
-			<div class="row"><button type="button" class="btn" onclick={() => copy('join', joinCommand)}>{copied === 'join' ? 'Copié' : 'Copier la commande'}</button></div>
-			<p class="muted small" style="margin: 0">
-				L’agent dirige les requêtes DNS du domaine et l’horloge vers les contrôleurs (<span class="mono">--no-dns</span>,
-				<span class="mono">--no-ntp</span> pour les laisser), joint le serveur avec un mot de passe à usage unique, configure SSSD, sudo et la
-				création des dossiers personnels, puis le serveur apparaît dans cette liste.
-			</p>
+			<div class="row" role="tablist" style="gap: 6px">
+				<button type="button" role="tab" aria-selected={platform === 'linux'} class={platform === 'linux' ? 'btnp sm' : 'btn sm'} onclick={() => (platform = 'linux')}>Linux</button>
+				<button type="button" role="tab" aria-selected={platform === 'windows'} class={platform === 'windows' ? 'btnp sm' : 'btn sm'} onclick={() => (platform = 'windows')}>Windows</button>
+			</div>
+			{#if platform === 'linux'}
+				<p style="margin: 0"><b>1.</b> Sur le serveur, installez l’agent depuis le dépôt LibreDS :</p>
+				<pre class="snippet">{aptCommands}</pre>
+				<div class="row"><button type="button" class="btn sm" onclick={() => copy('apt', aptCommands)}>{copied === 'apt' ? 'Copié' : 'Copier'}</button></div>
+				<p style="margin: 0"><b>2.</b> Joignez-le au domaine (le jeton ne sera plus affiché) :</p>
+				<pre class="snippet secret">{joinCommand}</pre>
+				<div class="row"><button type="button" class="btn" onclick={() => copy('join', joinCommand)}>{copied === 'join' ? 'Copié' : 'Copier la commande'}</button></div>
+				<p class="muted small" style="margin: 0">
+					L’agent dirige les requêtes DNS du domaine et l’horloge vers les contrôleurs (<span class="mono">--no-dns</span>,
+					<span class="mono">--no-ntp</span> pour les laisser), joint le serveur avec un mot de passe à usage unique, configure SSSD, sudo et la
+					création des dossiers personnels, puis le serveur apparaît dans cette liste.
+				</p>
+			{:else if created.windows}
+				<p style="margin: 0">
+					Dans PowerShell <b>lancé en tant qu’administrateur</b>, collez ce script (le jeton ne sera plus affiché). Il télécharge l’installateur
+					depuis cette console, vérifie son empreinte, l’installe, joint l’ordinateur au domaine puis propose de le redémarrer.
+				</p>
+				<pre class="snippet secret">{windowsCommand}</pre>
+				<div class="row"><button type="button" class="btn" onclick={() => copy('win', windowsCommand)}>{copied === 'win' ? 'Copié' : 'Copier le script'}</button></div>
+				<p class="muted small" style="margin: 0">
+					L’agent confie les noms du domaine à ses contrôleurs (règle NRPT) et règle l’horloge sur eux, joint l’ordinateur avec un mot de passe
+					à usage unique, puis, après le redémarrage, applique les règles : groupes des <a href="/sudo">règles sudo</a> dans Administrateurs,
+					groupes des <a href="/hbac">règles d’accès</a> autorisés à ouvrir une session (en plus des administrateurs et des comptes locaux) et
+					dans Utilisateurs du Bureau à distance. Pour un déploiement par GPO ou Intune, l’installateur seul :
+					<a href={created.windows.msi_url}>libreds-agent.msi</a>.
+				</p>
+			{:else}
+				<div class="alert warn small">
+					L’installateur Windows n’est pas disponible sur cette console : il est livré dans le paquet <span class="mono">libreds</span> à partir
+					de la version 0.3.0, et avec chaque version publiée.
+				</div>
+			{/if}
 		</div>
 	</Modal>
 {/if}

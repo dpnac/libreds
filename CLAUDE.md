@@ -165,6 +165,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `.libreds-orig`, sudoers validé par `visudo -cf`). Règles HBAC/sudo par groupes (noms limités à lettres,
   chiffres, espaces, `. _ -`) ; aucune règle d'accès → `access_provider = deny`. Doc `docs/serveurs-linux.md`.
   Test réel : `LIBREDS_TEST_ADCLI=1` (adcli contre le DC de test, `dc1.<domaine>` dans `/etc/hosts`).
-  Contrôleurs : `POST /dc/policy` (règles sudo « Tous les serveurs ») appliqué chaque minute par le compagnon
+  Agent commun `internal/agent` (inscription, synchro, état) + `agent.System` : `internal/linuxagent`,
+  `internal/winagent` (Windows : `NetJoinDomain` non sécurisé avec le mot de passe à usage unique, NRPT,
+  w32tm, sudo → Administrateurs, HBAC → `SeInteractiveLogonRight` par secedit + Utilisateurs du Bureau à
+  distance ; seuls les membres ajoutés par l'agent sont retirés ; appels Windows derrière `Host`, testés
+  hors Windows). MSI construit par wixl (`packaging/windows`, hook post-build de goreleaser), livré dans
+  le paquet `libreds`, servi par `GET /agent/windows.msi`. Doc `docs/ordinateurs-windows.md`.
+  Contrôleurs : `POST /dc/policy` (règles sudo « Tous les ordinateurs ») appliqué chaque minute par le compagnon
   dans `/etc/sudoers.d/libreds-dc` (`%NETBIOS\\groupe\ nom`, noms winbind en minuscules, `visudo -cf`) ;
   pas de HBAC ni de noms courts sur les contrôleurs (pam_winbind `require_membership_of` Domain Admins).

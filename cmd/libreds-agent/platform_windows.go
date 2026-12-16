@@ -1,0 +1,187 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+
+	"github.com/dpnac/libreds/internal/agent"
+	"github.com/dpnac/libreds/internal/winagent"
+)
+
+const serviceName = "libreds-agent"
+
+func consoleLog() *slog.Logger { return slog.New(slog.NewTextHandler(os.Stderr, nil)) }
+
+func newAgent(log *slog.Logger) *agent.Agent {
+	return &agent.Agent{StateDir: winagent.StateDir(), Version: version, Log: log, System: winagent.New(log)}
+}
+
+func checkAdmin(cmd string) error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return fmt.Errorf("libreds-agent %s doit être lancé en administrateur (PowerShell « Exécuter en tant qu'administrateur »)", cmd)
+	}
+	return nil
+}
+
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
+
+// afterJoin makes sure the service exists (the MSI installs it) and
+// restarts it, so that it picks the new state at once.
+func afterJoin(context.Context) {
+	if err := restartService(); err != nil {
+		fmt.Fprintln(os.Stderr, "Service libreds-agent non démarré :", err)
+	}
+	fmt.Println("Redémarrez l'ordinateur pour terminer la jonction (Restart-Computer) ; les règles s'appliquent ensuite.")
+}
+
+func restartService() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("service manager: %w", err)
+	}
+	defer m.Disconnect() //nolint:errcheck // best effort.
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		exe, perr := os.Executable()
+		if perr != nil {
+			return fmt.Errorf("executable: %w", perr)
+		}
+		s, err = m.CreateService(serviceName, exe, mgr.Config{
+			DisplayName: "LibreDS Agent", Description: "Applique les règles LibreDS (administrateurs, ouverture de session).",
+			StartType: mgr.StartAutomatic,
+		}, "run")
+		if err != nil {
+			return fmt.Errorf("create service: %w", err)
+		}
+	}
+	defer s.Close()
+	if st, err := s.Query(); err == nil && st.State != svc.Stopped {
+		if _, err := s.Control(svc.Stop); err == nil {
+			for i := 0; i < 30; i++ {
+				if st, err := s.Query(); err != nil || st.State == svc.Stopped {
+					break
+				}
+				time.Sleep(time.Second)
+			}
+		}
+	}
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("start service: %w", err)
+	}
+	return nil
+}
+
+// runService runs under the service manager (logs in the state
+// directory), or in the console when started by hand.
+func runService() error {
+	isService, err := svc.IsWindowsService()
+	if err != nil {
+		return fmt.Errorf("service detection: %w", err)
+	}
+	if !isService {
+		ctx, stop := signalContext()
+		defer stop()
+		runLoop(ctx, newAgent(consoleLog()))
+		return nil
+	}
+	dir := winagent.StateDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	w := &logFile{path: filepath.Join(dir, "agent.log"), max: 5 << 20}
+	defer w.Close()
+	log := slog.New(slog.NewTextHandler(w, nil))
+	if err := svc.Run(serviceName, &handler{a: newAgent(log)}); err != nil {
+		return fmt.Errorf("service: %w", err)
+	}
+	return nil
+}
+
+type handler struct{ a *agent.Agent }
+
+// Execute implements svc.Handler.
+func (h *handler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
+	status <- svc.Status{State: svc.StartPending}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		runLoop(ctx, h.a)
+		close(done)
+	}()
+	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	for c := range req {
+		switch c.Cmd {
+		case svc.Interrogate:
+			status <- c.CurrentStatus
+		case svc.Stop, svc.Shutdown:
+			status <- svc.Status{State: svc.StopPending}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+			}
+			return false, 0
+		}
+	}
+	cancel()
+	return false, 0
+}
+
+// logFile appends to a file and keeps one previous file when it grows
+// past max bytes.
+type logFile struct {
+	path string
+	max  int64
+	mu   sync.Mutex
+	f    *os.File
+	size int64
+}
+
+func (l *logFile) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil || l.size+int64(len(p)) > l.max {
+		if l.f != nil {
+			_ = l.f.Close()
+			_ = os.Rename(l.path, l.path+".1")
+		}
+		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return 0, fmt.Errorf("open log: %w", err)
+		}
+		st, _ := f.Stat()
+		l.f, l.size = f, 0
+		if st != nil {
+			l.size = st.Size()
+		}
+	}
+	n, err := l.f.Write(p)
+	l.size += int64(n)
+	return n, err //nolint:wrapcheck // io.Writer.
+}
+
+func (l *logFile) Close() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return nil
+	}
+	return l.f.Close() //nolint:wrapcheck // io.Closer.
+}
+
+var _ io.WriteCloser = (*logFile)(nil)

@@ -73,6 +73,11 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 	if s.caSHA256 != "" {
 		body["ca_sha256"] = s.caSHA256
 	}
+	if sum, _, err := s.agentMSI.sum(); err == nil {
+		body["windows"] = map[string]string{
+			"msi_url": strings.TrimSuffix(s.cfg.HTTP.PublicURL, "/") + apiPrefix + "/agent/windows.msi", "msi_sha256": sum,
+		}
+	}
 	writeJSON(w, http.StatusCreated, body)
 	return nil
 }

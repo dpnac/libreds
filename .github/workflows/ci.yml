@@ -31,6 +31,8 @@ jobs:
           go-version-file: go.mod
       - name: Vet
         run: go vet ./...
+      - name: go vet (agent Windows)
+        run: GOOS=windows go vet ./cmd/libreds-agent ./internal/agent ./internal/winagent
       - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
@@ -72,10 +74,16 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # MSI de l'agent Windows (wixl, de msitools).
+      - name: Installer wixl
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wixl
+
       - name: Paquets de test (snapshot)
         uses: goreleaser/goreleaser-action@v6
         with:
           version: "~> v2"
           args: release --snapshot --clean
       - name: Contenu du paquet libreds
-        run: dpkg-deb -c dist/libreds_*_amd64.deb
+        run: |
+          dpkg-deb -c dist/libreds_*_amd64.deb
+          dpkg-deb -c dist/libreds_*_amd64.deb | grep -q libreds-agent-windows-amd64.msi

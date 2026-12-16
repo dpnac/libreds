@@ -32,7 +32,7 @@
 	onMount(load);
 
 	const deviceName = (id: string) => devices.find((d) => d.id === id)?.name ?? id;
-	const hostsText = (r: AccessRule) => (r.all_hosts ? 'Tous les serveurs' : r.hosts.length ? r.hosts.map(deviceName).join(', ') : 'Aucun serveur');
+	const hostsText = (r: AccessRule) => (r.all_hosts ? 'Tous les ordinateurs' : r.hosts.length ? r.hosts.map(deviceName).join(', ') : 'Aucun ordinateur');
 
 	// ------------------------------------------------------- editor
 	let open = $state(false);
@@ -106,7 +106,7 @@
 	}
 	async function remove(r: AccessRule) {
 		const what = sudo ? 'ses membres perdront sudo' : 'ses membres ne pourront plus se connecter';
-		if (!window.confirm(`Supprimer la règle « ${r.name} » ? Sur les serveurs concernés, ${what} (sauf autre règle).`)) return;
+		if (!window.confirm(`Supprimer la règle « ${r.name} » ? Sur les ordinateurs concernés, ${what} (sauf autre règle).`)) return;
 		try {
 			await api('DELETE', `/policies/${kind}/${r.id}`);
 			toast(`Règle « ${r.name} » supprimée`);
@@ -125,13 +125,16 @@
 			<p>
 				Groupes de l’annuaire autorisés à lancer toute commande en root avec <code>sudo</code> sur les <a href="/devices">serveurs Linux</a>,
 				avec leur mot de passe ou sans. Les membres doivent aussi pouvoir se connecter au serveur (<a href="/hbac">règles d’accès</a>).
-				Les règles « Tous les serveurs » s’appliquent aussi aux <a href="/controllers">contrôleurs de domaine</a>, où seuls les membres de
-				Domain Admins ouvrent une session (comptes <code>DOMAINE\identifiant</code>).
+				Les règles « Tous les ordinateurs » s’appliquent aussi aux <a href="/controllers">contrôleurs de domaine</a>, où seuls les membres de
+				Domain Admins ouvrent une session (comptes <code>DOMAINE\identifiant</code>). Sur les ordinateurs Windows, ces groupes entrent dans le
+				groupe local Administrateurs (« Sans mot de passe » n’y change rien).
 			</p>
 		{:else}
 			<p>
-				Groupes de l’annuaire autorisés à ouvrir une session (SSH, console) sur les <a href="/devices">serveurs Linux</a>. Un serveur auquel
-				aucune règle ne s’applique n’accepte aucun compte du domaine ; les comptes locaux (root) ne sont pas concernés.
+				Groupes de l’annuaire autorisés à ouvrir une session (SSH, console) sur les <a href="/devices">ordinateurs</a>. Un ordinateur auquel
+				aucune règle ne s’applique n’accepte aucun compte du domaine ; les comptes locaux (root, administrateur local) ne sont pas concernés.
+				Sous Windows, les administrateurs gardent toujours l’accès et les groupes autorisés peuvent aussi se connecter par le Bureau à distance
+				(s’il est activé).
 			</p>
 		{/if}
 	</div>
@@ -171,7 +174,7 @@
 							{/if}
 						</tr>
 					{:else}
-						<tr><td colspan="6" class="muted small">{sudo ? 'Aucune règle : personne ne peut utiliser sudo avec un compte du domaine.' : 'Aucune règle : aucun compte du domaine ne peut se connecter aux serveurs.'}</td></tr>
+						<tr><td colspan="6" class="muted small">{sudo ? 'Aucune règle : personne ne peut utiliser sudo avec un compte du domaine.' : 'Aucune règle : aucun compte du domaine ne peut se connecter aux ordinateurs.'}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -196,15 +199,15 @@
 				</div>
 			</fieldset>
 			<fieldset class="box">
-				<legend>Serveurs</legend>
-				<label class="row"><input type="radio" name="hosts" value={true} bind:group={fAll} /> Tous les serveurs, y compris ceux inscrits plus tard{sudo ? ' et les contrôleurs de domaine' : ''}</label>
-				<label class="row"><input type="radio" name="hosts" value={false} bind:group={fAll} /> Serveurs choisis</label>
+				<legend>Ordinateurs</legend>
+				<label class="row"><input type="radio" name="hosts" value={true} bind:group={fAll} /> Tous les ordinateurs, y compris ceux inscrits plus tard{sudo ? ' et les contrôleurs de domaine' : ''}</label>
+				<label class="row"><input type="radio" name="hosts" value={false} bind:group={fAll} /> Ordinateurs choisis</label>
 				{#if !fAll}
 					<div class="list">
 						{#each devices as d (d.id)}
 							<label class="row"><input type="checkbox" value={d.id} bind:group={fHosts} /> <span class="mono">{d.dns_host_name || d.name}</span></label>
 						{:else}
-							<span class="muted small">Aucun serveur inscrit.</span>
+							<span class="muted small">Aucun ordinateur inscrit.</span>
 						{/each}
 					</div>
 				{/if}

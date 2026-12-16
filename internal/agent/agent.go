@@ -1,12 +1,9 @@
-// Package linuxagent is libreds-agent on a Linux server: it joins the
-// server to the Active Directory domain with a token from the console
-// (no administrator password on the server) and keeps applying the
-// policy defined in LibreDS: who may log in, who may use sudo, how
-// accounts are named.
-//
-// Every file it writes starts with a "managed by libreds-agent" line and
-// is rewritten when it drifts from the policy.
-package linuxagent
+// Package agent is the platform-independent part of libreds-agent: it
+// enrolls the computer with a token from the console, keeps its state and
+// syncs the policy every minute. What touches the system (joining the
+// domain, applying the policy) is a System: Linux (internal/linuxagent)
+// or Windows (internal/winagent).
+package agent
 
 import (
 	"bytes"
@@ -20,7 +17,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -46,53 +42,36 @@ type State struct {
 	ManageNTP bool `json:"manage_ntp"`
 	// Policy is the last policy received.
 	Policy agentproto.Policy `json:"policy"`
+	// JoinedAt is when the domain join succeeded (Windows: a restart
+	// after it completes the join).
+	JoinedAt time.Time `json:"joined_at,omitzero"`
+	// Managed lists, per local group, the members the agent added (it
+	// removes only those).
+	Managed map[string][]string `json:"managed,omitempty"`
+	// PasswordRotated: the machine password set at the join was
+	// replaced (Windows).
+	PasswordRotated bool `json:"password_rotated,omitempty"`
 }
 
-// Runner runs a command and returns its combined output.
-type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
-
-// InputRunner runs a command with data on its standard input.
-type InputRunner func(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
-
-// ExecRunner runs commands for real.
-func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return ExecInputRunner(ctx, nil, name, args...)
-}
-
-// ExecInputRunner runs commands for real, with input on stdin.
-func ExecInputRunner(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: fixed system tools.
-	if input != nil {
-		cmd.Stdin = bytes.NewReader(input)
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return out, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(lastLines(string(out), 5)))
-	}
-	return out, nil
-}
-
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
+// System is what differs between platforms.
+type System interface {
+	// Facts describe the computer (AgentVersion is set by the agent).
+	Facts(st *State) agentproto.Facts
+	// Join prepares the computer (DNS, time) and joins the domain with
+	// st.Computer and st.OneTimePassword.
+	Join(ctx context.Context, st *State, o JoinOptions) error
+	// Apply applies a policy; first is the run right after the join.
+	Apply(ctx context.Context, st *State, p agentproto.Policy, first bool) error
+	// ProtectDir restricts the state directory to administrators.
+	ProtectDir(dir string) error
 }
 
 // Agent is libreds-agent.
 type Agent struct {
-	// Root prefixes every system path (tests); empty in production.
-	Root     string
 	StateDir string
 	Version  string
 	Log      *slog.Logger
-	Run      Runner
-	// RunInput runs adcli with the one-time password on its standard
-	// input, never on its command line (visible to every local user).
-	RunInput InputRunner
-	// Hostname returns the short host name (os.Hostname by default).
-	Hostname func() (string, error)
+	System   System
 
 	state  State
 	client *http.Client
@@ -102,17 +81,10 @@ type Agent struct {
 	lastError string
 }
 
-// New returns an agent with the production paths.
-func New(version string, log *slog.Logger) *Agent {
-	return &Agent{StateDir: "/var/lib/libreds-agent", Version: version, Log: log, Run: ExecRunner, RunInput: ExecInputRunner, Hostname: os.Hostname}
-}
-
-func (a *Agent) path(p string) string { return filepath.Join(a.Root, p) }
-
 func (a *Agent) statePath() string { return filepath.Join(a.StateDir, "state.json") }
 
 // ErrNotEnrolled means the agent has no state yet.
-var ErrNotEnrolled = errors.New("ce serveur n'est pas inscrit : lancez « libreds-agent join --url URL --token JETON »")
+var ErrNotEnrolled = errors.New("cet ordinateur n'est pas inscrit : lancez « libreds-agent join --url URL --token JETON »")
 
 // LoadState reads the saved state.
 func (a *Agent) LoadState() error {
@@ -142,10 +114,10 @@ func (a *Agent) saveState() error {
 	if err != nil {
 		return fmt.Errorf("marshal state: %w", err)
 	}
-	if err := os.MkdirAll(a.StateDir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", a.StateDir, err)
+	if err := a.mkStateDir(); err != nil {
+		return err
 	}
-	return writeAtomic(a.statePath(), data, 0o600)
+	return WriteAtomic(a.statePath(), data, 0o600)
 }
 
 func (a *Agent) initClient() error {
@@ -226,14 +198,21 @@ type JoinOptions struct {
 	NoNTP bool
 }
 
-// Join enrolls the server with a token, joins it to the domain and
+func (a *Agent) mkStateDir() error {
+	if err := os.MkdirAll(a.StateDir, 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", a.StateDir, err)
+	}
+	return a.System.ProtectDir(a.StateDir)
+}
+
+// Join enrolls the computer with a token, joins it to the domain and
 // applies the policy. When an earlier join enrolled but failed to join,
 // it resumes without a token.
 func (a *Agent) Join(ctx context.Context, o JoinOptions) error {
 	err := a.LoadState()
 	switch {
 	case err == nil && a.state.Joined:
-		return errors.New("ce serveur est déjà joint au domaine ; supprimez-le dans la console puis /var/lib/libreds-agent/state.json pour le réinscrire")
+		return fmt.Errorf("cet ordinateur est déjà joint au domaine ; supprimez-le dans la console puis %s pour le réinscrire", a.statePath())
 	case err == nil:
 		a.Log.Info("reprise de la jonction", "ordinateur", a.state.Computer)
 	case errors.Is(err, ErrNotEnrolled):
@@ -244,30 +223,14 @@ func (a *Agent) Join(ctx context.Context, o JoinOptions) error {
 		return err
 	}
 	p := a.state.Policy
-	if !o.NoDNS {
-		if err := a.applyDNS(ctx, p.Domain); err != nil {
-			return a.report(ctx, fmt.Errorf("DNS : %w", err))
-		}
-	}
-	if !o.NoNTP {
-		if err := a.applyNTP(ctx, p.Domain); err != nil {
-			return a.report(ctx, fmt.Errorf("NTP : %w", err))
-		}
-	}
-	if _, err := a.applyKerberos(p.Domain); err != nil {
-		return a.report(ctx, fmt.Errorf("kerberos : %w", err))
-	}
-	if err := a.joinDomain(ctx, p.Domain); err != nil {
+	if err := a.System.Join(ctx, &a.state, o); err != nil {
 		return a.report(ctx, err)
 	}
-	a.state.Joined, a.state.OneTimePassword = true, ""
+	a.state.Joined, a.state.OneTimePassword, a.state.JoinedAt = true, "", time.Now().UTC()
 	if err := a.saveState(); err != nil {
 		return err
 	}
-	if err := a.enableMkhomedir(ctx); err != nil {
-		return a.report(ctx, err)
-	}
-	if err := a.Apply(ctx, p, true); err != nil {
+	if err := a.System.Apply(ctx, &a.state, p, true); err != nil {
 		return a.report(ctx, err)
 	}
 	a.applied = p.Revision
@@ -285,8 +248,8 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 	if o.Token == "" {
 		return errors.New("--token est requis")
 	}
-	if err := os.MkdirAll(a.StateDir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", a.StateDir, err)
+	if err := a.mkStateDir(); err != nil {
+		return err
 	}
 	caFile := o.CAFile
 	if o.CASHA256 != "" {
@@ -298,7 +261,7 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 			return err //nolint:wrapcheck // already explicit.
 		}
 		caFile = filepath.Join(a.StateDir, "console-ca.crt")
-		if err := writeAtomic(caFile, pemCA, 0o644); err != nil {
+		if err := WriteAtomic(caFile, pemCA, 0o644); err != nil {
 			return err
 		}
 	}
@@ -314,9 +277,9 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 		case "invalid_token":
 			return errors.New("jeton d'enrôlement invalide, expiré ou déjà utilisé : créez-en un dans la console (Appareils)")
 		case "device_exists":
-			return errors.New("un serveur de ce nom est déjà inscrit : supprimez-le dans la console (Appareils) avant de le réinscrire")
+			return errors.New("un ordinateur de ce nom est déjà inscrit : supprimez-le dans la console (Appareils) avant de le réinscrire")
 		case "computer_exists":
-			return errors.New("l'annuaire a déjà un compte d'ordinateur de ce nom : supprimez-le ou renommez ce serveur")
+			return errors.New("l'annuaire a déjà un compte d'ordinateur de ce nom : supprimez-le ou renommez cet ordinateur")
 		case "validation_failed":
 			return errors.New("nom d'hôte refusé : 1 à 15 lettres, chiffres ou tirets")
 		}
@@ -329,7 +292,7 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 	if err := a.saveState(); err != nil {
 		return err
 	}
-	a.Log.Info("serveur inscrit dans LibreDS", "ordinateur", resp.ComputerName, "domaine", resp.Policy.Domain.Name)
+	a.Log.Info("ordinateur inscrit dans LibreDS", "ordinateur", resp.ComputerName, "domaine", resp.Policy.Domain.Name)
 	return nil
 }
 
@@ -344,40 +307,17 @@ func (a *Agent) report(ctx context.Context, err error) error {
 	return err
 }
 
-// joinDomain joins with the one-time password, trying each controller.
-func (a *Agent) joinDomain(ctx context.Context, d agentproto.Domain) error {
-	if a.state.OneTimePassword == "" {
-		return errors.New("mot de passe à usage unique absent : supprimez ce serveur dans la console et réinscrivez-le")
+// Facts describe the computer.
+func (a *Agent) Facts() agentproto.Facts {
+	f := a.System.Facts(&a.state)
+	f.AgentVersion = a.Version
+	if f.Addresses == nil {
+		f.Addresses = []string{}
 	}
-	if len(d.Controllers) == 0 {
-		return errors.New("aucun contrôleur de domaine actif")
-	}
-	host, err := a.shortHostname()
-	if err != nil {
-		return err
-	}
-	f := a.Facts()
-	var last error
-	for _, c := range d.Controllers {
-		_, err := a.RunInput(ctx, []byte(a.state.OneTimePassword), "adcli", "join",
-			"--domain="+d.Name, "--domain-realm="+d.Realm, "--domain-controller="+c.Hostname,
-			"--computer-name="+a.state.Computer, "--host-fqdn="+host+"."+d.Name,
-			"--host-keytab="+a.path("/etc/krb5.keytab"),
-			"--os-name="+f.OSID, "--os-version="+f.OSVersion,
-			// Signs in as the computer account, with the one-time
-			// password, which adcli then replaces.
-			"--login-type=computer", "--stdin-password")
-		if err == nil {
-			a.Log.Info("serveur joint au domaine", "domaine", d.Name, "contrôleur", c.Hostname)
-			return nil
-		}
-		last = err
-		a.Log.Warn("jonction refusée par un contrôleur", "contrôleur", c.Hostname, "err", err)
-	}
-	return fmt.Errorf("jonction au domaine : %w", last)
+	return f
 }
 
-// Sync reports the server's state (the last policy applied and the last
+// Sync reports the computer's state (the last policy applied and the last
 // failure) and applies the policy received.
 func (a *Agent) Sync(ctx context.Context) (int, error) { return a.sync(ctx, true) }
 
@@ -392,12 +332,21 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 	}
 	changed := resp.Policy.Revision != a.state.Policy.Revision
 	a.state.Policy = resp.Policy
+	managed := fmt.Sprint(a.state.Managed, a.state.PasswordRotated)
+	defer func() {
+		// Apply may have changed what the agent manages.
+		if fmt.Sprint(a.state.Managed, a.state.PasswordRotated) != managed {
+			if err := a.saveState(); err != nil {
+				a.Log.Error("état non enregistré", "err", err)
+			}
+		}
+	}()
 	if changed {
 		if err := a.saveState(); err != nil {
 			return resp.Interval, err
 		}
 	}
-	if err := a.Apply(ctx, resp.Policy, false); err != nil {
+	if err := a.System.Apply(ctx, &a.state, resp.Policy, false); err != nil {
 		a.lastError = err.Error()
 		a.Log.Error("politique non appliquée", "révision", resp.Policy.Revision, "err", err)
 		return resp.Interval, nil
@@ -430,7 +379,7 @@ func (a *Agent) RunLoop(ctx context.Context) {
 		var ae *APIError
 		switch {
 		case errors.As(err, &ae) && ae.Status == http.StatusUnauthorized:
-			a.Log.Error("la console refuse ce serveur : a-t-il été supprimé dans Appareils ?")
+			a.Log.Error("la console refuse cet ordinateur : a-t-il été supprimé dans Appareils ?")
 			interval = 600
 		case err != nil:
 			a.Log.Warn("synchronisation impossible", "err", err)
@@ -444,4 +393,20 @@ func (a *Agent) RunLoop(ctx context.Context) {
 		case <-time.After(time.Duration(interval) * time.Second):
 		}
 	}
+}
+
+// WriteAtomic writes data to path through a temporary file.
+func WriteAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+	if err := os.WriteFile(tmp, data, mode); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	// WriteFile keeps the mode of an existing file and applies the umask.
+	if err := os.Chmod(tmp, mode); err != nil {
+		return fmt.Errorf("chmod %s: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("rename %s: %w", path, err)
+	}
+	return nil
 }
