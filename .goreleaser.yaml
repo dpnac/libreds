@@ -9,6 +9,8 @@ before:
     # Console web embarquée dans le binaire (web/build, via go:embed).
     - npm --prefix web ci
     - npm --prefix web run build
+    # Ory Hydra for the libreds-hydra package (pinned version and SHA-256).
+    - sh packaging/hydra/fetch.sh
 
 builds:
   - id: libreds
@@ -19,6 +21,11 @@ builds:
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
+    hooks:
+      # Package libreds-hydra (Ory Hydra, Apache-2.0, fetched and checked by
+      # packaging/hydra/fetch.sh): one .deb per architecture, like the MSI.
+      post:
+        - sh packaging/hydra/build-deb.sh "{{ .Arch }}" "{{ .Version }}"
 
   - id: libreds-agent
     main: ./cmd/libreds-agent
@@ -172,11 +179,13 @@ nfpms:
 checksum:
   name_template: SHA256SUMS
   extra_files:
+    - glob: dist/libreds-hydra_*.deb
     - glob: dist/windows/libreds-agent-windows-amd64.msi
       name_template: "libreds-agent_{{ .Version }}_windows_amd64.msi"
 
 release:
   prerelease: auto   # v1.2.0-rc1 => pré-release GitHub
   extra_files:
+    - glob: dist/libreds-hydra_*.deb
     - glob: dist/windows/libreds-agent-windows-amd64.msi
       name_template: "libreds-agent_{{ .Version }}_windows_amd64.msi"

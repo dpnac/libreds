@@ -87,3 +87,12 @@ jobs:
         run: |
           dpkg-deb -c dist/libreds_*_amd64.deb
           dpkg-deb -c dist/libreds_*_amd64.deb | grep -q libreds-agent-windows-amd64.msi
+      - name: Paquet libreds-hydra (amd64, arm64)
+        run: |
+          for a in amd64 arm64; do
+            dpkg-deb -f dist/libreds-hydra_*_linux_$a.deb Architecture | grep -qx $a
+            dpkg-deb -c dist/libreds-hydra_*_linux_$a.deb | grep -q ' ./usr/lib/libreds-hydra/hydra$'
+          done
+          grep -q libreds-hydra_ dist/SHA256SUMS
+          dpkg-deb --fsys-tarfile dist/libreds-hydra_*_linux_amd64.deb | tar -xO ./usr/lib/libreds-hydra/hydra > /tmp/hydra
+          chmod +x /tmp/hydra && /tmp/hydra version | grep -q 'v2.3.0'
