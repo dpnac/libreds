@@ -21,6 +21,9 @@ var (
 	// ErrInvalidValue: a value the directory cannot store (e.g. a
 	// malformed DNS record).
 	ErrInvalidValue = errors.New("invalid value")
+	// ErrInvalidCredentials: the current password given for a change
+	// is wrong.
+	ErrInvalidCredentials = errors.New("invalid credentials")
 )
 
 // User is a directory user account.
