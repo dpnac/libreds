@@ -152,6 +152,13 @@ func TestDevicesAPI(t *testing.T) {
 	if d := admin.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any); d["up_to_date"] != false {
 		t.Fatalf("device = %v", d)
 	}
+	// The console's internal CA goes to the computers.
+	env.server.devices.TrustedCAs = []string{"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"}
+	pca := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": facts})["policy"].(map[string]any)
+	if cas := pca["trusted_cas"].([]any); len(cas) != 1 || cas[0] != env.server.devices.TrustedCAs[0] || pca["revision"] == p2["revision"] {
+		t.Fatalf("policy = %v", pca)
+	}
+	env.server.devices.TrustedCAs = nil
 	// Disabling the rule takes NOPASSWD away.
 	admin.must(200, "PUT", "/policies/sudo/"+su["id"].(string), map[string]any{"name": "Sans mot de passe", "groups": []string{"Domain Admins"}, "hosts": []string{devID}, "no_password": true, "enabled": false})
 	p3 := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": facts})["policy"].(map[string]any)

@@ -11,9 +11,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/selftls"
 )
 
 var testPolicy = agentproto.Policy{
@@ -236,5 +238,74 @@ func TestApplyDNSAndNTP(t *testing.T) {
 	got, _ = os.ReadFile(a.path(chronyFile))
 	if string(got) != header+"server 192.0.2.10 iburst prefer\nserver 198.51.100.20 iburst prefer\n" || !r.ran("systemctl restart chrony") {
 		t.Errorf("chrony %q, calls %v", got, r.calls)
+	}
+}
+
+func testCA(t *testing.T) string {
+	t.Helper()
+	f, err := selftls.Ensure(t.TempDir(), []string{"libreds.example.test"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(f.CACert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestApplyTrust(t *testing.T) {
+	ctx := context.Background()
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	ca := testCA(t)
+	cas, err := agent.ParseTrustedCAs([]string{ca})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := a.path(filepath.Join(debianCADir, "libreds-"+cas[0].SHA256[:16]+".crt"))
+	// The administrator's own certificate stays.
+	if err := os.MkdirAll(a.path(debianCADir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	own := a.path(filepath.Join(debianCADir, "entreprise-proxy.crt"))
+	if err := os.WriteFile(own, []byte(ca), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyTrust(ctx, []string{ca}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != ca || !r.ran("update-ca-certificates") {
+		t.Fatalf("file %q %v, calls %v", b, err, r.calls)
+	}
+	// Unchanged: the store is not rebuilt.
+	r.calls = nil
+	if err := a.applyTrust(ctx, []string{ca}); err != nil || len(r.calls) != 0 {
+		t.Fatalf("%v %v", err, r.calls)
+	}
+	// A bad certificate changes nothing.
+	if err := a.applyTrust(ctx, []string{"x"}); err == nil {
+		t.Fatal("bad certificate accepted")
+	}
+	// Out of the policy: removed, the administrator's file kept.
+	if err := a.applyTrust(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) || !r.ran("update-ca-certificates") {
+		t.Fatalf("not removed: %v %v", err, r.calls)
+	}
+	if _, err := os.Stat(own); err != nil {
+		t.Fatal("administrator's certificate removed")
+	}
+	// Red Hat family.
+	if err := os.MkdirAll(a.path(rhelCADir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.calls = nil
+	if err := a.applyTrust(ctx, []string{ca}); err != nil || !r.ran("update-ca-trust extract") {
+		t.Fatalf("%v %v", err, r.calls)
+	}
+	if _, err := os.Stat(a.path(filepath.Join(rhelCADir, filepath.Base(file)))); err != nil {
+		t.Fatal(err)
 	}
 }

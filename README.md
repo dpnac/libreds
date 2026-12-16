@@ -73,8 +73,8 @@ prévu en majuscules (`AD.ENTREPRISE.FR`) et laissez les serveurs vides. Peu imp
 `/etc/krb5.conf` est remplacé par celui de Samba à la création du domaine.
 
 La console est servie en HTTPS sur le port 443 (`https://<serveur>`), avec un certificat émis par
-l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, à importer dans les navigateurs pour
-supprimer l'avertissement), couvrant le nom et les adresses de la machine et renouvelé automatiquement.
+l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, installée automatiquement par l'agent
+sur les ordinateurs inscrits ; ailleurs, à importer dans les navigateurs pour supprimer l'avertissement), couvrant le nom et les adresses de la machine et renouvelé automatiquement.
 Les contrôleurs reconnaissent cette autorité par son empreinte, incluse dans la commande d'enrôlement.
 Pour un certificat existant : `http.tls.auto: false` et `cert_file`/`key_file` ; pour une console
 locale seulement : `listen: 127.0.0.1:8080` puis tunnel SSH (`/etc/libreds/libreds.yaml`).

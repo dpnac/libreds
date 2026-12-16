@@ -98,6 +98,9 @@ type Service struct {
 	connect ConnectFunc
 	domain  DomainFunc
 	now     func() time.Time
+	// TrustedCAs go to every computer (agentproto.Policy.TrustedCAs):
+	// the console's internal CA. Set before use.
+	TrustedCAs []string
 }
 
 // New returns a Service.
@@ -634,6 +637,7 @@ type ruleRow struct {
 }
 
 type policyInputs struct {
+	cas      []string
 	domain   agentproto.Domain
 	settings Settings
 	hbac     []ruleRow
@@ -649,7 +653,7 @@ func (s *Service) policyInputs(ctx context.Context, q db.Querier) (policyInputs,
 }
 
 func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentproto.Domain) (policyInputs, error) {
-	in := policyInputs{domain: dom}
+	in := policyInputs{domain: dom, cas: s.TrustedCAs}
 	var err error
 	if in.settings, err = readSettings(ctx, q); err != nil {
 		return in, err
@@ -728,7 +732,7 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 	if dom.Controllers == nil {
 		dom.Controllers = []agentproto.Controller{}
 	}
-	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo}
+	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)
 	p.Revision = hex.EncodeToString(sum[:8])

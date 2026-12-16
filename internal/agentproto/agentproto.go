@@ -74,6 +74,10 @@ type Policy struct {
 	// account may.
 	LoginGroups []string    `json:"login_groups"`
 	Sudo        []SudoGrant `json:"sudo"`
+	// TrustedCAs are certificates (PEM) the computer trusts as root
+	// authorities: the console's internal CA. The agent removes those it
+	// added once they leave the list.
+	TrustedCAs []string `json:"trusted_cas,omitempty"`
 }
 
 // EnrollResponse gives what the agent needs to join the domain.

@@ -2,7 +2,9 @@ package winagent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/selftls"
 )
 
 var testPolicy = agentproto.Policy{
@@ -38,6 +41,7 @@ type fakeHost struct {
 	joinErr map[string]error
 	groups  map[string][]string
 	lookErr error
+	roots   map[string]bool // SHA-256 of LocalMachine\Root certificates
 }
 
 func (h *fakeHost) ComputerName() (string, error) { return h.name, nil }
@@ -70,6 +74,20 @@ func (h *fakeHost) AddMember(group, member string) (bool, error) {
 }
 func (h *fakeHost) RemoveMember(group, member string) error {
 	h.groups[group] = slices.DeleteFunc(h.groups[group], func(m string) bool { return m == member })
+	return nil
+}
+
+func (h *fakeHost) AddRootCA(der []byte) (bool, error) {
+	sum := sha256.Sum256(der)
+	k := hex.EncodeToString(sum[:])
+	if h.roots[k] {
+		return false, nil
+	}
+	h.roots[k] = true
+	return true, nil
+}
+func (h *fakeHost) RemoveRootCA(sum string) error {
+	delete(h.roots, sum)
 	return nil
 }
 
@@ -118,7 +136,7 @@ func (f *fakeRun) has(prefix string) bool {
 
 func newTest(t *testing.T) (*Windows, *fakeHost, *fakeRun) {
 	t.Helper()
-	h := &fakeHost{name: "PC-COMPTA1", boot: time.Now().Add(-time.Hour), groups: map[string][]string{
+	h := &fakeHost{name: "PC-COMPTA1", boot: time.Now().Add(-time.Hour), roots: map[string]bool{}, groups: map[string][]string{
 		SIDAdministrators: {"S-1-5-21-9-9-9-500", "S-1-5-21-1-2-3-512"}, // local admin, and Domain Admins added by the join
 	}}
 	r := &fakeRun{rights: map[string][]string{logonRight: {SIDAdministrators, SIDBackupOperators, "S-1-5-32-545", "S-1-5-32-546"}}}
@@ -309,5 +327,56 @@ func TestINF(t *testing.T) {
 	}
 	if EncodePowerShell("é") != base64.StdEncoding.EncodeToString([]byte{0xe9, 0}) {
 		t.Fatal("encoded command")
+	}
+}
+
+func testCA(t *testing.T) (string, string) {
+	t.Helper()
+	f, err := selftls.Ensure(t.TempDir(), []string{"libreds.example.test"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(f.CACert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cas, err := agent.ParseTrustedCAs([]string{string(b)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b), cas[0].SHA256
+}
+
+func TestApplyTrust(t *testing.T) {
+	ctx := context.Background()
+	w, h, _ := newTest(t)
+	ca, sum := testCA(t)
+	other, otherSum := testCA(t)
+	h.roots[otherSum] = true // installed by the administrator
+	st := &agent.State{Joined: true, JoinedAt: time.Now().Add(-2 * time.Hour), PasswordRotated: true}
+	p := testPolicy
+	p.TrustedCAs = []string{ca, other}
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if !h.roots[sum] || !slices.Equal(st.Managed[managedCAs], []string{sum}) {
+		t.Fatalf("roots %v, managed %v", h.roots, st.Managed)
+	}
+	// Out of the policy: only the agent's goes.
+	p.TrustedCAs = nil
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if h.roots[sum] || !h.roots[otherSum] || st.Managed[managedCAs] != nil {
+		t.Fatalf("roots %v, managed %v", h.roots, st.Managed)
+	}
+	// A bad certificate: refused, nothing removed.
+	p.TrustedCAs = []string{ca}
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	p.TrustedCAs = []string{"x"}
+	if err := w.Apply(ctx, st, p, false); err == nil || !h.roots[sum] {
+		t.Fatalf("err %v, roots %v", err, h.roots)
 	}
 }

@@ -81,6 +81,12 @@ qui doivent utiliser les postes (par exemple « Domain Users » sur les ordinate
 Si une GPO du domaine définit aussi ce droit, elle l'emporte à chaque actualisation et l'agent le
 rétablit ensuite : ne configurer ce droit qu'à un seul endroit.
 
+Avec le certificat automatique de la console, l'agent ajoute l'autorité interne de LibreDS aux
+« Autorités de certification racines de confiance » de l'ordinateur (magasin `LocalMachine\Root`) :
+Edge, Chrome et les outils Windows reconnaissent alors la console et les points d'entrée internes
+(Firefox aussi, s'il suit les racines de Windows, ce qu'il fait par défaut). L'agent ne retire que les
+autorités qu'il a ajoutées.
+
 Les noms courts ne concernent que Linux : sous Windows, la connexion se fait avec
 `ENTREPRISE\p.martin` ou `p.martin@entreprise.lan`, puis l'identifiant seul une fois le domaine
 proposé par l'écran de connexion.
@@ -92,13 +98,15 @@ proposé par l'écran de connexion.
 Get-Service libreds-agent
 Get-Content C:\ProgramData\LibreDS\agent\agent.log -Tail 50
 Get-DnsClientNrptRule                                     # règle « LibreDS »
+Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -like '*LibreDS*'   # autorité interne
 w32tm /query /source
 net localgroup Administrateurs
 nltest /sc_verify:entreprise.lan                          # canal sécurisé avec le domaine
 ```
 
 La page **Ordinateurs** indique « À redémarrer » tant que la jonction attend le redémarrage, puis
-« À jour », « En attente », « Injoignable » ou « Erreur » avec le message de l'agent.
+« À jour », « En attente », « Injoignable » ou « Erreur » avec le message de l'agent ; « Jonction non
+terminée » si le script s'est arrêté avant la fin de la jonction (le relancer).
 
 L'état de l'agent (`C:\ProgramData\LibreDS\agent`) n'est lisible que par SYSTEM et les
 administrateurs.

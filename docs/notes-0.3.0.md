@@ -23,6 +23,10 @@ mot de passe d'administrateur du domaine sur l'ordinateur, et les mêmes règles
   contiennent `--dns ADRESSE` (Linux et Windows) et le script Windows ajoute une règle NRPT pour le nom
   de la console ; l'agent ne s'en sert que si le DNS du système ne trouve pas la console. Corrige
   l'échec `lookup … no such host` de `libreds-agent join` en 0.2.x.
+- Autorité interne de LibreDS (certificat automatique de la console) installée par l'agent sur chaque
+  ordinateur inscrit : magasin du système sous Linux (`update-ca-certificates` ou `update-ca-trust`),
+  « Autorités de certification racines de confiance » sous Windows. L'agent ne retire que ce qu'il a
+  ajouté. Les serveurs Linux inscrits en 0.2.x la reçoivent une fois leur agent mis à jour.
 - État « Jonction non terminée » pour un ordinateur inscrit dont la commande `join` ne s'est pas
   terminée. Un agent qui redémarre ne fait plus passer l'ordinateur « En attente » pendant une minute
   (en 0.2.x, juste après la jonction, le démarrage du service effaçait la révision appliquée).
@@ -34,7 +38,7 @@ mot de passe d'administrateur du domaine sur l'ordinateur, et les mêmes règles
 **API**
 - `GET /agent/windows.msi` (public) ; la création d'un jeton renvoie `windows.msi_url` et
   `windows.msi_sha256`, et `dns` (adresse du contrôleur principal) si le nom de la console est dans le
-  domaine AD ; les ordinateurs portent `joined` ; les faits d'un ordinateur portent `platform` (`linux`, `windows`).
+  domaine AD ; la politique des agents porte `trusted_cas` ; les ordinateurs portent `joined` ; les faits d'un ordinateur portent `platform` (`linux`, `windows`).
 
 **Interne**
 - Le cœur de l'agent (inscription, synchronisation, état) est commun (`internal/agent`) ; Linux

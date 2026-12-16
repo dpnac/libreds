@@ -19,3 +19,5 @@ func (systemHost) Join(string, string) error              { return errNotWindows
 func (systemHost) LookupSID(string) (string, error)       { return "", errNotWindows }
 func (systemHost) AddMember(string, string) (bool, error) { return false, errNotWindows }
 func (systemHost) RemoveMember(string, string) error      { return errNotWindows }
+func (systemHost) AddRootCA([]byte) (bool, error)         { return false, errNotWindows }
+func (systemHost) RemoveRootCA(string) error              { return errNotWindows }

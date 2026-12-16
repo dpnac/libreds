@@ -27,6 +27,12 @@ const (
 	krb5Conf       = "/etc/krb5.conf"
 	sssdConf       = "/etc/sssd/sssd.conf"
 	sudoersFile    = "/etc/sudoers.d/libreds"
+	// Trusted root authorities: Debian and derivatives, then Red Hat and
+	// derivatives (used when the directory exists).
+	debianCADir = "/usr/local/share/ca-certificates"
+	rhelCADir   = "/etc/pki/ca-trust/source/anchors"
+	// caPrefix starts the name of the certificates the agent writes.
+	caPrefix = "libreds-"
 	// origSuffix keeps the file found before the agent's first write.
 	origSuffix = ".libreds-orig"
 )
@@ -83,6 +89,9 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	if _, err := a.applyKerberos(p.Domain); err != nil {
 		return fmt.Errorf("kerberos : %w", err)
 	}
+	if err := a.applyTrust(ctx, p.TrustedCAs); err != nil {
+		return fmt.Errorf("autorités de certification : %w", err)
+	}
 	host, err := a.shortHostname()
 	if err != nil {
 		return err
@@ -106,6 +115,61 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 		}
 	}
 	return a.applySudo(ctx, p)
+}
+
+// applyTrust installs the policy's root authorities in the system's trust
+// store (libreds-<fingerprint>.crt) and removes the agent's others, then
+// rebuilds the store when something changed.
+func (a *Linux) applyTrust(ctx context.Context, pems []string) error {
+	cas, err := agent.ParseTrustedCAs(pems)
+	if err != nil {
+		return err //nolint:wrapcheck // explicit.
+	}
+	dir, update := debianCADir, []string{"update-ca-certificates"}
+	if fi, err := os.Stat(a.path(rhelCADir)); err == nil && fi.IsDir() {
+		dir, update = rhelCADir, []string{"update-ca-trust", "extract"}
+	}
+	want := map[string]bool{}
+	changed := false
+	for _, c := range cas {
+		name := caPrefix + c.SHA256[:16] + ".crt"
+		want[name] = true
+		p := a.path(filepath.Join(dir, name))
+		data := c.PEM()
+		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, data) {
+			continue
+		}
+		if err := mkdirPublic(a.path(dir)); err != nil {
+			return err
+		}
+		if err := agent.WriteAtomic(p, data, 0o644); err != nil {
+			return err //nolint:wrapcheck // explicit.
+		}
+		a.Log.Info("autorité de certification racine ajoutée", "nom", c.Name, "fichier", filepath.Join(dir, name))
+		changed = true
+	}
+	entries, err := os.ReadDir(a.path(dir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("lire %s : %w", dir, err)
+	}
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasPrefix(n, caPrefix) || !strings.HasSuffix(n, ".crt") || want[n] {
+			continue
+		}
+		if err := os.Remove(a.path(filepath.Join(dir, n))); err != nil {
+			return fmt.Errorf("retirer %s : %w", n, err)
+		}
+		a.Log.Info("autorité de certification racine retirée", "fichier", filepath.Join(dir, n))
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if out, err := a.Run(ctx, update[0], update[1:]...); err != nil {
+		return fmt.Errorf("%s : %w %s", update[0], err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func namesChanged(old, conf string) bool {

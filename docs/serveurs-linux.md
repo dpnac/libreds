@@ -66,6 +66,13 @@ L'agent :
    place), active la création des dossiers personnels (`pam-auth-update --enable mkhomedir`) ;
 6. démarre le service `libreds-agent`, qui se synchronise chaque minute.
 
+Avec le certificat automatique de la console (autorité interne de LibreDS), l'agent installe aussi
+cette autorité dans le magasin de confiance du système : `/usr/local/share/ca-certificates/libreds-….crt`
+puis `update-ca-certificates` (Debian, Ubuntu), ou `/etc/pki/ca-trust/source/anchors/` puis
+`update-ca-trust extract` (famille Red Hat). curl, apt, les navigateurs qui suivent le magasin du système
+reconnaissent alors la console et les points d'entrée internes. Seuls les fichiers `libreds-*.crt` sont
+gérés : l'agent retire ceux qui ne sont plus dans la politique, jamais les autres.
+
 Les fichiers trouvés avant le premier passage de l'agent sont gardés avec le suffixe `.libreds-orig`.
 Chaque fichier géré commence par `# Managed by libreds-agent`.
 
@@ -108,12 +115,14 @@ sudo libreds-agent status          # domaine, ordinateur, révision des règles
 systemctl status libreds-agent sssd
 id p.martin                        # compte et groupes vus par SSSD
 sudo -l -U p.martin                # droits sudo
+ls /usr/local/share/ca-certificates/libreds-*   # autorité interne de LibreDS
 journalctl -u libreds-agent -n 50
 ```
 
 La page **Ordinateurs** indique pour chaque serveur : « À jour » (règles actuelles appliquées),
-« En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes) ou
-« Erreur » avec le message de l'agent.
+« En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes),
+« Jonction non terminée » (la commande `join` s'est arrêtée avant la fin : la relancer) ou « Erreur »
+avec le message de l'agent.
 
 ## Retirer un serveur
 

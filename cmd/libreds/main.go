@@ -242,6 +242,15 @@ func runServe(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if caFingerprint != "" && rep == nil {
+		// Computers trust the internal CA: the console and the internal
+		// endpoints are then recognised by browsers and tools.
+		ca, err := os.ReadFile(filepath.Join(e.cfg.DataDir, "tls", "ca.crt"))
+		if err != nil {
+			return fmt.Errorf("internal CA: %w", err)
+		}
+		devSvc.TrustedCAs = []string{string(ca)}
+	}
 
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,

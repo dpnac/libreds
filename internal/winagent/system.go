@@ -48,6 +48,9 @@ const (
 // logonRight is the user right the access rules drive.
 const logonRight = "SeInteractiveLogonRight"
 
+// managedCAs keys, in State.Managed, the root authorities the agent added.
+const managedCAs = "trusted-ca"
+
 // nrptComment marks the NRPT rule of the agent.
 const nrptComment = "LibreDS"
 
@@ -83,6 +86,12 @@ type Host interface {
 	AddMember(group, member string) (added bool, err error)
 	// RemoveMember removes a member; a missing member is no error.
 	RemoveMember(group, member string) error
+	// AddRootCA adds a certificate (DER) to the computer's trusted root
+	// authorities (LocalMachine\Root); added is false when it was there.
+	AddRootCA(der []byte) (added bool, err error)
+	// RemoveRootCA removes the root authority whose SHA-256 is sum (hex);
+	// a missing one is no error.
+	RemoveRootCA(sum string) error
 }
 
 // Windows is the agent.System of a Windows computer.
@@ -203,6 +212,12 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 			w.Log.Info("mot de passe de l'ordinateur renouvelé")
 		}
 	}
+	if st.Managed == nil {
+		st.Managed = map[string][]string{}
+	}
+	if err := w.applyTrust(st, p.TrustedCAs); err != nil {
+		return fmt.Errorf("autorités de certification : %w", err)
+	}
 	nb := p.Domain.NetBIOS
 	admins, err := w.sids(nb, sudoGroups(p))
 	if err != nil {
@@ -211,9 +226,6 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 	login, err := w.sids(nb, p.LoginGroups)
 	if err != nil {
 		return err
-	}
-	if st.Managed == nil {
-		st.Managed = map[string][]string{}
 	}
 	if err := w.members(st, SIDAdministrators, admins); err != nil {
 		return fmt.Errorf("groupe Administrateurs : %w", err)
@@ -248,6 +260,49 @@ func (w *Windows) sids(netbios string, groups []string) ([]string, error) {
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// applyTrust adds the policy's root authorities and removes those the
+// agent added before that are no longer in it. Authorities installed
+// otherwise are left alone.
+func (w *Windows) applyTrust(st *agent.State, pems []string) error {
+	cas, err := agent.ParseTrustedCAs(pems)
+	if err != nil {
+		return err //nolint:wrapcheck // explicit.
+	}
+	managed := slices.Clone(st.Managed[managedCAs])
+	want := make([]string, 0, len(cas))
+	for _, c := range cas {
+		want = append(want, c.SHA256)
+		added, err := w.Host.AddRootCA(c.DER)
+		if err != nil {
+			return fmt.Errorf("ajout de %s : %w", c.Name, err)
+		}
+		if added {
+			w.Log.Info("autorité de certification racine ajoutée", "nom", c.Name, "sha256", c.SHA256)
+			if !slices.Contains(managed, c.SHA256) {
+				managed = append(managed, c.SHA256)
+			}
+		}
+	}
+	var keep []string
+	for _, sum := range managed {
+		if slices.Contains(want, sum) {
+			keep = append(keep, sum)
+			continue
+		}
+		if err := w.Host.RemoveRootCA(sum); err != nil {
+			return fmt.Errorf("retrait de %s : %w", sum, err)
+		}
+		w.Log.Info("autorité de certification racine retirée", "sha256", sum)
+	}
+	slices.Sort(keep)
+	if len(keep) == 0 {
+		delete(st.Managed, managedCAs)
+	} else {
+		st.Managed[managedCAs] = keep
+	}
+	return nil
 }
 
 // members makes the agent's members of a local group the wanted ones:

@@ -2694,6 +2694,12 @@ components:
             properties:
               group: { type: string }
               no_password: { type: boolean }
+        trusted_cas:
+          type: array
+          description: >-
+            Root authorities (PEM) the computer trusts: the console's internal CA (automatic TLS).
+            The agent removes those it added once they leave the list.
+          items: { type: string }
     AccessRule:
       type: object
       properties:

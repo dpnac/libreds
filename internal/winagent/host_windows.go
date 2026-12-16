@@ -3,6 +3,8 @@
 package winagent
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -174,4 +176,68 @@ func (systemHost) RemoveMember(group, member string) error {
 		return nil
 	}
 	return fmt.Errorf("NetLocalGroupDelMembers: %w", code)
+}
+
+// openRootStore opens the computer's trusted root authorities.
+func openRootStore() (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString("Root")
+	if err != nil {
+		return 0, err //nolint:wrapcheck // constant.
+	}
+	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
+		windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, uintptr(unsafe.Pointer(name))) //nolint:gosec // G103: Windows API.
+	if err != nil {
+		return 0, fmt.Errorf("magasin Root de l'ordinateur : %w", err)
+	}
+	return store, nil
+}
+
+func (systemHost) AddRootCA(der []byte) (bool, error) {
+	if len(der) == 0 {
+		return false, errors.New("certificat vide")
+	}
+	store, err := openRootStore()
+	if err != nil {
+		return false, err
+	}
+	defer windows.CertCloseStore(store, 0)                                                                                             //nolint:errcheck // read handle.
+	ctx, err := windows.CertCreateCertificateContext(windows.X509_ASN_ENCODING|windows.PKCS_7_ASN_ENCODING, &der[0], uint32(len(der))) //nolint:gosec // G115: certificate size.
+	if err != nil {
+		return false, fmt.Errorf("certificat : %w", err)
+	}
+	defer windows.CertFreeCertificateContext(ctx) //nolint:errcheck // always succeeds.
+	err = windows.CertAddCertificateContextToStore(store, ctx, windows.CERT_STORE_ADD_NEW, nil)
+	var en windows.Errno
+	if errors.As(err, &en) && en == windows.Errno(windows.CRYPT_E_EXISTS) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("ajout au magasin Root : %w", err)
+	}
+	return true, nil
+}
+
+func (systemHost) RemoveRootCA(sum string) error {
+	store, err := openRootStore()
+	if err != nil {
+		return err
+	}
+	defer windows.CertCloseStore(store, 0) //nolint:errcheck // read handle.
+	var prev *windows.CertContext
+	for {
+		c, err := windows.CertEnumCertificatesInStore(store, prev)
+		if err != nil || c == nil {
+			return nil // end of the store: not there
+		}
+		got := sha256.Sum256(unsafe.Slice(c.EncodedCert, c.Length)) //nolint:gosec // G103: Windows API.
+		if hex.EncodeToString(got[:]) == sum {
+			dup := windows.CertDuplicateCertificateContext(c)
+			_ = windows.CertFreeCertificateContext(c)
+			if err := windows.CertDeleteCertificateFromStore(dup); err != nil {
+				return fmt.Errorf("retrait du magasin Root : %w", err)
+			}
+			return nil
+		}
+		prev = c
+	}
 }
