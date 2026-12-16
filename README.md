@@ -4,7 +4,7 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.4.1 (socle, annuaire, serveurs Linux, ordinateurs Windows et SSO)
+## État : 0.4.2 (socle, annuaire, serveurs Linux, ordinateurs Windows et SSO)
 
 Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
 messagerie, et début de la phase 4 : serveurs Linux et ordinateurs Windows joints au domaine par
@@ -13,7 +13,7 @@ Mon espace. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
 [0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
 [0.2.1](docs/notes-0.2.1.md), [0.3.0](docs/notes-0.3.0.md), [0.3.1](docs/notes-0.3.1.md),
 [0.3.2](docs/notes-0.3.2.md), [0.3.3](docs/notes-0.3.3.md), [0.3.4](docs/notes-0.3.4.md),
-[0.4.0](docs/notes-0.4.0.md) et [0.4.1](docs/notes-0.4.1.md),
+[0.4.0](docs/notes-0.4.0.md), [0.4.1](docs/notes-0.4.1.md) et [0.4.2](docs/notes-0.4.2.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur

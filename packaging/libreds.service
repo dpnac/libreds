@@ -37,6 +37,11 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# Hydra (libreds-hydra), started by LibreDS, is built with a Go release that
+# raises its open files limit with setrlimit (in @resources): allowed, it
+# cannot go above the hard limit. Soft = hard, so Go has nothing to raise.
+SystemCallFilter=setrlimit
+LimitNOFILE=65536
 # Only to listen on port 443.
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE

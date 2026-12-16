@@ -153,7 +153,10 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
 ## Dépannage
 
 - **« Hydra non installé »** : `sudo apt install libreds-hydra`, puis rechargez la page.
-- **« Hydra ne répond pas »** : `journalctl -u libreds` (lignes `component=sso`).
+- **« Hydra ne répond pas »** : `journalctl -u libreds` (lignes `component=sso`). Avec
+  `signal: bad system call` (LibreDS 0.4.0 et 0.4.1), le filtre d'appels système de `libreds.service`
+  arrête Hydra : passez en 0.4.2, ou vérifiez qu'aucune surcharge (`systemctl cat libreds`) ne remplace
+  les lignes `SystemCallFilter` du paquet.
 - **Erreur de redirection** dans l'application : l'URL de redirection doit être identique à celle
   déclarée (schéma, nom, port, chemin).
 - **Le navigateur avertit sur le certificat** : l'émetteur doit avoir un certificat reconnu (point

@@ -186,7 +186,7 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 	out, err := mig.CombinedOutput()
 	cancel()
 	if err != nil {
-		return fmt.Errorf("hydra migrations: %w: %s", err, lastLines(string(out), 5))
+		return fmt.Errorf("hydra migrations: %w: %s%s", err, lastLines(string(out), 5), seccompHint(err))
 	}
 
 	for _, s := range []string{r.AdminSocket(), r.PublicSocket()} {
@@ -221,7 +221,7 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 
 	select {
 	case err := <-done:
-		return fmt.Errorf("hydra exited: %w: %s", err, tail.String())
+		return fmt.Errorf("hydra exited: %w: %s%s", err, tail.String(), seccompHint(err))
 	case <-changed:
 		r.ready.Store(false)
 		stop()
@@ -257,6 +257,16 @@ func (r *Runner) waitReady(ctx context.Context) {
 		case <-time.After(min(time.Duration(i+1)*200*time.Millisecond, 2*time.Second)):
 		}
 	}
+}
+
+// seccompHint explains a Hydra killed by the system call filter of the
+// libreds service unit.
+func seccompHint(err error) string {
+	if !killedBySeccomp(err) {
+		return ""
+	}
+	return " (a system call was blocked by SystemCallFilter in libreds.service: " +
+		"check the unit file is the one of the libreds package, without an override)"
 }
 
 func lastLines(s string, n int) string {

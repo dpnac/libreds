@@ -15,6 +15,8 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -418,4 +420,49 @@ func exchange(t *testing.T, c *http.Client, id, secret string, form url.Values) 
 		t.Fatal(err)
 	}
 	return out
+}
+
+// TestSeccompHint: a Hydra killed by a system call filter (SIGSYS) is
+// explained in the error.
+func TestSeccompHint(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	err := exec.Command("sh", "-c", "kill -SYS $$").Run()
+	if h := seccompHint(err); !strings.Contains(h, "SystemCallFilter") {
+		t.Errorf("hint for %v = %q", err, h)
+	}
+	if h := seccompHint(exec.Command("false").Run()); h != "" {
+		t.Errorf("hint for a plain failure = %q", h)
+	}
+}
+
+// TestServiceUnitAllowsHydra: Hydra's Go runtime raises its open files
+// limit with setrlimit, which the libreds unit denies with @resources;
+// the unit must allow it again after the deny list (systemd applies
+// SystemCallFilter lines in order).
+func TestServiceUnitAllowsHydra(t *testing.T) {
+	b, err := os.ReadFile("../../packaging/libreds.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied, allowed := -1, -1
+	limit := false
+	for i, l := range strings.Split(string(b), "\n") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(l), "SystemCallFilter=")
+		switch {
+		case ok && strings.HasPrefix(v, "~") && strings.Contains(v, "@resources"):
+			denied = i
+		case ok && slices.Contains(strings.Fields(v), "setrlimit"):
+			allowed = i
+		case strings.HasPrefix(strings.TrimSpace(l), "LimitNOFILE="):
+			limit = true
+		}
+	}
+	if denied >= 0 && allowed < denied {
+		t.Errorf("setrlimit is denied by @resources (line %d) and not allowed after it (line %d)", denied+1, allowed+1)
+	}
+	if !limit {
+		t.Error("LimitNOFILE is not set")
+	}
 }
