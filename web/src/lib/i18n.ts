@@ -46,6 +46,8 @@ const errors: Record<string, string> = {
 	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
 	name_taken: 'Ce nom est déjà utilisé.',
 	too_many: 'Cet utilisateur a déjà 25 mots de passe d’application : révoquez-en un.',
+	device_exists: 'Un serveur de ce nom est déjà inscrit.',
+	computer_exists: 'L’annuaire a déjà un compte d’ordinateur de ce nom.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 
@@ -115,6 +117,17 @@ export const actionLabels: Record<string, string> = {
 	'auth_clients.update': 'Client d’authentification modifié',
 	'auth_clients.rotate': 'Jeton d’un client d’authentification renouvelé',
 	'auth_clients.delete': 'Client d’authentification supprimé',
+	'device_token.create': 'Jeton d’enrôlement créé',
+	'device_token.delete': 'Jeton d’enrôlement révoqué',
+	'device.enroll': 'Serveur inscrit',
+	'device.delete': 'Serveur supprimé',
+	'device_settings.update': 'Réglages des serveurs modifiés',
+	'hbac_rule.create': 'Règle d’accès créée',
+	'hbac_rule.update': 'Règle d’accès modifiée',
+	'hbac_rule.delete': 'Règle d’accès supprimée',
+	'sudo_rule.create': 'Règle sudo créée',
+	'sudo_rule.update': 'Règle sudo modifiée',
+	'sudo_rule.delete': 'Règle sudo supprimée',
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
 	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'

@@ -326,3 +326,56 @@ export interface AuthClient {
 	last_used_at?: string;
 	last_used_ip?: string;
 }
+
+export interface DeviceFacts {
+	hostname: string;
+	fqdn: string;
+	os: string;
+	os_id: string;
+	os_version: string;
+	kernel: string;
+	arch: string;
+	agent_version: string;
+	addresses: string[] | null;
+}
+
+export interface Device {
+	id: string;
+	name: string;
+	dns_host_name: string;
+	computer_dn: string;
+	facts: DeviceFacts;
+	enrolled_at: string;
+	last_seen_at?: string;
+	last_seen_ip?: string;
+	up_to_date: boolean;
+	last_error?: string;
+}
+
+export interface DeviceToken {
+	id: string;
+	name: string;
+	ou: string;
+	expires_at: string;
+	uses_left: number;
+	used: number;
+	created_at: string;
+	created_by: string;
+}
+
+export interface DeviceSettings {
+	short_names: boolean;
+}
+
+export interface AccessRule {
+	id: string;
+	name: string;
+	description: string;
+	groups: string[];
+	all_hosts: boolean;
+	hosts: string[];
+	no_password: boolean;
+	enabled: boolean;
+	created_at: string;
+	updated_at: string;
+}

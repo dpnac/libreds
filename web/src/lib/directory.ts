@@ -117,7 +117,10 @@ const fieldLabels: Record<string, string> = {
 	address: 'Adresse IP',
 	usages: 'Usages',
 	allowed_networks: 'Réseaux autorisés',
-	expires_in_days: 'Expiration'
+	expires_in_days: 'Expiration',
+	expires_in_hours: 'Validité',
+	uses: 'Nombre de serveurs',
+	hosts: 'Serveurs'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -130,7 +133,8 @@ const fieldCodes: Record<string, string> = {
 	internal: 'nom interne : une autorité publique ne peut pas le valider (la console garde son certificat interne pour ces noms)',
 	too_long: 'trop long',
 	too_many: 'trop d’éléments',
-	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone'
+	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone',
+	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - \' seulement)'
 };
 
 // Field-level validation details, in French; empty when there are none.

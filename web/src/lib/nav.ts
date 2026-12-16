@@ -35,9 +35,8 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Appareils',
 		items: [
-			{ path: '/devices', label: 'Appareils', phase: 4 },
+			{ path: '/devices', label: 'Serveurs Linux', phase: 1, perm: 'devices.read' },
 			{ path: '/device-groups', label: 'Groupes d’appareils', phase: 4 },
-			{ path: '/enroll-tokens', label: 'Enrôlement', phase: 4 },
 			{ path: '/apps', label: 'Applications', phase: 4 },
 			{ path: '/shares', label: 'Partages & imprimantes', phase: 4 },
 			{ path: '/laps', label: 'Secrets (LAPS, chiffrement)', phase: 5 }
@@ -47,8 +46,8 @@ export const nav: NavGroup[] = [
 		label: 'Politiques',
 		items: [
 			{ path: '/conditional-access', label: 'Accès conditionnel', phase: 5 },
-			{ path: '/hbac', label: 'Règles d’accès (HBAC)', phase: 4 },
-			{ path: '/sudo', label: 'Règles sudo', phase: 4 },
+			{ path: '/hbac', label: 'Règles d’accès (HBAC)', phase: 1, perm: 'devices.read' },
+			{ path: '/sudo', label: 'Règles sudo', phase: 1, perm: 'devices.read' },
 			{ path: '/elevation', label: 'Élévation temporaire', phase: 5 },
 			{ path: '/command-groups', label: 'Groupes de commandes', phase: 4 },
 			{ path: '/auto-membership', label: 'Adhésion automatique', phase: 2 },
