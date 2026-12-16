@@ -41,6 +41,9 @@ until [ -f "$dir/private/tls/ca.pem" ] && (exec 3<>/dev/tcp/127.0.0.1/636) 2>/de
 	[ $i -lt 60 ] || { echo "samba-testdc: LDAPS did not come up" >&2; exit 1; }
 	sleep 1
 done
+# The ldap/ service names a member's join needs (adcli, realm join): a
+# real controller registers them at startup, not always in a container.
+"$py" /usr/sbin/samba_spnupdate -s "$dir/etc/smb.conf" >/dev/null 2>&1 || true
 chmod 0644 "$dir/private/tls/ca.pem"
 chmod 0755 "$dir" "$dir/private" "$dir/private/tls"
 

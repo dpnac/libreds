@@ -38,15 +38,30 @@ tags:
       the primary and installed by the companions on every controller
       running a console.
   - name: companion
+    description: >
+      Endpoints called by the libreds-dc companion on each domain
+      controller. It enrolls with a one-time token, then authenticates with
+      its secret as a bearer token.
   - name: app-passwords
     description: |
       Application passwords (lds_app_…): secondary, revocable passwords for applications that cannot
       do MFA or SSO (IMAP/SMTP clients, scanners, agents). They are kept in LibreDS only and checked
       for mail servers through POST /auth/check by registered auth clients (lds_svc_… tokens).
+  - name: devices
     description: >
-      Endpoints called by the libreds-dc companion on each domain
-      controller. It enrolls with a one-time token, then authenticates with
-      its secret as a bearer token.
+      Linux servers joined to the domain by libreds-agent, and the
+      enrollment tokens (lds_enr_…) that join them without any domain
+      administrator password on the server.
+  - name: policies
+    description: >
+      Rules libreds-agent applies on every joined server: which directory
+      groups may open a session (HBAC) and which may use sudo, with or
+      without their password. A server no access rule applies to accepts
+      no directory account.
+  - name: agent
+    description: >
+      Endpoints called by libreds-agent. It enrolls once with a token, then
+      authenticates with its device secret (lds_dev_…) as a bearer token.
 
 paths:
   /health:
@@ -1017,6 +1032,355 @@ paths:
         "204": { description: Recorded }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+
+  /devices:
+    get:
+      tags: [devices]
+      operationId: listDevices
+      summary: List the joined servers
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Devices
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  devices: { type: array, items: { $ref: "#/components/schemas/Device" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /devices/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [devices]
+      operationId: deleteDevice
+      summary: Remove a server and its computer account; its agent stops working at once
+      x-permission: devices.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /devices/tokens:
+    get:
+      tags: [devices]
+      operationId: listDeviceTokens
+      summary: List the enrollment tokens
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens: { type: array, items: { $ref: "#/components/schemas/DeviceToken" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [devices]
+      operationId: createDeviceToken
+      summary: Create an enrollment token, returned once
+      x-permission: devices.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+                ou: { type: string, description: DN of the OU for the computer accounts; empty for the Computers container }
+                expires_in_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
+                uses: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+      responses:
+        "201":
+          description: Created; value is shown once
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, value]
+                properties:
+                  token: { $ref: "#/components/schemas/DeviceToken" }
+                  value: { type: string, description: "lds_enr_<id>_<secret>" }
+                  url: { type: string, description: Public URL of the console }
+                  ca_sha256: { type: string, description: SHA-256 of the internal CA (automatic TLS) }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /devices/tokens/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [devices]
+      operationId: deleteDeviceToken
+      summary: Revoke an enrollment token; servers it enrolled stay
+      x-permission: devices.write
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /devices/settings:
+    get:
+      tags: [devices]
+      operationId: getDeviceSettings
+      summary: Settings applied on every server
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [devices]
+      operationId: updateDeviceSettings
+      summary: Change the settings applied on every server
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceSettings" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeviceSettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /policies/hbac:
+    get:
+      tags: [policies]
+      operationId: listHbacRules
+      summary: List the access rule (who may open a session)s
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules: { type: array, items: { $ref: "#/components/schemas/AccessRule" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [policies]
+      operationId: createHbacRule
+      summary: Add an access rule (who may open a session)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /policies/hbac/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [policies]
+      operationId: updateHbacRule
+      summary: Replace an access rule (who may open a session)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessRuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteHbacRule
+      summary: Remove an access rule (who may open a session)
+      x-permission: policies.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /policies/sudo:
+    get:
+      tags: [policies]
+      operationId: listSudoRules
+      summary: List the sudo rules
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules: { type: array, items: { $ref: "#/components/schemas/AccessRule" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [policies]
+      operationId: createSudoRule
+      summary: Add an sudo rule
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /policies/sudo/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [policies]
+      operationId: updateSudoRule
+      summary: Replace an sudo rule
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccessRuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccessRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteSudoRule
+      summary: Remove an sudo rule
+      x-permission: policies.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /agent/enroll:
+    post:
+      tags: [agent]
+      operationId: agentEnroll
+      summary: Exchange an enrollment token for a computer account and a device secret
+      description: >
+        Creates the computer account with a one-time password that adcli
+        joins with (and replaces), and the device. Rate limited per address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, facts]
+              properties:
+                token: { type: string }
+                facts: { $ref: "#/components/schemas/DeviceFacts" }
+      responses:
+        "200":
+          description: Enrolled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device_id, secret, computer_name, one_time_password, policy]
+                properties:
+                  device_id: { type: string }
+                  secret: { type: string, description: "lds_dev_<id>_<secret>" }
+                  computer_name: { type: string }
+                  one_time_password: { type: string }
+                  policy: { $ref: "#/components/schemas/DevicePolicy" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /agent/sync:
+    post:
+      tags: [agent]
+      operationId: agentSync
+      summary: Report the server's state and get its policy
+      security: [{ device: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                facts: { $ref: "#/components/schemas/DeviceFacts" }
+                applied_revision: { type: string }
+                error: { type: string }
+      responses:
+        "200":
+          description: Current policy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policy: { $ref: "#/components/schemas/DevicePolicy" }
+                  interval: { type: integer, description: Seconds until the next sync }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /users:
     get:
@@ -2149,6 +2513,10 @@ components:
       type: http
       scheme: bearer
       description: Auth client token (lds_svc_…) returned by POST /auth-clients.
+    device:
+      type: http
+      scheme: bearer
+      description: Device secret (lds_dev_…) returned by /agent/enroll.
 
   parameters:
     ControllerID:
@@ -2195,6 +2563,96 @@ components:
         last_used_at: { type: string, format: date-time }
         last_used_ip: { type: string }
         last_used_service: { type: string }
+    Device:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        dns_host_name: { type: string }
+        computer_dn: { type: string }
+        facts: { $ref: "#/components/schemas/DeviceFacts" }
+        enrolled_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        last_seen_ip: { type: string }
+        up_to_date: { type: boolean, description: The server applied the current policy }
+        last_error: { type: string }
+    DeviceFacts:
+      type: object
+      properties:
+        hostname: { type: string }
+        fqdn: { type: string }
+        os: { type: string }
+        os_id: { type: string }
+        os_version: { type: string }
+        kernel: { type: string }
+        arch: { type: string }
+        agent_version: { type: string }
+        addresses: { type: array, items: { type: string } }
+    DeviceToken:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        ou: { type: string }
+        expires_at: { type: string, format: date-time }
+        uses_left: { type: integer }
+        used: { type: integer }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+    DeviceSettings:
+      type: object
+      properties:
+        short_names: { type: boolean, description: "Accounts are known on servers by their name alone (alice), not alice@domain" }
+    DevicePolicy:
+      type: object
+      properties:
+        revision: { type: string }
+        domain:
+          type: object
+          properties:
+            name: { type: string }
+            realm: { type: string }
+            netbios: { type: string }
+            controllers:
+              type: array
+              items:
+                type: object
+                properties:
+                  hostname: { type: string }
+                  address: { type: string }
+        short_names: { type: boolean }
+        login_groups: { type: array, items: { type: string } }
+        sudo:
+          type: array
+          items:
+            type: object
+            properties:
+              group: { type: string }
+              no_password: { type: boolean }
+    AccessRule:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        groups: { type: array, items: { type: string } }
+        all_hosts: { type: boolean }
+        hosts: { type: array, items: { type: string }, description: Device ids }
+        no_password: { type: boolean, description: Sudo rules only }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AccessRuleInput:
+      type: object
+      required: [name, groups]
+      properties:
+        name: { type: string, maxLength: 64 }
+        description: { type: string, maxLength: 256 }
+        groups: { type: array, items: { type: string }, description: Directory group names }
+        all_hosts: { type: boolean }
+        hosts: { type: array, items: { type: string }, description: Device ids; required unless all_hosts }
+        no_password: { type: boolean, description: Sudo rules only }
+        enabled: { type: boolean, default: true }
     AuthClient:
       type: object
       properties:

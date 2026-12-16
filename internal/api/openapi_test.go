@@ -62,6 +62,10 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		if isAuthClient != (rt.access == authClient) {
 			t.Errorf("%s: authClient security in spec = %v, in router = %v", key, isAuthClient, rt.access == authClient)
 		}
+		isDevice := op.Security != nil && len(*op.Security) == 1 && (*op.Security)[0]["device"] != nil
+		if isDevice != (rt.access == device) {
+			t.Errorf("%s: device security in spec = %v, in router = %v", key, isDevice, rt.access == device)
+		}
 		if op.Permission != string(rt.perm) {
 			t.Errorf("%s: x-permission %q, router requires %q", key, op.Permission, rt.perm)
 		}

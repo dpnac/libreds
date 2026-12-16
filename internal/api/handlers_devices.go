@@ -1,0 +1,220 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/devices"
+)
+
+func deviceError(err error) error {
+	var fe devices.FieldErrors
+	if errors.As(err, &fe) {
+		return fieldErrors(fe).err()
+	}
+	switch {
+	case errors.Is(err, devices.ErrNotFound):
+		return errNotFound
+	case errors.Is(err, devices.ErrInvalidToken):
+		return errorf(http.StatusUnauthorized, "invalid_token", "the token is invalid, expired or used up")
+	case errors.Is(err, devices.ErrDeviceExists):
+		return errorf(http.StatusConflict, "device_exists", "a device with this name is already enrolled")
+	case errors.Is(err, devices.ErrComputerExists):
+		return errorf(http.StatusConflict, "computer_exists", "a computer account with this name already exists in the directory")
+	case errors.Is(err, devices.ErrNameTaken):
+		return errorf(http.StatusConflict, "name_taken", "this name is already used")
+	}
+	return dirError(err)
+}
+
+// ------------------------------------------------------------ devices
+
+func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) error {
+	ds, err := s.devices.List(r.Context())
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"devices": ds})
+	return nil
+}
+
+func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) error {
+	if err := s.devices.Delete(r.Context(), r.PathValue("id")); err != nil {
+		return deviceError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) listDeviceTokens(w http.ResponseWriter, r *http.Request) error {
+	ts, err := s.devices.Tokens(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": ts})
+	return nil
+}
+
+func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error {
+	var in devices.NewToken
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	t, value, err := s.devices.CreateToken(r.Context(), in)
+	if err != nil {
+		return deviceError(err)
+	}
+	// The value is returned once and never stored nor logged.
+	body := map[string]any{"token": t, "value": value, "url": s.cfg.HTTP.PublicURL}
+	if s.caSHA256 != "" {
+		body["ca_sha256"] = s.caSHA256
+	}
+	writeJSON(w, http.StatusCreated, body)
+	return nil
+}
+
+func (s *Server) deleteDeviceToken(w http.ResponseWriter, r *http.Request) error {
+	if err := s.devices.DeleteToken(r.Context(), r.PathValue("id")); err != nil {
+		return deviceError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) deviceSettings(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.devices.Settings(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) updateDeviceSettings(w http.ResponseWriter, r *http.Request) error {
+	var in devices.Settings
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	st, err := s.devices.UpdateSettings(r.Context(), in)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+// ------------------------------------------------------------ rules
+
+func ruleKind(r *http.Request) devices.RuleKind {
+	if strings.HasPrefix(r.URL.Path, apiPrefix+"/policies/sudo") {
+		return devices.Sudo
+	}
+	return devices.HBAC
+}
+
+func (s *Server) listRules(w http.ResponseWriter, r *http.Request) error {
+	rs, err := s.devices.Rules(r.Context(), ruleKind(r))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rules": rs})
+	return nil
+}
+
+func (s *Server) createRule(w http.ResponseWriter, r *http.Request) error {
+	var in devices.RuleInput
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	rule, err := s.devices.CreateRule(r.Context(), ruleKind(r), in)
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusCreated, rule)
+	return nil
+}
+
+func (s *Server) updateRule(w http.ResponseWriter, r *http.Request) error {
+	var in devices.RuleInput
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	rule, err := s.devices.UpdateRule(r.Context(), ruleKind(r), r.PathValue("id"), in)
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, rule)
+	return nil
+}
+
+func (s *Server) deleteRule(w http.ResponseWriter, r *http.Request) error {
+	if err := s.devices.DeleteRule(r.Context(), ruleKind(r), r.PathValue("id")); err != nil {
+		return deviceError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// ------------------------------------------------------------ agent
+
+type deviceKey struct{}
+
+func deviceFrom(ctx context.Context) devices.Device {
+	d, _ := ctx.Value(deviceKey{}).(devices.Device)
+	return d
+}
+
+// authenticateDevice checks the bearer secret of libreds-agent. Failed
+// attempts are rate limited per address.
+func (s *Server) authenticateDevice(r *http.Request) (context.Context, error) {
+	ip := clientIP(r.Context())
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		return nil, errUnauthorized
+	}
+	d, err := s.devices.Authenticate(r.Context(), token)
+	if errors.Is(err, devices.ErrInvalidToken) {
+		if !s.authRate.allow(ip) {
+			return nil, errRateLimited
+		}
+		return nil, errUnauthorized
+	}
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.WithValue(r.Context(), deviceKey{}, d)
+	a := audit.ActorFrom(ctx)
+	a.Name = "agent " + d.Name
+	return audit.WithActor(ctx, a), nil
+}
+
+func (s *Server) agentEnroll(w http.ResponseWriter, r *http.Request) error {
+	var req agentproto.EnrollRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	resp, err := s.devices.Enroll(r.Context(), req, clientIP(r.Context()))
+	if err != nil {
+		return deviceError(err)
+	}
+	s.log.Info("device enrolled", "device", resp.ComputerName, "id", resp.DeviceID)
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) error {
+	var req agentproto.SyncRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	p, err := s.devices.Sync(r.Context(), deviceFrom(r.Context()), req, clientIP(r.Context()))
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, agentproto.SyncResponse{Policy: p, Interval: agentproto.SyncInterval})
+	return nil
+}

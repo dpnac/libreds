@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/samba"
 )
@@ -43,6 +45,14 @@ func (e *testEnv) useTestDirectory() {
 	}
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
 	e.server.dir.SetRevoker(e.server.apppass)
+	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
+	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },
+		func(context.Context) (agentproto.Domain, error) {
+			return agentproto.Domain{
+				Name: domain, Realm: strings.ToUpper(domain), NetBIOS: strings.ToUpper(strings.Split(domain, ".")[0]),
+				Controllers: []agentproto.Controller{{Hostname: os.Getenv("LIBREDS_TEST_SAMBA_HOSTNAME") + "." + domain, Address: addr}},
+			}, nil
+		})
 	// Leftovers of an interrupted run.
 	cleanup := func() {
 		us, _ := d.Users(ctx)
@@ -56,6 +66,9 @@ func (e *testEnv) useTestDirectory() {
 			if strings.HasPrefix(g.Name, "Test API") {
 				_ = d.DeleteGroup(ctx, g.GUID)
 			}
+		}
+		for _, n := range []string{"srvapi1", "srvapi2"} {
+			_ = d.DeleteComputer(ctx, n)
 		}
 		ous, _ := d.OUs(ctx)
 		for i := len(ous) - 1; i >= 0; i-- {

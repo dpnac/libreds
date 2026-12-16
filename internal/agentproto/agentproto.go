@@ -1,0 +1,96 @@
+// Package agentproto holds the messages exchanged between libreds-agent
+// (on a Linux server joined to the domain) and the LibreDS API. It has no
+// dependency so that the agent stays small.
+package agentproto
+
+// Token prefixes.
+const (
+	// EnrollPrefix starts an enrollment token created in the console.
+	EnrollPrefix = "lds_enr_"
+	// DevicePrefix starts the secret a device authenticates with.
+	DevicePrefix = "lds_dev_"
+)
+
+// SyncInterval is how often, in seconds, the agent asks for its policy.
+const SyncInterval = 60
+
+// Facts describe the server, as reported by the agent.
+type Facts struct {
+	Hostname     string   `json:"hostname"` // short host name
+	FQDN         string   `json:"fqdn"`
+	OS           string   `json:"os"` // PRETTY_NAME of os-release
+	OSID         string   `json:"os_id"`
+	OSVersion    string   `json:"os_version"`
+	Kernel       string   `json:"kernel"`
+	Arch         string   `json:"arch"`
+	AgentVersion string   `json:"agent_version"`
+	Addresses    []string `json:"addresses"`
+}
+
+// EnrollRequest is sent once, with a token from the console.
+type EnrollRequest struct {
+	Token string `json:"token"`
+	Facts Facts  `json:"facts"`
+}
+
+// Controller is a domain controller the server talks to.
+type Controller struct {
+	Hostname string `json:"hostname"` // fully qualified
+	Address  string `json:"address"`
+}
+
+// Domain describes the Active Directory domain.
+type Domain struct {
+	Name        string       `json:"name"`  // DNS name, lower case
+	Realm       string       `json:"realm"` // Kerberos realm, upper case
+	NetBIOS     string       `json:"netbios"`
+	Controllers []Controller `json:"controllers"`
+}
+
+// SudoGrant lets the members of a group run any command as root.
+type SudoGrant struct {
+	Group      string `json:"group"` // group name, lower case
+	NoPassword bool   `json:"no_password"`
+}
+
+// Policy is what the agent applies on the server. The agent rewrites its
+// files whenever Revision changes.
+type Policy struct {
+	Revision string `json:"revision"`
+	Domain   Domain `json:"domain"`
+	// ShortNames: accounts are known by their name alone (alice) rather
+	// than alice@domain.
+	ShortNames bool `json:"short_names"`
+	// LoginGroups may open a session (SSH, console). Empty: no directory
+	// account may.
+	LoginGroups []string    `json:"login_groups"`
+	Sudo        []SudoGrant `json:"sudo"`
+}
+
+// EnrollResponse gives what the agent needs to join the domain.
+type EnrollResponse struct {
+	DeviceID string `json:"device_id"`
+	// Secret authenticates later syncs; the agent keeps it in a file
+	// readable by root only.
+	Secret string `json:"secret"`
+	// ComputerName is the computer account created for the server, and
+	// OneTimePassword the password adcli joins with (it is changed during
+	// the join).
+	ComputerName    string `json:"computer_name"`
+	OneTimePassword string `json:"one_time_password"`
+	Policy          Policy `json:"policy"`
+}
+
+// SyncRequest reports the server's state.
+type SyncRequest struct {
+	Facts           Facts  `json:"facts"`
+	AppliedRevision string `json:"applied_revision"`
+	// Error is the last failure applying the policy, empty when it applied.
+	Error string `json:"error"`
+}
+
+// SyncResponse carries the current policy.
+type SyncResponse struct {
+	Policy   Policy `json:"policy"`
+	Interval int    `json:"interval"` // seconds until the next sync
+}

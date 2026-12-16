@@ -32,6 +32,11 @@ const (
 	GroupsWrite   Permission = "groups.write"
 	DNSRead       Permission = "dns.read"
 	DNSWrite      Permission = "dns.write"
+	// Devices: servers joined by libreds-agent, enrollment tokens;
+	// policies: who may log in and use sudo on them.
+	DevicesRead   Permission = "devices.read"
+	DevicesWrite  Permission = "devices.write"
+	PoliciesWrite Permission = "policies.write"
 	// SettingsWrite covers instance settings and the domain controllers.
 	SettingsWrite Permission = "settings.write"
 )
@@ -62,9 +67,9 @@ func Builtin() []Role {
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
 			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
 		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
-			Permissions: []Permission{"devices.write", "devices.actions", "devices.secrets", "policies.write"}},
+			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", "devices.secrets", PoliciesWrite, UsersRead, AuditRead}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,
-			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead}},
+			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead, DevicesRead}},
 	}
 }
 

@@ -167,6 +167,33 @@ type OUProvider interface {
 	DeleteOU(ctx context.Context, id string) error
 }
 
+// Computer is a computer account (a server or workstation joined to the
+// domain; domain controllers are not managed here).
+type Computer struct {
+	GUID        string     `json:"id"`
+	DN          string     `json:"dn"`
+	Name        string     `json:"name"` // without the trailing $
+	DNSHostName string     `json:"dns_host_name"`
+	OS          string     `json:"os"`
+	OSVersion   string     `json:"os_version"`
+	OU          string     `json:"ou"`
+	Enabled     bool       `json:"enabled"`
+	LastLogon   *time.Time `json:"last_logon,omitempty"`
+	Created     time.Time  `json:"created"`
+	// Controller marks a domain controller account.
+	Controller bool `json:"controller"`
+}
+
+// ComputerProvider manages computer accounts.
+type ComputerProvider interface {
+	// CreateComputer pre-stages an account with a one-time password: the
+	// host joins with it (adcli --one-time-password) and replaces it.
+	CreateComputer(ctx context.Context, name, ou, password string) (Computer, error)
+	Computer(ctx context.Context, name string) (Computer, error)
+	// DeleteComputer refuses domain controllers (ErrProtected).
+	DeleteComputer(ctx context.Context, name string) error
+}
+
 // Directory is everything a directory connector offers.
 type Directory interface {
 	UserProvider

@@ -1,0 +1,715 @@
+// Package devices manages the Linux servers joined to the domain by
+// libreds-agent: enrollment tokens, enrolled devices, and the rules the
+// agent applies on each server (who may log in, who may use sudo, how
+// accounts are named).
+//
+// Enrollment never needs a domain administrator password on the server:
+// LibreDS creates the computer account with a one-time password, and the
+// agent joins with it (adcli --one-time-password), which replaces it by a
+// random machine password only the server knows.
+package devices
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/db"
+	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/samba"
+)
+
+// Directory is what the service needs from the directory connector.
+type Directory interface {
+	directory.ComputerProvider
+	Groups(ctx context.Context) ([]directory.Group, error)
+	OUs(ctx context.Context) ([]directory.OU, error)
+	ComputersOU() string
+	BaseDN() string
+}
+
+// ConnectFunc opens the directory; it fails while no domain is installed.
+type ConnectFunc func(ctx context.Context) (Directory, error)
+
+// DomainFunc returns the domain and its active controllers.
+type DomainFunc func(ctx context.Context) (agentproto.Domain, error)
+
+// Errors.
+var (
+	ErrNotFound = errors.New("devices: not found")
+	// ErrInvalidToken: an enrollment token or device secret that is
+	// malformed, unknown, expired, used up or does not match.
+	ErrInvalidToken = errors.New("devices: invalid token")
+	// ErrDeviceExists: a device with this name is already enrolled.
+	ErrDeviceExists = errors.New("devices: a device with this name is already enrolled")
+	// ErrComputerExists: the directory already has a computer account
+	// with this name that LibreDS did not create for a device.
+	ErrComputerExists = errors.New("devices: a computer account with this name already exists")
+	ErrNameTaken      = errors.New("devices: name already used")
+)
+
+// FieldErrors maps an input field to a validation code.
+type FieldErrors map[string]string
+
+func (f FieldErrors) Error() string { return fmt.Sprintf("invalid fields: %v", map[string]string(f)) }
+
+// Audit target types.
+const (
+	TargetDevice   = "device"
+	TargetToken    = "device_token"
+	TargetHBAC     = "hbac_rule"
+	TargetSudo     = "sudo_rule"
+	TargetSettings = "device_settings"
+)
+
+// Limits.
+const (
+	idLen         = 8
+	secretLen     = 24
+	base62        = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	maxNameLen    = 64
+	maxGroups     = 50
+	maxHosts      = 500
+	maxTokenHours = 24 * 30
+	maxTokenUses  = 1000
+	maxErrorLen   = 2000
+)
+
+// Service stores devices and rules.
+type Service struct {
+	pool    *pgxpool.Pool
+	connect ConnectFunc
+	domain  DomainFunc
+	now     func() time.Time
+}
+
+// New returns a Service.
+func New(pool *pgxpool.Pool, connect ConnectFunc, domain DomainFunc) *Service {
+	return &Service{pool: pool, connect: connect, domain: domain, now: time.Now}
+}
+
+// ------------------------------------------------------------ secrets
+
+func randomString(n int, alphabet string) (string, error) {
+	var b strings.Builder
+	max := big.NewInt(int64(len(alphabet)))
+	for range n {
+		i, err := rand.Int(rand.Reader, max)
+		if err != nil {
+			return "", fmt.Errorf("random: %w", err)
+		}
+		b.WriteByte(alphabet[i.Int64()])
+	}
+	return b.String(), nil
+}
+
+func hashSecret(secret string) []byte {
+	h := sha256.Sum256([]byte(secret))
+	return h[:]
+}
+
+func newSecret(prefix string) (id, token string, hash []byte, err error) {
+	if id, err = randomString(idLen, base62); err != nil {
+		return "", "", nil, err
+	}
+	secret, err := randomString(secretLen, base62)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return id, prefix + id + "_" + secret, hashSecret(secret), nil
+}
+
+func parseToken(prefix, v string) (id, secret string, ok bool) {
+	rest, found := strings.CutPrefix(strings.TrimSpace(v), prefix)
+	if !found {
+		return "", "", false
+	}
+	id, secret, found = strings.Cut(rest, "_")
+	if !found || len(id) != idLen || len(secret) != secretLen || !isBase62(id) || !isBase62(secret) {
+		return "", "", false
+	}
+	return id, secret, true
+}
+
+func isBase62(s string) bool {
+	for i := range len(s) {
+		if !strings.ContainsRune(base62, rune(s[i])) {
+			return false
+		}
+	}
+	return true
+}
+
+// oneTimePassword returns the computer account's first password: long,
+// random and with every character class so that the domain's complexity
+// rule accepts it.
+func oneTimePassword() (string, error) {
+	for {
+		p, err := randomString(28, base62)
+		if err != nil {
+			return "", err
+		}
+		if strings.ContainsFunc(p, unicode.IsUpper) && strings.ContainsFunc(p, unicode.IsLower) && strings.ContainsFunc(p, unicode.IsDigit) {
+			return p, nil
+		}
+	}
+}
+
+func isUnique(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "23505"
+}
+
+func (s *Service) record(ctx context.Context, q db.Querier, e audit.Entry) error {
+	if err := audit.Record(ctx, q, e); err != nil {
+		return fmt.Errorf("audit %s: %w", e.Action, err)
+	}
+	return nil
+}
+
+func cleanName(name string, fe FieldErrors) string {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		fe["name"] = "required"
+	case utf8.RuneCountInString(name) > maxNameLen:
+		fe["name"] = "too_long"
+	case strings.ContainsFunc(name, unicode.IsControl):
+		fe["name"] = "invalid"
+	}
+	return name
+}
+
+func cleanDescription(d string, fe FieldErrors) string {
+	d = strings.TrimSpace(d)
+	if utf8.RuneCountInString(d) > 256 || strings.ContainsFunc(d, unicode.IsControl) {
+		fe["description"] = "invalid"
+	}
+	return d
+}
+
+// ------------------------------------------------------------ tokens
+
+// Token is an enrollment token, without its secret.
+type Token struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	OU        string    `json:"ou"`
+	ExpiresAt time.Time `json:"expires_at"`
+	UsesLeft  int       `json:"uses_left"`
+	Used      int       `json:"used"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy string    `json:"created_by"`
+}
+
+// NewToken is the input of CreateToken.
+type NewToken struct {
+	Name string `json:"name"`
+	// OU is the DN where computer accounts are created; empty for the
+	// domain's Computers container.
+	OU string `json:"ou"`
+	// ExpiresInHours is between 1 and 720 (default 24).
+	ExpiresInHours int `json:"expires_in_hours"`
+	// Uses is how many servers the token may enroll, 1 to 1000 (default 1).
+	Uses int `json:"uses"`
+}
+
+const tokenCols = `id, name, ou, expires_at, uses_left, used, created_at, created_by` //nolint:gosec // G101: column names, not a credential.
+
+func scanToken(row pgx.Row, extra ...any) (Token, error) {
+	var t Token
+	dest := append([]any{&t.ID, &t.Name, &t.OU, &t.ExpiresAt, &t.UsesLeft, &t.Used, &t.CreatedAt, &t.CreatedBy}, extra...)
+	err := row.Scan(dest...)
+	return t, err //nolint:wrapcheck // wrapped by callers.
+}
+
+// Tokens lists the enrollment tokens, newest first.
+func (s *Service) Tokens(ctx context.Context) ([]Token, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+tokenCols+` FROM device_tokens ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list device tokens: %w", err)
+	}
+	ts, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Token, error) { return scanToken(r) })
+	if err != nil {
+		return nil, fmt.Errorf("list device tokens: %w", err)
+	}
+	return ts, nil
+}
+
+// CreateToken creates an enrollment token and returns it with its value,
+// shown once.
+func (s *Service) CreateToken(ctx context.Context, in NewToken) (Token, string, error) {
+	fe := FieldErrors{}
+	name := cleanName(in.Name, fe)
+	if in.ExpiresInHours == 0 {
+		in.ExpiresInHours = 24
+	}
+	if in.ExpiresInHours < 1 || in.ExpiresInHours > maxTokenHours {
+		fe["expires_in_hours"] = "invalid"
+	}
+	if in.Uses == 0 {
+		in.Uses = 1
+	}
+	if in.Uses < 1 || in.Uses > maxTokenUses {
+		fe["uses"] = "invalid"
+	}
+	ou := strings.TrimSpace(in.OU)
+	if len(fe) > 0 {
+		return Token{}, "", fe
+	}
+	if ou != "" {
+		d, err := s.connect(ctx)
+		if err != nil {
+			return Token{}, "", err
+		}
+		ous, err := d.OUs(ctx)
+		if err != nil {
+			return Token{}, "", fmt.Errorf("list OUs: %w", err)
+		}
+		i := slices.IndexFunc(ous, func(o directory.OU) bool { return strings.EqualFold(o.DN, ou) })
+		switch {
+		case strings.EqualFold(ou, d.ComputersOU()):
+			ou = ""
+		case i < 0:
+			return Token{}, "", FieldErrors{"ou": "not_found"}
+		default:
+			ou = ous[i].DN
+		}
+	}
+	id, token, hash, err := newSecret(agentproto.EnrollPrefix)
+	if err != nil {
+		return Token{}, "", err
+	}
+	expires := s.now().Add(time.Duration(in.ExpiresInHours) * time.Hour)
+	actor := audit.ActorFrom(ctx)
+	var t Token
+	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		t, err = scanToken(tx.QueryRow(ctx, `
+INSERT INTO device_tokens (id, name, secret_hash, ou, expires_at, uses_left, created_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+tokenCols,
+			id, name, hash, ou, expires, in.Uses, actor.Name))
+		if err != nil {
+			return fmt.Errorf("create device token: %w", err)
+		}
+		return s.record(ctx, tx, audit.Entry{Action: "device_token.create", TargetType: TargetToken, TargetID: t.ID, TargetName: t.Name, After: t})
+	})
+	if err != nil {
+		return Token{}, "", err //nolint:wrapcheck // wrapped inside.
+	}
+	return t, token, nil
+}
+
+// DeleteToken revokes an enrollment token. Devices it enrolled stay.
+func (s *Service) DeleteToken(ctx context.Context, id string) error {
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		t, err := scanToken(tx.QueryRow(ctx, `DELETE FROM device_tokens WHERE id = $1 RETURNING `+tokenCols, id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("delete device token: %w", err)
+		}
+		return s.record(ctx, tx, audit.Entry{Action: "device_token.delete", TargetType: TargetToken, TargetID: t.ID, TargetName: t.Name, Before: t})
+	})
+	return err //nolint:wrapcheck // wrapped inside.
+}
+
+// ------------------------------------------------------------ devices
+
+// Device is an enrolled server.
+type Device struct {
+	ID          string           `json:"id"`
+	Name        string           `json:"name"`
+	DNSHostName string           `json:"dns_host_name"`
+	ComputerDN  string           `json:"computer_dn"`
+	Facts       agentproto.Facts `json:"facts"`
+	EnrolledAt  time.Time        `json:"enrolled_at"`
+	LastSeenAt  *time.Time       `json:"last_seen_at,omitempty"`
+	LastSeenIP  string           `json:"last_seen_ip,omitempty"`
+	// UpToDate tells whether the server applied the current policy.
+	UpToDate  bool   `json:"up_to_date"`
+	LastError string `json:"last_error,omitempty"`
+
+	appliedRevision string
+}
+
+// AuditView is the device as recorded in audit.
+func (d Device) AuditView() map[string]any {
+	return map[string]any{"name": d.Name, "dns_host_name": d.DNSHostName, "computer_dn": d.ComputerDN, "os": d.Facts.OS}
+}
+
+const deviceCols = `id, name, dns_host_name, computer_dn, facts, enrolled_at, last_seen_at, last_seen_ip, applied_revision, last_error`
+
+func scanDevice(row pgx.Row, extra ...any) (Device, error) {
+	var d Device
+	var facts []byte
+	dest := append([]any{&d.ID, &d.Name, &d.DNSHostName, &d.ComputerDN, &facts, &d.EnrolledAt, &d.LastSeenAt,
+		&d.LastSeenIP, &d.appliedRevision, &d.LastError}, extra...)
+	if err := row.Scan(dest...); err != nil {
+		return d, err //nolint:wrapcheck // wrapped by callers.
+	}
+	_ = json.Unmarshal(facts, &d.Facts)
+	return d, nil
+}
+
+// List returns the enrolled devices by name.
+func (s *Service) List(ctx context.Context) ([]Device, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+deviceCols+` FROM devices ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("list devices: %w", err)
+	}
+	ds, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Device, error) { return scanDevice(r) })
+	if err != nil {
+		return nil, fmt.Errorf("list devices: %w", err)
+	}
+	if len(ds) == 0 {
+		return ds, nil
+	}
+	in, err := s.policyInputs(ctx, s.pool)
+	if err != nil {
+		return nil, err
+	}
+	for i := range ds {
+		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID).Revision
+	}
+	return ds, nil
+}
+
+// Delete removes a device and its computer account: the server can no
+// longer authenticate to the domain nor to LibreDS.
+func (s *Service) Delete(ctx context.Context, id string) error {
+	d, err := scanDevice(s.pool.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read device: %w", err)
+	}
+	dir, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	if err := dir.DeleteComputer(ctx, d.Name); err != nil && !errors.Is(err, directory.ErrNotFound) {
+		return fmt.Errorf("delete computer account: %w", err)
+	}
+	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("delete device: %w", err)
+		}
+		for _, table := range []string{"hbac_rules", "sudo_rules"} {
+			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET hosts = array_remove(hosts, $1) WHERE $1 = ANY(hosts)`, id); err != nil {
+				return fmt.Errorf("update rules: %w", err)
+			}
+		}
+		return s.record(ctx, tx, audit.Entry{Action: "device.delete", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name, Before: d.AuditView()})
+	})
+	return err //nolint:wrapcheck // wrapped inside.
+}
+
+// Enroll creates the computer account of a new server with a one-time
+// password, and the device that its agent will authenticate as.
+func (s *Service) Enroll(ctx context.Context, req agentproto.EnrollRequest, ip string) (agentproto.EnrollResponse, error) {
+	tokID, secret, ok := parseToken(agentproto.EnrollPrefix, req.Token)
+	if !ok {
+		return agentproto.EnrollResponse{}, ErrInvalidToken
+	}
+	var hash []byte
+	t, err := scanToken(s.pool.QueryRow(ctx, `SELECT `+tokenCols+`, secret_hash FROM device_tokens WHERE id = $1`, tokID), &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		hashSecret(secret)
+		return agentproto.EnrollResponse{}, ErrInvalidToken
+	}
+	if err != nil {
+		return agentproto.EnrollResponse{}, fmt.Errorf("read device token: %w", err)
+	}
+	if subtle.ConstantTimeCompare(hashSecret(secret), hash) != 1 || t.UsesLeft < 1 || !s.now().Before(t.ExpiresAt) {
+		return agentproto.EnrollResponse{}, ErrInvalidToken
+	}
+
+	name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(req.Facts.Hostname)), ".")
+	if !samba.ValidComputerName(name) {
+		return agentproto.EnrollResponse{}, FieldErrors{"hostname": "invalid"}
+	}
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE name = $1)`, name).Scan(&exists); err != nil {
+		return agentproto.EnrollResponse{}, fmt.Errorf("check device: %w", err)
+	}
+	if exists {
+		return agentproto.EnrollResponse{}, ErrDeviceExists
+	}
+	dir, err := s.connect(ctx)
+	if err != nil {
+		return agentproto.EnrollResponse{}, err
+	}
+	ou := t.OU
+	if ou == "" {
+		ou = dir.ComputersOU()
+	}
+	otp, err := oneTimePassword()
+	if err != nil {
+		return agentproto.EnrollResponse{}, err
+	}
+	c, err := dir.CreateComputer(ctx, name, ou, otp)
+	if errors.Is(err, directory.ErrExists) {
+		return agentproto.EnrollResponse{}, ErrComputerExists
+	}
+	if err != nil {
+		return agentproto.EnrollResponse{}, fmt.Errorf("create computer account: %w", err)
+	}
+
+	devID, devSecret, devHash, err := newSecret(agentproto.DevicePrefix)
+	if err != nil {
+		_ = dir.DeleteComputer(ctx, name)
+		return agentproto.EnrollResponse{}, err
+	}
+	facts := req.Facts
+	facts.Hostname = name
+	factsJSON, err := json.Marshal(facts)
+	if err != nil {
+		_ = dir.DeleteComputer(ctx, name)
+		return agentproto.EnrollResponse{}, fmt.Errorf("encode facts: %w", err)
+	}
+	dom, err := s.domain(ctx)
+	if err != nil {
+		_ = dir.DeleteComputer(ctx, name)
+		return agentproto.EnrollResponse{}, err
+	}
+	dnsName := name + "." + dom.Name
+	ctx = audit.WithActor(ctx, audit.Actor{Name: "agent " + name, IP: ip, RequestID: audit.ActorFrom(ctx).RequestID})
+	var pol agentproto.Policy
+	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE device_tokens SET uses_left = uses_left - 1, used = used + 1
+WHERE id = $1 AND uses_left > 0 AND expires_at > now()`, t.ID)
+		if err != nil {
+			return fmt.Errorf("use device token: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrInvalidToken
+		}
+		d, err := scanDevice(tx.QueryRow(ctx, `
+INSERT INTO devices (id, name, dns_host_name, computer_dn, secret_hash, token_id, facts, last_seen_at, last_seen_ip)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8) RETURNING `+deviceCols,
+			devID, name, dnsName, c.DN, devHash, t.ID, factsJSON, ip))
+		if isUnique(err) {
+			return ErrDeviceExists
+		}
+		if err != nil {
+			return fmt.Errorf("create device: %w", err)
+		}
+		in, err := s.policyInputsWith(ctx, tx, dom)
+		if err != nil {
+			return err
+		}
+		pol = in.policy(d.ID)
+		return s.record(ctx, tx, audit.Entry{Action: "device.enroll", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name,
+			After: d.AuditView(), Details: map[string]any{"token": t.Name, "token_id": t.ID}})
+	})
+	if err != nil {
+		_ = dir.DeleteComputer(ctx, name)
+		return agentproto.EnrollResponse{}, err //nolint:wrapcheck // wrapped inside.
+	}
+	return agentproto.EnrollResponse{
+		DeviceID: devID, Secret: devSecret, ComputerName: strings.ToUpper(name), OneTimePassword: otp, Policy: pol,
+	}, nil
+}
+
+// Authenticate returns the device a secret belongs to.
+func (s *Service) Authenticate(ctx context.Context, token string) (Device, error) {
+	id, secret, ok := parseToken(agentproto.DevicePrefix, token)
+	if !ok {
+		return Device{}, ErrInvalidToken
+	}
+	var hash []byte
+	d, err := scanDevice(s.pool.QueryRow(ctx, `SELECT `+deviceCols+`, secret_hash FROM devices WHERE id = $1`, id), &hash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		hashSecret(secret)
+		return Device{}, ErrInvalidToken
+	}
+	if err != nil {
+		return Device{}, fmt.Errorf("read device: %w", err)
+	}
+	if subtle.ConstantTimeCompare(hashSecret(secret), hash) != 1 {
+		return Device{}, ErrInvalidToken
+	}
+	return d, nil
+}
+
+// Sync records what a device reports and returns its policy.
+func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest, ip string) (agentproto.Policy, error) {
+	facts := req.Facts
+	facts.Hostname = d.Name
+	factsJSON, err := json.Marshal(facts)
+	if err != nil {
+		return agentproto.Policy{}, fmt.Errorf("encode facts: %w", err)
+	}
+	msg := strings.ToValidUTF8(req.Error, "?")
+	if len(msg) > maxErrorLen {
+		msg = msg[:maxErrorLen]
+	}
+	rev := req.AppliedRevision
+	if len(rev) > 64 {
+		rev = rev[:64]
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE devices SET facts = $2, last_seen_at = now(), last_seen_ip = $3,
+applied_revision = $4, last_error = $5 WHERE id = $1`, d.ID, factsJSON, ip, rev, msg); err != nil {
+		return agentproto.Policy{}, fmt.Errorf("update device: %w", err)
+	}
+	in, err := s.policyInputs(ctx, s.pool)
+	if err != nil {
+		return agentproto.Policy{}, err
+	}
+	return in.policy(d.ID), nil
+}
+
+// ------------------------------------------------------------ settings
+
+// Settings apply to every server.
+type Settings struct {
+	// ShortNames: accounts are known by their name alone on servers.
+	ShortNames bool `json:"short_names"`
+}
+
+// Settings returns the server settings.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	return readSettings(ctx, s.pool)
+}
+
+func readSettings(ctx context.Context, q db.Querier) (Settings, error) {
+	var st Settings
+	if err := q.QueryRow(ctx, `SELECT short_names FROM device_settings`).Scan(&st.ShortNames); err != nil {
+		return st, fmt.Errorf("read device settings: %w", err)
+	}
+	return st, nil
+}
+
+// UpdateSettings changes the server settings.
+func (s *Service) UpdateSettings(ctx context.Context, in Settings) (Settings, error) {
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		before, err := readSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE device_settings SET short_names = $1, updated_at = now()`, in.ShortNames); err != nil {
+			return fmt.Errorf("update device settings: %w", err)
+		}
+		return s.record(ctx, tx, audit.Entry{Action: "device_settings.update", TargetType: TargetSettings, TargetName: "servers", Before: before, After: in})
+	})
+	if err != nil {
+		return Settings{}, err //nolint:wrapcheck // wrapped inside.
+	}
+	return in, nil
+}
+
+// ------------------------------------------------------------ policy
+
+type ruleRow struct {
+	groups     []string
+	allHosts   bool
+	hosts      []string
+	noPassword bool
+}
+
+type policyInputs struct {
+	domain   agentproto.Domain
+	settings Settings
+	hbac     []ruleRow
+	sudo     []ruleRow
+}
+
+func (s *Service) policyInputs(ctx context.Context, q db.Querier) (policyInputs, error) {
+	dom, err := s.domain(ctx)
+	if err != nil {
+		return policyInputs{}, err
+	}
+	return s.policyInputsWith(ctx, q, dom)
+}
+
+func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentproto.Domain) (policyInputs, error) {
+	in := policyInputs{domain: dom}
+	var err error
+	if in.settings, err = readSettings(ctx, q); err != nil {
+		return in, err
+	}
+	load := func(query string) ([]ruleRow, error) {
+		rows, err := q.Query(ctx, query)
+		if err != nil {
+			return nil, fmt.Errorf("load rules: %w", err)
+		}
+		out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ruleRow, error) {
+			var rr ruleRow
+			err := r.Scan(&rr.groups, &rr.allHosts, &rr.hosts, &rr.noPassword)
+			return rr, err //nolint:wrapcheck // wrapped below.
+		})
+		if err != nil {
+			return nil, fmt.Errorf("load rules: %w", err)
+		}
+		return out, nil
+	}
+	if in.hbac, err = load(`SELECT groups, all_hosts, hosts, false FROM hbac_rules WHERE enabled`); err != nil {
+		return in, err
+	}
+	if in.sudo, err = load(`SELECT groups, all_hosts, hosts, no_password FROM sudo_rules WHERE enabled`); err != nil {
+		return in, err
+	}
+	return in, nil
+}
+
+// policy computes the policy of one device. Group names are lower case:
+// SSSD reports AD names in lower case.
+func (in policyInputs) policy(deviceID string) agentproto.Policy {
+	applies := func(r ruleRow) bool { return r.allHosts || slices.Contains(r.hosts, deviceID) }
+	login := []string{}
+	for _, r := range in.hbac {
+		if applies(r) {
+			for _, g := range r.groups {
+				login = append(login, strings.ToLower(g))
+			}
+		}
+	}
+	slices.Sort(login)
+	login = slices.Compact(login)
+	nopw := map[string]bool{}
+	for _, r := range in.sudo {
+		if applies(r) {
+			for _, g := range r.groups {
+				g = strings.ToLower(g)
+				nopw[g] = nopw[g] || r.noPassword
+			}
+		}
+	}
+	sudo := []agentproto.SudoGrant{}
+	for g, np := range nopw {
+		sudo = append(sudo, agentproto.SudoGrant{Group: g, NoPassword: np})
+	}
+	slices.SortFunc(sudo, func(a, b agentproto.SudoGrant) int { return strings.Compare(a.Group, b.Group) })
+	dom := in.domain
+	if dom.Controllers == nil {
+		dom.Controllers = []agentproto.Controller{}
+	}
+	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo}
+	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
+	sum := sha256.Sum256(b)
+	p.Revision = hex.EncodeToString(sum[:8])
+	return p
+}
+
+// Directory opens the directory connector (for tests and tools).
+func (s *Service) Directory(ctx context.Context) (Directory, error) { return s.connect(ctx) }

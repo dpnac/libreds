@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/db"
@@ -1116,4 +1117,34 @@ func (s *Service) connector(ctx context.Context, user, password string) (*samba.
 		return nil, fmt.Errorf("directory connector: %w", err)
 	}
 	return d, nil
+}
+
+// AgentDomain describes the domain to libreds-agent: its names and the
+// active controllers, primary first.
+func (s *Service) AgentDomain(ctx context.Context) (agentproto.Domain, error) {
+	o, err := org.Get(ctx, s.pool)
+	if err != nil {
+		return agentproto.Domain{}, fmt.Errorf("load organization: %w", err)
+	}
+	if o.ADDomain == "" {
+		return agentproto.Domain{}, ErrNotReady
+	}
+	rows, err := s.pool.Query(ctx, `SELECT hostname, host(address) FROM domain_controllers
+WHERE status = 'active' ORDER BY role <> 'primary', hostname`)
+	if err != nil {
+		return agentproto.Domain{}, fmt.Errorf("list domain controllers: %w", err)
+	}
+	cs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (agentproto.Controller, error) {
+		var c agentproto.Controller
+		err := r.Scan(&c.Hostname, &c.Address)
+		c.Hostname += "." + o.ADDomain
+		return c, err //nolint:wrapcheck // wrapped below.
+	})
+	if err != nil {
+		return agentproto.Domain{}, fmt.Errorf("list domain controllers: %w", err)
+	}
+	if len(cs) == 0 {
+		return agentproto.Domain{}, ErrNotReady
+	}
+	return agentproto.Domain{Name: o.ADDomain, Realm: o.Realm, NetBIOS: o.NetBIOSName, Controllers: cs}, nil
 }

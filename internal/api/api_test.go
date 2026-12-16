@@ -20,6 +20,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/org"
@@ -79,6 +80,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
+		Devices: devices.New(pool, func(ctx context.Context) (devices.Directory, error) { return dcSvc.Directory(ctx) }, dcSvc.AgentDomain),
 	})
 	if err != nil {
 		t.Fatal(err)

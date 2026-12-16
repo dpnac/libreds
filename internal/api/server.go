@@ -27,6 +27,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
@@ -63,6 +64,8 @@ type Options struct {
 	// AppPasswords stores application passwords and the servers allowed
 	// to check them.
 	AppPasswords *apppass.Store
+	// Devices manages the servers joined by libreds-agent and their rules.
+	Devices *devices.Service
 }
 
 // Server is the HTTP API.
@@ -83,6 +86,7 @@ type Server struct {
 	origins  map[string]bool
 	authRate *limiter
 	apppass  *apppass.Store
+	devices  *devices.Service
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -102,6 +106,7 @@ func New(o Options) (*Server, error) {
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
+		devices:  o.Devices,
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -157,6 +162,7 @@ const (
 	full                     // a fully signed-in session, plus route.perm if set
 	controller               // a libreds-dc companion (bearer secret)
 	authClient               // a server checking credentials (bearer token)
+	device                   // a libreds-agent (bearer secret)
 )
 
 type route struct {
@@ -268,6 +274,24 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/auth-clients/{id}", access: full, perm: rbac.SettingsWrite, handler: s.deleteAuthClient},
 		{method: "POST", path: "/auth/check", access: authClient, handler: s.checkCredentials},
 
+		{method: "GET", path: "/devices", access: full, perm: rbac.DevicesRead, handler: s.listDevices},
+		{method: "DELETE", path: "/devices/{id}", access: full, perm: rbac.DevicesWrite, handler: s.deleteDevice},
+		{method: "GET", path: "/devices/tokens", access: full, perm: rbac.DevicesRead, handler: s.listDeviceTokens},
+		{method: "POST", path: "/devices/tokens", access: full, perm: rbac.DevicesWrite, handler: s.createDeviceToken},
+		{method: "DELETE", path: "/devices/tokens/{id}", access: full, perm: rbac.DevicesWrite, handler: s.deleteDeviceToken},
+		{method: "GET", path: "/devices/settings", access: full, perm: rbac.DevicesRead, handler: s.deviceSettings},
+		{method: "PUT", path: "/devices/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateDeviceSettings},
+		{method: "GET", path: "/policies/hbac", access: full, perm: rbac.DevicesRead, handler: s.listRules},
+		{method: "POST", path: "/policies/hbac", access: full, perm: rbac.PoliciesWrite, handler: s.createRule},
+		{method: "PUT", path: "/policies/hbac/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateRule},
+		{method: "DELETE", path: "/policies/hbac/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRule},
+		{method: "GET", path: "/policies/sudo", access: full, perm: rbac.DevicesRead, handler: s.listRules},
+		{method: "POST", path: "/policies/sudo", access: full, perm: rbac.PoliciesWrite, handler: s.createRule},
+		{method: "PUT", path: "/policies/sudo/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateRule},
+		{method: "DELETE", path: "/policies/sudo/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRule},
+		{method: "POST", path: "/agent/enroll", access: public, limited: true, handler: s.agentEnroll},
+		{method: "POST", path: "/agent/sync", access: device, handler: s.agentSync},
+
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},
 		{method: "POST", path: "/admins/{id}/reset-mfa", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminMFA},
@@ -316,6 +340,13 @@ func (s *Server) wrap(rt route) http.Handler {
 			ctx = cctx
 		case authClient:
 			cctx, err := s.authenticateAuthClient(r)
+			if err != nil {
+				writeError(w, r, s.log, err)
+				return
+			}
+			ctx = cctx
+		case device:
+			cctx, err := s.authenticateDevice(r)
 			if err != nil {
 				writeError(w, r, s.log, err)
 				return
