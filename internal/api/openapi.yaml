@@ -58,6 +58,21 @@ tags:
       groups may open a session (HBAC) and which may use sudo, with or
       without their password. A server no access rule applies to accepts
       no directory account.
+  - name: sso
+    description: |
+      Single sign-on: LibreDS runs Ory Hydra (OpenID Connect / OAuth 2.0) next to the console and
+      serves its public endpoints (/.well-known/openid-configuration, /oauth2/*, /userinfo) at the
+      issuer address. Applications (authorization code, PKCE for browser applications) and service
+      accounts (client credentials) are declared here and reconciled into Hydra. A service account's
+      access token is accepted by this API as a bearer token: its scopes are LibreDS permissions.
+  - name: sign-in
+    description: |
+      Sign-in of directory users (SSO applications and Mon espace), with the `libreds_sso` cookie.
+      Stages: `mfa` (second factor expected), `enroll` (a second factor must be set up), `password`
+      (the password must be changed), `full`. The sign-in pages answer Hydra's login, consent and
+      logout requests through these endpoints.
+  - name: account
+    description: Mon espace, the self-service space of a signed-in directory user.
   - name: agent
     description: >
       Endpoints called by libreds-agent. It enrolls once with a token, then
@@ -2549,6 +2564,640 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /sso/settings:
+    get:
+      tags: [sso]
+      operationId: getSsoSettings
+      summary: SSO settings and the state of Hydra
+      x-permission: sso.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [sso]
+      operationId: updateSsoSettings
+      summary: Change the SSO settings (Hydra restarts if needed)
+      description: Enabling requires an https issuer without path; secrets are generated at the first activation.
+      x-permission: sso.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                issuer: { type: string, example: "https://sso.example.test" }
+                require_mfa: { type: boolean }
+                session_hours: { type: integer, minimum: 1, maximum: 720 }
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sso/clients:
+    get:
+      tags: [sso]
+      operationId: listSsoClients
+      summary: Applications and service accounts
+      x-permission: sso.read
+      responses:
+        "200":
+          description: Clients
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients: { type: array, items: { $ref: "#/components/schemas/SSOClient" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sso]
+      operationId: createSsoClient
+      summary: Declare an application or a service account
+      description: |
+        The client id is derived from the name (`svc-` prefix for service accounts). The secret
+        (web applications and service accounts) is returned once; Hydra keeps only its hash.
+        503 sso_unavailable while Hydra is not running.
+      x-permission: sso.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSOClientInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  client: { $ref: "#/components/schemas/SSOClient" }
+                  secret: { type: string, description: Shown once; empty for browser applications }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /sso/clients/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [sso]
+      operationId: getSsoClient
+      summary: One application or service account
+      x-permission: sso.read
+      responses:
+        "200":
+          description: Client
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOClient" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [sso]
+      operationId: updateSsoClient
+      summary: Change an application (disabling revokes its tokens)
+      x-permission: sso.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSOClientInput" }
+      responses:
+        "200":
+          description: Client
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOClient" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sso]
+      operationId: deleteSsoClient
+      summary: Remove an application or revoke a service account (its tokens stop working)
+      x-permission: sso.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /sso/clients/{id}/secret:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [sso]
+      operationId: rotateSsoClientSecret
+      summary: Generate a new secret (shown once); the former one and its tokens stop working
+      x-permission: sso.write
+      responses:
+        "200":
+          description: New secret
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /users/{id}/sso:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    get:
+      tags: [sso]
+      operationId: getUserSso
+      summary: A user's second factor and sign-in sessions
+      x-permission: users.read
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mfa: { $ref: "#/components/schemas/UserMFA" }
+                  sessions: { type: array, items: { $ref: "#/components/schemas/UserSession" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /users/{id}/sso/sessions:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    delete:
+      tags: [sso]
+      operationId: revokeUserSessions
+      summary: End every sign-in session of a user and revoke the applications' tokens
+      x-permission: users.password
+      responses:
+        "200":
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /users/{id}/sso/mfa:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    delete:
+      tags: [sso]
+      operationId: resetUserMfa
+      summary: Remove a user's second factor (set up again at the next sign-in)
+      x-permission: users.mfa
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /sign-in:
+    get:
+      tags: [sign-in]
+      operationId: signInStatus
+      summary: Whether the SSO is enabled, and the organisation (sign-in page)
+      security: []
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  organization: { type: string }
+                  domain: { type: string }
+    post:
+      tags: [sign-in]
+      operationId: signIn
+      summary: Sign in with the directory password
+      description: |
+        Sets the `libreds_sso` cookie and returns the next stage. 401 invalid_credentials for an
+        unknown account or a wrong password; 403 account_disabled only with the right password;
+        429 after repeated failures per account and address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, description: Login, UPN or e-mail address }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in (possibly at an intermediate stage)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sign-in/session:
+    get:
+      tags: [sign-in]
+      operationId: signInSession
+      summary: Current sign-in session
+      security: [{ userSession: [] }]
+      x-user-stages: [mfa, enroll, password, full]
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stage: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  login: { type: string }
+                  display_name: { type: string }
+                  given_name: { type: string }
+                  family_name: { type: string }
+                  must_change_password: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+  /sign-in/sign-out:
+    post:
+      tags: [sign-in]
+      operationId: signOut
+      summary: End the sign-in session of this browser
+      security: [{ userSession: [] }]
+      x-user-stages: [mfa, enroll, password, full]
+      responses:
+        "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Error" }
+  /sign-in/mfa:
+    post:
+      tags: [sign-in]
+      operationId: signInMfa
+      summary: Give the second factor (TOTP code or recovery code)
+      security: [{ userSession: [] }]
+      x-user-stages: [mfa]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Next stage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /sign-in/totp:
+    post:
+      tags: [sign-in]
+      operationId: signInBeginTotp
+      summary: Start setting up an authenticator app
+      security: [{ userSession: [] }]
+      x-user-stages: [enroll, full]
+      responses:
+        "200":
+          description: Secret (shown once) and otpauth URI
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  uri: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /sign-in/totp/confirm:
+    post:
+      tags: [sign-in]
+      operationId: signInConfirmTotp
+      summary: Confirm the authenticator app with a code
+      description: Recovery codes are returned (once) when the user had none.
+      security: [{ userSession: [] }]
+      x-user-stages: [enroll, full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Confirmed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stage: { type: string }
+                  expires_at: { type: string, format: date-time }
+                  recovery_codes: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /sign-in/password:
+    post:
+      tags: [sign-in]
+      operationId: signInChangePassword
+      summary: Change the directory password (applied by the domain controllers)
+      description: |
+        422 invalid_current_password, or password_policy when the domain refuses the new password.
+        From Mon espace, the user's other sessions are closed.
+      security: [{ userSession: [] }]
+      x-user-stages: [password, full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password }
+      responses:
+        "200":
+          description: Changed; next stage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sign-in/login:
+    get:
+      tags: [sign-in]
+      operationId: signInLoginRequest
+      summary: The application an OpenID Connect sign-in is for
+      security: []
+      parameters:
+        - { name: login_challenge, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Application
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app: { $ref: "#/components/schemas/SSOApp" }
+        "410": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sign-in]
+      operationId: signInAcceptLogin
+      summary: Answer an application's login request with the signed-in session
+      description: 403 app_not_allowed when the user is not in the application's groups.
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Challenge" }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /sign-in/consent:
+    post:
+      tags: [sign-in]
+      operationId: signInConsent
+      summary: Answer an application's consent request (claims of the user)
+      description: Applications are declared by administrators, so users are not asked to consent.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Challenge" }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /sign-in/logout:
+    post:
+      tags: [sign-in]
+      operationId: signInLogout
+      summary: Answer an application's logout request (ends the session of this browser)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Challenge" }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        "410": { $ref: "#/components/responses/Error" }
+
+  /account:
+    get:
+      tags: [account]
+      operationId: getAccount
+      summary: Profile, groups (nested included) and second factor of the signed-in user
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema: { type: object }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/apps:
+    get:
+      tags: [account]
+      operationId: getAccountApps
+      summary: Applications the user may open
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Applications
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  apps:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        url: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/sessions:
+    get:
+      tags: [account]
+      operationId: getAccountSessions
+      summary: Open sessions of the user
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sessions: { type: array, items: { $ref: "#/components/schemas/UserSession" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [account]
+      operationId: revokeAccountSession
+      summary: End one of the user's sessions
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "204": { description: Ended }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /account/sessions/revoke-others:
+    post:
+      tags: [account]
+      operationId: revokeOtherAccountSessions
+      summary: End every other session of the user
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Ended
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/recovery-codes:
+    post:
+      tags: [account]
+      operationId: regenerateAccountRecoveryCodes
+      summary: Replace the recovery codes (shown once)
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: New codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recovery_codes: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /account/app-passwords:
+    get:
+      tags: [account]
+      operationId: listAccountAppPasswords
+      summary: The user's application passwords
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Passwords (never the secrets)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app_passwords: { type: array, items: { $ref: "#/components/schemas/AppPassword" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [account]
+      operationId: createAccountAppPassword
+      summary: Create an application password (shown once)
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, usages]
+              properties:
+                name: { type: string, maxLength: 64 }
+                usages: { type: array, items: { type: string, enum: [imap, smtp, pop3, dav] } }
+                allowed_networks: { type: array, items: { type: string } }
+                expires_in_days: { type: integer, minimum: 0, maximum: 730 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app_password: { $ref: "#/components/schemas/AppPassword" }
+                  password: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /account/app-passwords/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    delete:
+      tags: [account]
+      operationId: revokeAccountAppPassword
+      summary: Revoke one of the user's application passwords
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "204": { description: Revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -2567,6 +3216,20 @@ components:
       type: http
       scheme: bearer
       description: Device secret (lds_dev_…) returned by /agent/enroll.
+    userSession:
+      type: apiKey
+      in: cookie
+      name: libreds_sso
+      description: Sign-in session of a directory user (POST /sign-in).
+    serviceAccount:
+      type: oauth2
+      description: |
+        Access token of an SSO service account (client credentials at the issuer's /oauth2/token).
+        Its scopes are LibreDS permissions; routes without x-permission refuse it.
+      flows:
+        clientCredentials:
+          tokenUrl: /oauth2/token
+          scopes: {}
 
   parameters:
     ControllerID:
@@ -2598,6 +3261,89 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    SSOSettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        issuer: { type: string }
+        require_mfa: { type: boolean }
+        session_hours: { type: integer }
+        updated_at: { type: string, format: date-time }
+        installed: { type: boolean, description: The libreds-hydra package is installed }
+        running: { type: boolean, description: Hydra answers }
+    SSOClient:
+      type: object
+      properties:
+        id: { type: string, description: OAuth 2.0 client_id }
+        name: { type: string }
+        kind: { type: string, enum: [web, spa, service] }
+        redirect_uris: { type: array, items: { type: string } }
+        post_logout_uris: { type: array, items: { type: string } }
+        backchannel_logout_uri: { type: string }
+        home_url: { type: string }
+        allowed_groups: { type: array, items: { type: string, format: uuid }, description: Empty means every user }
+        scopes: { type: array, items: { type: string }, description: Service accounts, LibreDS permissions }
+        enabled: { type: boolean }
+        secret_hint: { type: string, description: Last characters of the secret }
+        secret_lost: { type: boolean, description: The client was created again in Hydra; generate a new secret }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        sync_error: { type: string }
+    SSOClientInput:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [web, spa, service], description: Creation only }
+        redirect_uris: { type: array, items: { type: string } }
+        post_logout_uris: { type: array, items: { type: string } }
+        backchannel_logout_uri: { type: string }
+        home_url: { type: string }
+        allowed_groups: { type: array, items: { type: string, format: uuid } }
+        scopes: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+    SSOApp:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+    UserStage:
+      type: object
+      properties:
+        stage: { type: string, enum: [mfa, enroll, password, full] }
+        expires_at: { type: string, format: date-time }
+    UserMFA:
+      type: object
+      properties:
+        totp: { type: boolean }
+        recovery_codes: { type: integer, description: Unused recovery codes }
+        enabled_at: { type: string, format: date-time }
+    UserSession:
+      type: object
+      properties:
+        id: { type: string }
+        user_id: { type: string, format: uuid }
+        login: { type: string }
+        stage: { type: string }
+        methods: { type: array, items: { type: string } }
+        apps: { type: array, items: { type: string } }
+        app_names: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        ip: { type: string }
+        user_agent: { type: string }
+        current: { type: boolean }
+    Challenge:
+      type: object
+      required: [challenge]
+      properties:
+        challenge: { type: string }
+    Redirect:
+      type: object
+      properties:
+        redirect_to: { type: string }
     AppPassword:
       type: object
       properties:
@@ -3234,3 +3980,4 @@ components:
 
 security:
   - session: []
+  - serviceAccount: []

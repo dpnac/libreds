@@ -29,6 +29,9 @@ CREATE TABLE sso_clients (
     redirect_uris          text[] NOT NULL DEFAULT '{}',
     post_logout_uris       text[] NOT NULL DEFAULT '{}',
     backchannel_logout_uri text NOT NULL DEFAULT '',
+    -- Address opened from "Mes applications"; empty: the origin of the
+    -- first redirect URI.
+    home_url               text NOT NULL DEFAULT '',
     -- Directory groups (objectGUID) whose members may sign in, nested
     -- groups included; empty: every user.
     allowed_groups         uuid[] NOT NULL DEFAULT '{}',
@@ -76,6 +79,7 @@ CREATE TABLE user_mfa (
     user_id        uuid PRIMARY KEY,
     user_login     text NOT NULL,
     totp_secret    bytea,                  -- sealed
+    totp_pending   bytea,                  -- sealed, being set up
     totp_enabled   boolean NOT NULL DEFAULT false,
     totp_last_step bigint NOT NULL DEFAULT 0,
     recovery_codes bytea[] NOT NULL DEFAULT '{}', -- SHA-256 of unused codes

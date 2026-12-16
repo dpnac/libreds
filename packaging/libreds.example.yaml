@@ -37,6 +37,11 @@ acme:
   # root must be trusted by the system.
   directory_url: ""
 
+sso:
+  # Single sign-on server (Ory Hydra, package libreds-hydra), run by libreds
+  # itself on the primary; it is enabled and configured in the console.
+  hydra_binary: /usr/lib/libreds-hydra/hydra
+
 database:
   # Local PostgreSQL through its Unix socket (peer authentication as the
   # "libreds" system user). The package creates the role and database.

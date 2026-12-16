@@ -27,6 +27,14 @@ type Config struct {
 	Auth     Auth     `yaml:"auth"`
 	Workers  Workers  `yaml:"workers"`
 	ACME     ACME     `yaml:"acme"`
+	SSO      SSO      `yaml:"sso"`
+}
+
+// SSO configures the single sign-on server (Ory Hydra), which libreds runs
+// itself; the other settings are made in the console.
+type SSO struct {
+	// HydraBinary is Hydra's executable (package libreds-hydra).
+	HydraBinary string `yaml:"hydra_binary"`
 }
 
 // ACME configures the authority of the public endpoints' certificates.
@@ -107,6 +115,7 @@ func Default() Config {
 			MaxConns: 10,
 		},
 		Log: Log{Level: "info", Format: "text"},
+		SSO: SSO{HydraBinary: "/usr/lib/libreds-hydra/hydra"},
 		Auth: Auth{
 			SessionTTL:        8 * time.Hour,
 			IdleTimeout:       30 * time.Minute,
