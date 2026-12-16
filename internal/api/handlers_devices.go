@@ -70,28 +70,43 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 		return deviceError(err)
 	}
 	// The value is returned once and never stored nor logged.
-	body := map[string]any{"token": t, "value": value, "url": s.cfg.HTTP.PublicURL}
+	base := s.baseURL(r)
+	body := map[string]any{"token": t, "value": value, "url": base}
 	if s.caSHA256 != "" {
 		body["ca_sha256"] = s.caSHA256
 	}
-	if addr := s.consoleDNS(r.Context()); addr != "" {
+	if addr := s.consoleDNS(r.Context(), base); addr != "" {
 		body["dns"] = addr
 	}
 	if sum, _, err := s.agentMSI.sum(); err == nil {
 		body["windows"] = map[string]string{
-			"msi_url": strings.TrimSuffix(s.cfg.HTTP.PublicURL, "/") + apiPrefix + "/agent/windows.msi", "msi_sha256": sum,
+			"msi_url": base + apiPrefix + "/agent/windows.msi", "msi_sha256": sum,
 		}
 	}
 	writeJSON(w, http.StatusCreated, body)
 	return nil
 }
 
+// baseURL is the console's URL for the commands given to computers:
+// http.public_url, or else the address the administrator reached the
+// console at (absolute URLs only: PowerShell and the agent need them).
+func (s *Server) baseURL(r *http.Request) string {
+	if s.cfg.HTTP.PublicURL != "" {
+		return strings.TrimSuffix(s.cfg.HTTP.PublicURL, "/")
+	}
+	scheme := "https"
+	if r.TLS == nil {
+		scheme = "http"
+	}
+	return scheme + "://" + r.Host
+}
+
 // consoleDNS returns the primary controller's address when the console's
 // public name is in the AD domain: only the controllers resolve it, and a
 // computer uses them as DNS servers only once joined, so the join commands
 // pass it to the agent (--dns).
-func (s *Server) consoleDNS(ctx context.Context) string {
-	u, err := url.Parse(s.cfg.HTTP.PublicURL)
+func (s *Server) consoleDNS(ctx context.Context, base string) string {
+	u, err := url.Parse(base)
 	if err != nil {
 		return ""
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -47,18 +48,27 @@ func TestDevicesAPI(t *testing.T) {
 	}
 	// A console named in the AD domain: the commands get a controller as DNS server.
 	publicURL := env.server.cfg.HTTP.PublicURL
+	if publicURL != "" {
+		t.Fatalf("public_url = %q", publicURL)
+	}
 	env.server.cfg.HTTP.PublicURL = "https://libreds." + strings.ToUpper(os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN"))
 	if tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Console dans le domaine"}); tr["dns"] != os.Getenv("LIBREDS_TEST_SAMBA_ADDRESS") {
 		t.Fatalf("token = %v", tr)
 	}
 	env.server.cfg.HTTP.PublicURL = publicURL
+	// Without public_url, the console opened at a name in the domain.
+	req := httptest.NewRequest(http.MethodPost, "https://libreds."+os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")+apiPrefix+"/devices/tokens", nil)
+	if base := env.server.baseURL(req); !strings.HasPrefix(base, "https://libreds.") || env.server.consoleDNS(context.Background(), base) != os.Getenv("LIBREDS_TEST_SAMBA_ADDRESS") {
+		t.Fatalf("base %q", base)
+	}
 	msi := []byte("MSI fictif")
 	if err := os.WriteFile(env.server.agentMSI.path, msi, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(msi)
 	tw := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Postes Windows"})["windows"].(map[string]any)
-	if tw["msi_sha256"] != hex.EncodeToString(sum[:]) || !strings.HasSuffix(tw["msi_url"].(string), "/api/v1/agent/windows.msi") {
+	// Without http.public_url: the address the console was reached at.
+	if tw["msi_sha256"] != hex.EncodeToString(sum[:]) || tw["msi_url"] != env.srv.URL+"/api/v1/agent/windows.msi" {
 		t.Fatalf("windows = %v", tw)
 	}
 	res, err := http.Get(env.srv.URL + apiPrefix + "/agent/windows.msi")
