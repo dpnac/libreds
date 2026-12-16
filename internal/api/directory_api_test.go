@@ -122,6 +122,17 @@ func TestDirectoryAPI(t *testing.T) {
 	if sec["type"] != "security" || sec["mail"] != nil && sec["mail"] != "" {
 		t.Fatalf("security group = %v", sec)
 	}
+	if sec["description"] != "Comptabilité" {
+		t.Fatalf("description not kept at creation: %v", sec)
+	}
+	for _, g := range admin.must(200, "GET", "/groups", nil)["groups"].([]any) {
+		if gm := g.(map[string]any); gm["id"] == sec["id"] && gm["description"] != "Comptabilité" {
+			t.Fatalf("listed group = %v", gm)
+		}
+	}
+	if g := admin.must(200, "PATCH", "/groups/"+sec["id"].(string), map[string]any{"description": "Comptabilité générale", "mail": ""}); g["description"] != "Comptabilité générale" {
+		t.Fatalf("patched group = %v", g)
+	}
 	dist := admin.must(201, "POST", "/groups", map[string]any{"name": "Test API Équipe Lyon", "type": "distribution"})
 	if dist["mail"] != "test-api-equipe-lyon@entreprise.fr" || dist["scope"] != "universal" {
 		t.Fatalf("distribution group = %v", dist)
