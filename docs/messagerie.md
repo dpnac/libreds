@@ -19,8 +19,9 @@ révocable à tout moment sans toucher au mot de passe de l'annuaire.
   d'authentification l'autorise (désactivé par défaut), et il est alors vérifié par Samba.
 - Le compte doit être actif et non expiré dans l'annuaire, et le mot de passe d'application doit
   appartenir à l'utilisateur qui se connecte (identifiant, UPN, adresse e-mail ou alias).
-- Les erreurs sur le mot de passe de l'annuaire sont limitées par compte et adresse, et par adresse :
-  quelqu'un ailleurs ne peut ni bloquer une personne, ni bloquer tout le serveur. Les mots de passe
+- Les erreurs sur le mot de passe de l'annuaire sont limitées par compte et adresse (5 erreurs, puis
+  une par minute) et par adresse (30 par minute) : quelqu'un ailleurs ne peut ni bloquer une personne,
+  ni bloquer tout le serveur. Les mots de passe
   d'application ne sont pas limités (impossibles à deviner) : des tentatives au hasard ne bloquent
   jamais une boîte.
 - Le départ en un clic et la suppression d'un compte révoquent ses mots de passe d'application ; la

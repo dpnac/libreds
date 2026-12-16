@@ -103,8 +103,12 @@ func New(o Options) (*Server, error) {
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
 
-		checkUserFail: newLimiter(6, 5),
-		checkAddrFail: newLimiter(120, 60),
+		// Directory password failures behind /auth/check: 5, then one a
+		// minute per account and address (Dovecot's own delay after a
+		// failure, up to 15 s, stays well below the former 6 a minute);
+		// 30 a minute per address against password spraying.
+		checkUserFail: newLimiter(1, 5),
+		checkAddrFail: newLimiter(30, 30),
 	}
 	for _, p := range o.Config.HTTP.TrustedProxies {
 		pfx, err := parsePrefix(p)
