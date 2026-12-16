@@ -18,17 +18,24 @@ import (
 // Paths locate the files the companion reads and writes. Tests point them
 // at a temporary directory.
 type Paths struct {
-	StateDir    string // /etc/libreds-dc
-	SambaConf   string // /etc/samba/smb.conf
-	SambaPriv   string // /var/lib/samba/private
-	Sysvol      string // /var/lib/samba/sysvol
-	Krb5Conf    string // /etc/krb5.conf
-	ResolvConf  string // /etc/resolv.conf
-	Hosts       string // /etc/hosts
-	ChronyConfD string // /etc/chrony/conf.d
-	NTPSignd    string // /var/lib/samba/ntp_signd
-	SystemdDir  string // /etc/systemd/system
-	CloudCfgD   string // /etc/cloud/cloud.cfg.d (used only if it exists)
+	StateDir   string // /etc/libreds-dc
+	SambaConf  string // /etc/samba/smb.conf
+	SambaPriv  string // /var/lib/samba/private
+	Sysvol     string // /var/lib/samba/sysvol
+	Krb5Conf   string // /etc/krb5.conf
+	ResolvConf string // /etc/resolv.conf
+	// With systemd-resolved: its upstream servers, and its drop-ins.
+	ResolvedUpstream string // /run/systemd/resolve/resolv.conf
+	ResolvedConfD    string // /etc/systemd/resolved.conf.d
+	Hosts            string // /etc/hosts
+	// Sessions of domain accounts on the controller (pam_winbind).
+	PamWinbindConf string // /etc/security/pam_winbind.conf
+	PamConfigs     string // /usr/share/pam-configs
+	PamSession     string // /etc/pam.d/common-session
+	ChronyConfD    string // /etc/chrony/conf.d
+	NTPSignd       string // /var/lib/samba/ntp_signd
+	SystemdDir     string // /etc/systemd/system
+	CloudCfgD      string // /etc/cloud/cloud.cfg.d (used only if it exists)
 	// ConsoleTLSDir receives the public certificates of the LibreDS console
 	// on this host (used only if the console's data directory exists).
 	ConsoleTLSDir string // /var/lib/libreds/tls/public
@@ -37,12 +44,20 @@ type Paths struct {
 // DefaultPaths are the Debian locations.
 func DefaultPaths() Paths {
 	return Paths{
-		StateDir:    "/etc/libreds-dc",
-		SambaConf:   "/etc/samba/smb.conf",
-		SambaPriv:   "/var/lib/samba/private",
-		Sysvol:      "/var/lib/samba/sysvol",
-		Krb5Conf:    "/etc/krb5.conf",
-		ResolvConf:  "/etc/resolv.conf",
+		StateDir:   "/etc/libreds-dc",
+		SambaConf:  "/etc/samba/smb.conf",
+		SambaPriv:  "/var/lib/samba/private",
+		Sysvol:     "/var/lib/samba/sysvol",
+		Krb5Conf:   "/etc/krb5.conf",
+		ResolvConf: "/etc/resolv.conf",
+
+		ResolvedUpstream: "/run/systemd/resolve/resolv.conf",
+		ResolvedConfD:    "/etc/systemd/resolved.conf.d",
+
+		PamWinbindConf: "/etc/security/pam_winbind.conf",
+		PamConfigs:     "/usr/share/pam-configs",
+		PamSession:     "/etc/pam.d/common-session",
+
 		Hosts:       "/etc/hosts",
 		ChronyConfD: "/etc/chrony/conf.d",
 		NTPSignd:    "/var/lib/samba/ntp_signd",

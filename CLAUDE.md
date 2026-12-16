@@ -140,6 +140,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `Before`/`After` (utiliser `AuditView()`).
 - Console : SvelteKit 3 (config dans `vite.config.ts`, imports `#lib/...` avec extension `.ts`),
   textes en français dans `web/src/lib/i18n.ts`, codes d'erreur API traduits côté console.
+- Compagnon des contrôleurs (`internal/dcagent`) : la tâche `bind_address` répare aussi les contrôleurs
+  déjà installés (adresse de Samba, `dns forwarder`, systemd-resolved, sessions Domain Admins). Pour une
+  nouvelle réparation : migration `UPDATE domain_controllers SET samba_bound = false` **et**
+  `dcproto.BindRevision` augmenté (la console attend un compagnon qui l'annonce).
 - Commandes CLI de maintenance lancées en root : elles se relancent sous l'utilisateur `libreds`.
 - Mots de passe d'application (`internal/apppass`, migration `0012`) : format `lds_app_<id 8>_<secret 24>`,
   jetons des clients d'authentification `lds_svc_…`, empreinte SHA-256 seulement. Un mot de passe `lds_app_`

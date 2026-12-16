@@ -38,7 +38,11 @@
 
 	// This machine, to prefill the controller.
 	let host = $state<{ hostname: string; addresses: string[] }>({ hostname: '', addresses: [] });
+	// The address this wizard is served from: the console's until public
+	// endpoints are declared (Paramètres › Points d'entrée).
+	let consoleURL = $state('');
 	onMount(async () => {
+		consoleURL = location.origin;
 		try {
 			const r = await api<{ required: boolean; host?: { hostname: string; addresses: string[] } }>('GET', '/setup');
 			if (r.host) {
@@ -466,7 +470,7 @@
 			<div class="derived">
 				<div><div class="k">Royaume Kerberos</div><div class="v">{domain ? realm(domain) : '—'}</div></div>
 				<div><div class="k">Nom NetBIOS</div><div class="v">{netbiosName(domain) || '—'}</div></div>
-				<div><div class="k">URL de la console</div><div class="v">https://libreds.{domain || '…'}</div></div>
+				<div><div class="k">Console (adresse actuelle)</div><div class="v">{consoleURL || '—'}</div></div>
 			</div>
 		{:else if step === 3}
 			<div>

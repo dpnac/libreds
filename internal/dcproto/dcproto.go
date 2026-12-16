@@ -58,6 +58,12 @@ type EnrollRequest struct {
 	Facts    Facts  `json:"facts"`
 }
 
+// BindRevision numbers the repairs of the bind job: raised with a
+// migration resetting samba_bound, so that the console waits for an
+// upgraded companion instead of marking the controller bound after an
+// older one ran the job.
+const BindRevision = 1
+
 // Facts describe the controller host.
 type Facts struct {
 	OS           string   `json:"os"`
@@ -66,6 +72,9 @@ type Facts struct {
 	SambaVersion string   `json:"samba_version"`
 	Addresses    []string `json:"addresses"`
 	Companion    string   `json:"companion_version"`
+	// BindRevision is the version of the bind job this companion runs
+	// (BindRevision of its dcproto).
+	BindRevision int `json:"bind_revision,omitempty"`
 	// Provisioned is the realm of an existing Samba AD configuration,
 	// if any.
 	Provisioned string `json:"provisioned,omitempty"`
