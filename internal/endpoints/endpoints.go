@@ -1,7 +1,9 @@
-// Package endpoints manages the console's public endpoints: host names
-// served with a certificate from an ACME authority (Let's Encrypt by
-// default), validated over DNS-01 through the DNS provider's API so that
-// several servers can share one name without opening port 80.
+// Package endpoints manages the console's endpoints: host names served
+// with a certificate from an ACME authority (Let's Encrypt by default),
+// validated over DNS-01 through the DNS provider's API so that several
+// servers can share one name without opening port 80; or, for internal
+// names, a certificate of the internal CA (trusted by the enrolled
+// computers) or a self-signed one.
 //
 // The primary issues and renews the certificates; the set is then pushed
 // to every controller's companion, which installs it for the console on
@@ -57,6 +59,16 @@ const (
 	StatusFailed  = "failed"
 )
 
+// Certificate issuers of an endpoint.
+const (
+	IssuerACME     = "acme"     // ACME authority (Let's Encrypt), DNS-01
+	IssuerInternal = "internal" // the console's internal CA
+	IssuerSelf     = "self"     // self-signed
+)
+
+// Issuers are the accepted issuers.
+var Issuers = []string{IssuerACME, IssuerInternal, IssuerSelf}
+
 // Services an endpoint can be declared for. They are all served by the
 // console's HTTPS listener; the service is informative.
 var Services = []string{"console", "enroll", "api", "custom"}
@@ -71,6 +83,8 @@ var (
 	ErrNotConfigured    = errors.New("the ACME account and a DNS provider must be configured")
 	ErrInvalidEmail     = errors.New("invalid account e-mail address")
 	ErrProviderNotFound = errors.New("DNS provider not found")
+	ErrInvalidIssuer    = errors.New("unknown certificate issuer")
+	ErrNoInternalCA     = errors.New("no internal CA: the console does not use automatic TLS")
 )
 
 // Settings are the ACME account settings (no secret).
@@ -95,6 +109,7 @@ type Endpoint struct {
 	ID        string     `json:"id"`
 	Hostname  string     `json:"hostname"`
 	Service   string     `json:"service"`
+	Issuer    string     `json:"issuer"`
 	Status    string     `json:"status"`
 	LastError string     `json:"last_error,omitempty"`
 	Staging   bool       `json:"staging"`
@@ -109,7 +124,7 @@ type Endpoint struct {
 // AuditView is the endpoint as recorded in audit (never the key).
 func (e Endpoint) AuditView() map[string]any {
 	return map[string]any{
-		"hostname": e.Hostname, "service": e.Service, "status": e.Status,
+		"hostname": e.Hostname, "service": e.Service, "issuer": e.Issuer, "status": e.Status,
 		"staging": e.Staging, "not_after": e.NotAfter,
 	}
 }
@@ -129,6 +144,9 @@ type Service struct {
 	// LocalDir, when set, receives the certificates for this console
 	// (the primary's; the companions fill the others').
 	LocalDir string
+	// InternalCA signs a certificate for a name with the console's
+	// internal CA (automatic TLS on the primary); nil without one.
+	InternalCA func(hostname string) (certPEM, keyPEM string, notAfter time.Time, err error)
 
 	// Build returns the provider of a kind with its settings (tests).
 	Build func(kind string, values map[string]string) (Provider, error)
@@ -238,11 +256,11 @@ SELECT (SELECT email <> '' FROM acme_settings) AND EXISTS (SELECT 1 FROM dns_pro
 	return nil
 }
 
-const endpointColumns = `id, hostname, service, status, last_error, staging, issued_at, not_after, created_at, updated_at, cert_pem`
+const endpointColumns = `id, hostname, service, issuer, status, last_error, staging, issued_at, not_after, created_at, updated_at, cert_pem`
 
 func scanEndpoint(r pgx.Row) (Endpoint, error) {
 	var e Endpoint
-	err := r.Scan(&e.ID, &e.Hostname, &e.Service, &e.Status, &e.LastError, &e.Staging, &e.IssuedAt, &e.NotAfter,
+	err := r.Scan(&e.ID, &e.Hostname, &e.Service, &e.Issuer, &e.Status, &e.LastError, &e.Staging, &e.IssuedAt, &e.NotAfter,
 		&e.CreatedAt, &e.UpdatedAt, &e.certPEM)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return e, ErrNotFound
@@ -316,10 +334,33 @@ func CheckHostname(hostname, adDomain string) (string, error) {
 	return h, nil
 }
 
-// Create adds an endpoint and queues its certificate.
-func (s *Service) Create(ctx context.Context, hostname, service string) (Endpoint, error) {
+// InternalCAAvailable tells whether internal CA certificates can be issued.
+func (s *Service) InternalCAAvailable() bool { return s.InternalCA != nil }
+
+// ready checks that an issuer can issue now.
+func (s *Service) ready(ctx context.Context, q db.Querier, issuer string) error {
+	switch issuer {
+	case IssuerACME:
+		return s.configured(ctx, q)
+	case IssuerInternal:
+		if s.InternalCA == nil {
+			return ErrNoInternalCA
+		}
+	}
+	return nil
+}
+
+// Create adds an endpoint and queues its certificate. issuer is one of
+// Issuers (empty: ACME).
+func (s *Service) Create(ctx context.Context, hostname, service, issuer string) (Endpoint, error) {
 	if !slices.Contains(Services, service) {
 		return Endpoint{}, ErrInvalidService
+	}
+	if issuer == "" {
+		issuer = IssuerACME
+	}
+	if !slices.Contains(Issuers, issuer) {
+		return Endpoint{}, ErrInvalidIssuer
 	}
 	var out Endpoint
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -328,16 +369,19 @@ func (s *Service) Create(ctx context.Context, hostname, service string) (Endpoin
 			return err //nolint:wrapcheck // wrapped by org.
 		}
 		h, err := CheckHostname(hostname, o.ADDomain)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrInternalName) && issuer != IssuerACME:
+			// Internal names are what the internal CA is for.
+		case err != nil:
 			return err
 		}
-		if err := s.configured(ctx, tx); err != nil {
+		if err := s.ready(ctx, tx, issuer); err != nil {
 			return err
 		}
 		var id string
 		err = tx.QueryRow(ctx, `
-INSERT INTO endpoints (hostname, service) VALUES ($1, $2) ON CONFLICT (hostname) DO NOTHING RETURNING id`,
-			h, service).Scan(&id)
+INSERT INTO endpoints (hostname, service, issuer) VALUES ($1, $2, $3) ON CONFLICT (hostname) DO NOTHING RETURNING id`,
+			h, service, issuer).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrExists
 		}
@@ -373,7 +417,7 @@ func (s *Service) Renew(ctx context.Context, id string) (Endpoint, error) {
 		if err != nil {
 			return err
 		}
-		if err := s.configured(ctx, tx); err != nil {
+		if err := s.ready(ctx, tx, e.Issuer); err != nil {
 			return err
 		}
 		out = e
@@ -483,18 +527,22 @@ func (s *Service) syncLocal(ctx context.Context) {
 // RenewDue queues the certificates that are missing or due for renewal,
 // except those that failed recently.
 func (s *Service) RenewDue(ctx context.Context) error {
-	if err := s.configured(ctx, s.pool); errors.Is(err, ErrNotConfigured) {
-		return nil
-	} else if err != nil {
+	issuers := []string{IssuerSelf}
+	if s.InternalCA != nil {
+		issuers = append(issuers, IssuerInternal)
+	}
+	if err := s.configured(ctx, s.pool); err == nil {
+		issuers = append(issuers, IssuerACME)
+	} else if !errors.Is(err, ErrNotConfigured) {
 		return err
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
 		rows, err := tx.Query(ctx, `
 SELECT id FROM endpoints
-WHERE status <> 'issuing' AND (not_after IS NULL OR issued_at IS NULL
+WHERE status <> 'issuing' AND issuer = ANY($3) AND (not_after IS NULL OR issued_at IS NULL
        OR not_after < now() + LEAST(make_interval(secs => $1), (not_after - issued_at) / 3))
   AND NOT (status = 'failed' AND updated_at > now() - make_interval(secs => $2))`,
-			RenewBefore.Seconds(), retryAfter.Seconds())
+			RenewBefore.Seconds(), retryAfter.Seconds(), issuers)
 		if err != nil {
 			return fmt.Errorf("find certificates to renew: %w", err)
 		}

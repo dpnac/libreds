@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/selftls"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
 )
@@ -181,7 +182,7 @@ func TestSettingsAndEndpoints(t *testing.T) {
 	ctx := context.Background()
 	s := e.svc
 
-	if _, err := s.Create(ctx, "portail.entreprise.fr", "console"); !errors.Is(err, ErrNotConfigured) {
+	if _, err := s.Create(ctx, "portail.entreprise.fr", "console", ""); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("Create before settings = %v", err)
 	}
 	if _, err := s.UpdateSettings(ctx, "pas-un-email", false); !errors.Is(err, ErrInvalidEmail) {
@@ -191,7 +192,7 @@ func TestSettingsAndEndpoints(t *testing.T) {
 	if err != nil || st.DirectoryURL != LetsEncryptStaging {
 		t.Fatalf("settings = %+v, %v", st, err)
 	}
-	if _, err := s.Create(ctx, "portail.entreprise.fr", "console"); !errors.Is(err, ErrNotConfigured) {
+	if _, err := s.Create(ctx, "portail.entreprise.fr", "console", ""); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("Create without a DNS provider = %v", err)
 	}
 
@@ -229,17 +230,17 @@ func TestSettingsAndEndpoints(t *testing.T) {
 		t.Error("the DNS API key is in the audit log")
 	}
 
-	if _, err := s.Create(ctx, "intranet.entreprise.lan", "console"); !errors.Is(err, ErrInternalName) {
+	if _, err := s.Create(ctx, "intranet.entreprise.lan", "console", ""); !errors.Is(err, ErrInternalName) {
 		t.Errorf("internal name: %v", err)
 	}
-	if _, err := s.Create(ctx, "portail.entreprise.fr", "ldaps"); !errors.Is(err, ErrInvalidService) {
+	if _, err := s.Create(ctx, "portail.entreprise.fr", "ldaps", ""); !errors.Is(err, ErrInvalidService) {
 		t.Errorf("service: %v", err)
 	}
-	ep, err := s.Create(ctx, "Portail.Entreprise.fr", "console")
+	ep, err := s.Create(ctx, "Portail.Entreprise.fr", "console", "")
 	if err != nil || ep.Hostname != "portail.entreprise.fr" || ep.Status != StatusPending {
 		t.Fatalf("Create = %+v, %v", ep, err)
 	}
-	if _, err := s.Create(ctx, "portail.entreprise.fr", "api"); !errors.Is(err, ErrExists) {
+	if _, err := s.Create(ctx, "portail.entreprise.fr", "api", ""); !errors.Is(err, ErrExists) {
 		t.Errorf("duplicate: %v", err)
 	}
 	if n := e.count(t, `SELECT count(*) FROM tasks WHERE kind = $1 AND status = 'pending'`, TaskIssue); n != 1 {
@@ -340,7 +341,7 @@ func TestIssueFailure(t *testing.T) {
 	defer acmeSrv.Close()
 	e.svc.DirectoryURL = acmeSrv.URL + "/directory"
 	e.configure(t)
-	ep, err := e.svc.Create(ctx, "portail.entreprise.fr", "console")
+	ep, err := e.svc.Create(ctx, "portail.entreprise.fr", "console", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +399,7 @@ func TestIssuePebble(t *testing.T) {
 	e.svc.HTTPClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
 	e.pdns.challtestsrv = os.Getenv("LIBREDS_TEST_CHALLTESTSRV")
 	e.configure(t)
-	ep, err := e.svc.Create(ctx, "portail.entreprise.fr", "console")
+	ep, err := e.svc.Create(ctx, "portail.entreprise.fr", "console", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,5 +456,85 @@ func TestIssuePebble(t *testing.T) {
 	}
 	if certs, _ := pubcert.Load(e.svc.LocalDir); len(certs) != 0 {
 		t.Errorf("certificates left after delete: %v", pubcert.Names(certs))
+	}
+}
+
+func TestInternalAndSelfSigned(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := e.svc
+	s.LocalDir = t.TempDir()
+
+	// Without automatic TLS there is no internal CA; self-signed needs
+	// nothing, not even the ACME account.
+	if _, err := s.Create(ctx, "intranet.entreprise.lan", "console", IssuerInternal); !errors.Is(err, ErrNoInternalCA) {
+		t.Fatalf("internal without CA = %v", err)
+	}
+	if _, err := s.Create(ctx, "intranet.entreprise.lan", "console", "letsencrypt"); !errors.Is(err, ErrInvalidIssuer) {
+		t.Fatalf("unknown issuer = %v", err)
+	}
+	ca := filepath.Join(t.TempDir(), "tls")
+	f, err := selftls.Ensure(ca, []string{"dc1.entreprise.lan"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.InternalCA = func(h string) (string, string, time.Time, error) {
+		c, err := selftls.Issue(ca, []string{h}, time.Now())
+		return c.CertPEM, c.KeyPEM, c.NotAfter, err
+	}
+	in, err := s.Create(ctx, "Intranet.Entreprise.LAN", "console", IssuerInternal)
+	if err != nil || in.Issuer != IssuerInternal || in.Hostname != "intranet.entreprise.lan" {
+		t.Fatalf("Create internal = %+v, %v", in, err)
+	}
+	self, err := s.Create(ctx, "bac-a-sable.entreprise.lan", "custom", IssuerSelf)
+	if err != nil || self.Issuer != IssuerSelf {
+		t.Fatalf("Create self = %+v, %v", self, err)
+	}
+	for _, id := range []string{in.ID, self.ID} {
+		if err := s.Issue(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in, _ = s.Get(ctx, in.ID)
+	self, _ = s.Get(ctx, self.ID)
+	if in.Status != StatusValid || self.Status != StatusValid || in.Staging || in.NotAfter == nil {
+		t.Fatalf("after issue: %+v / %+v", in, self)
+	}
+	// The internal certificate chains to the CA the computers trust.
+	m, err := pubcert.Load(s.LocalDir)
+	if err != nil || len(m) != 2 {
+		t.Fatalf("local certificates = %v, %v", m, err)
+	}
+	caPEM, _ := os.ReadFile(f.CACert)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(caPEM)
+	inter := x509.NewCertPool()
+	for _, der := range m["intranet.entreprise.lan"].Certificate[1:] {
+		c, _ := x509.ParseCertificate(der)
+		inter.AddCert(c)
+	}
+	if _, err := m["intranet.entreprise.lan"].Leaf.Verify(x509.VerifyOptions{DNSName: "intranet.entreprise.lan", Roots: roots, Intermediates: inter}); err != nil {
+		t.Errorf("internal certificate: %v", err)
+	}
+	sl := m["bac-a-sable.entreprise.lan"].Leaf
+	if sl.Issuer.String() != sl.Subject.String() || time.Until(sl.NotAfter) < 360*24*time.Hour {
+		t.Errorf("self-signed certificate: issuer %s, not after %s", sl.Issuer, sl.NotAfter)
+	}
+	// Renewal without an ACME account still covers them.
+	if _, err := e.pool.Exec(ctx, `UPDATE endpoints SET not_after = now() + interval '1 day'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenewDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(t, `SELECT count(*) FROM tasks WHERE kind = $1 AND status = 'pending'`, TaskIssue); n != 2 {
+		t.Errorf("renewals queued = %d", n)
+	}
+	// Audit tells the issuer, never the key.
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action = 'endpoint.issue' AND details->>'issuer' IN ('internal', 'self')`); n != 2 {
+		t.Errorf("issue audit entries = %d", n)
+	}
+	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE details::text LIKE '%PRIVATE KEY%' OR after::text LIKE '%PRIVATE KEY%'`); n != 0 {
+		t.Error("a key is in the audit log")
 	}
 }

@@ -59,6 +59,21 @@ func TestEndpointsAPI(t *testing.T) {
 		}
 	}
 	admin.expectErr(409, "acme_not_configured", "POST", "/endpoints", map[string]any{"hostname": "portail.entreprise.fr", "service": "console"})
+	// Internal names: internal CA (none without automatic TLS) or self-signed,
+	// without the ACME account.
+	if b["internal_ca"] != false {
+		t.Errorf("internal_ca = %v", b["internal_ca"])
+	}
+	admin.expectErr(409, "no_internal_ca", "POST", "/endpoints", map[string]any{"hostname": "intranet.entreprise.lan", "service": "console", "issuer": "internal"})
+	if f := fields(t, admin.do("POST", "/endpoints", map[string]any{"hostname": "intranet.entreprise.lan", "service": "console", "issuer": "x"})); f["issuer"] != "invalid" {
+		t.Errorf("issuer = %v", f)
+	}
+	self := admin.must(201, "POST", "/endpoints", map[string]any{"hostname": "bac-a-sable.entreprise.lan", "service": "custom", "issuer": "self"})
+	if self["issuer"] != "self" {
+		t.Fatalf("self-signed = %v", self)
+	}
+	admin.must(202, "POST", "/endpoints/"+self["id"].(string)+"/renew", nil)
+	admin.must(204, "DELETE", "/endpoints/"+self["id"].(string), nil)
 	admin.expectErr(409, "acme_not_configured", "POST", "/endpoints/check", map[string]any{"hostname": "portail.entreprise.fr"})
 
 	if f := fields(t, admin.do("PUT", "/endpoints/settings", map[string]any{"email": "x"})); f["email"] != "invalid" {
@@ -159,7 +174,7 @@ func TestEndpointsAPI(t *testing.T) {
 
 	for action, n := range map[string]int{
 		"endpoints.settings": 1, "dns_provider.create": 1, "dns_provider.update": 2, "dns_provider.delete": 1,
-		"endpoint.create": 1, "endpoint.renew": 1, "endpoint.delete": 1,
+		"endpoint.create": 2, "endpoint.renew": 2, "endpoint.delete": 2,
 	} {
 		if ev := admin.must(200, "GET", "/audit?action="+action, nil)["events"].([]any); len(ev) != n {
 			t.Errorf("%s events = %d, want %d", action, len(ev), n)

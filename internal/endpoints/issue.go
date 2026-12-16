@@ -6,9 +6,11 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"slices"
 	"strings"
@@ -49,7 +51,31 @@ func (s *Service) Issue(ctx context.Context, id string) error {
 	}
 	ictx, cancel := context.WithTimeout(ctx, issueTimeout)
 	defer cancel()
-	certPEM, keyPEM, notAfter, ierr := s.obtain(ictx, st, e.Hostname)
+	var (
+		certPEM, keyPEM []byte
+		notAfter        time.Time
+		ierr            error
+	)
+	staging := false
+	switch e.Issuer {
+	case IssuerInternal:
+		if s.InternalCA == nil {
+			ierr = ErrNoInternalCA
+			break
+		}
+		var c, k string
+		c, k, notAfter, ierr = s.InternalCA(e.Hostname)
+		certPEM, keyPEM = []byte(c), []byte(k)
+	case IssuerSelf:
+		certPEM, keyPEM, notAfter, ierr = selfSigned(e.Hostname, time.Now())
+	default:
+		staging = st.Staging
+		certPEM, keyPEM, notAfter, ierr = s.obtain(ictx, st, e.Hostname)
+	}
+	details := map[string]any{"issuer": e.Issuer}
+	if e.Issuer == IssuerACME {
+		details["staging"], details["directory"] = st.Staging, st.DirectoryURL
+	}
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if ierr != nil {
@@ -63,7 +89,7 @@ UPDATE endpoints SET status = 'failed', last_error = $2, updated_at = now() WHER
 			}
 			return audit.Record(ctx, tx, audit.Entry{ //nolint:wrapcheck // wrapped by audit.
 				Action: "endpoint.issue", TargetType: "endpoint", TargetID: id, TargetName: e.Hostname,
-				Outcome: audit.Failure, Details: map[string]any{"error": msg, "staging": st.Staging},
+				Outcome: audit.Failure, Details: map[string]any{"error": msg, "issuer": e.Issuer},
 			})
 		}
 		sealed, err := s.box.Seal(keyPEM, keyAD(id))
@@ -72,7 +98,7 @@ UPDATE endpoints SET status = 'failed', last_error = $2, updated_at = now() WHER
 		}
 		tag, err := tx.Exec(ctx, `
 UPDATE endpoints SET status = 'valid', last_error = '', cert_pem = $2, key_pem = $3, staging = $4,
-  issued_at = now(), not_after = $5, updated_at = now() WHERE id = $1`, id, string(certPEM), sealed, st.Staging, notAfter)
+  issued_at = now(), not_after = $5, updated_at = now() WHERE id = $1`, id, string(certPEM), sealed, staging, notAfter)
 		if err != nil {
 			return fmt.Errorf("store certificate: %w", err)
 		}
@@ -82,9 +108,10 @@ UPDATE endpoints SET status = 'valid', last_error = '', cert_pem = $2, key_pem =
 		if err := bumpGeneration(ctx, tx); err != nil {
 			return err
 		}
+		details["not_after"] = notAfter
 		return audit.Record(ctx, tx, audit.Entry{ //nolint:wrapcheck // wrapped by audit.
 			Action: "endpoint.issue", TargetType: "endpoint", TargetID: id, TargetName: e.Hostname,
-			Details: map[string]any{"not_after": notAfter, "staging": st.Staging, "directory": st.DirectoryURL},
+			Details: details,
 		})
 	})
 	if err != nil {
@@ -302,4 +329,40 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-t.C:
 		return nil
 	}
+}
+
+// selfSignedValidity is the life of a self-signed certificate.
+const selfSignedValidity = 365 * 24 * time.Hour
+
+// selfSigned returns a self-signed certificate for hostname.
+func selfSigned(hostname string, now time.Time) (certPEM, keyPEM []byte, notAfter time.Time, err error) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, notAfter, fmt.Errorf("generate key: %w", err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, nil, notAfter, fmt.Errorf("serial number: %w", err)
+	}
+	notAfter = now.Add(selfSignedValidity).UTC().Truncate(time.Second)
+	tpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: hostname, Organization: []string{"LibreDS"}},
+		DNSNames:              []string{hostname},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &k.PublicKey, k)
+	if err != nil {
+		return nil, nil, notAfter, fmt.Errorf("self-sign certificate: %w", err)
+	}
+	kd, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return nil, nil, notAfter, fmt.Errorf("encode key: %w", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}), notAfter, nil
 }

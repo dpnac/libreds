@@ -40,6 +40,11 @@
 		api: 'API',
 		custom: 'Personnalisé'
 	};
+	const issuers: Record<Endpoint['issuer'], string> = {
+		acme: 'Let’s Encrypt (public) — DNS-01',
+		internal: 'CA interne — reconnue par les ordinateurs inscrits',
+		self: 'Auto-signé — tests uniquement'
+	};
 	function daysLeft(e: Endpoint): number | null {
 		if (!e.not_after) return null;
 		return Math.floor((new Date(e.not_after).getTime() - Date.now()) / 86400000);
@@ -208,6 +213,7 @@
 	let creating = $state(false);
 	let nHost = $state('');
 	let nService = $state<Endpoint['service']>('console');
+	let nIssuer = $state<Endpoint['issuer']>('acme');
 	let nError = $state('');
 	let nBusy = $state(false);
 	let nRoute = $state<DNSRoute | null>(null);
@@ -216,6 +222,7 @@
 		nHost = nError = '';
 		nRoute = null;
 		nService = 'console';
+		nIssuer = configured ? 'acme' : st?.internal_ca ? 'internal' : 'self';
 		creating = true;
 	}
 
@@ -235,18 +242,23 @@
 			nError = 'Ce point d’entrée existe déjà.';
 			return;
 		}
-		if (isInternal(h)) {
-			nError = 'Let’s Encrypt ne peut pas valider un nom interne : la console présente déjà son certificat interne pour ces noms.';
+		if (nIssuer === 'acme' && isInternal(h)) {
+			nError = 'Let’s Encrypt ne peut pas valider un nom interne : choisissez la CA interne ou un certificat auto-signé.';
 			return;
 		}
 		nBusy = true;
 		try {
-			// A DNS provider must hold the zone of the challenge record.
-			const route = await api<DNSRoute>('POST', '/endpoints/check', { hostname: h });
-			nRoute = route;
-			await api('POST', '/endpoints', { hostname: h, service: nService });
+			if (nIssuer === 'acme') {
+				// A DNS provider must hold the zone of the challenge record.
+				const route = await api<DNSRoute>('POST', '/endpoints/check', { hostname: h });
+				nRoute = route;
+				await api('POST', '/endpoints', { hostname: h, service: nService, issuer: nIssuer });
+				toast(`${h} : certificat Let’s Encrypt demandé (défi DNS-01 chez ${route.provider})`);
+			} else {
+				await api('POST', '/endpoints', { hostname: h, service: nService, issuer: nIssuer });
+				toast(`${h} : certificat ${nIssuer === 'internal' ? 'de la CA interne' : 'auto-signé'} en cours d’émission`);
+			}
 			creating = false;
-			toast(`${h} : certificat Let’s Encrypt demandé (défi DNS-01 chez ${route.provider})`);
 			await load();
 		} catch (err) {
 			nRoute = null;
@@ -259,7 +271,7 @@
 	async function previewRoute() {
 		nRoute = null;
 		const h = nHost.trim().toLowerCase().replace(/\.$/, '');
-		if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(h) || isInternal(h)) return;
+		if (nIssuer !== 'acme' || !/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(h) || isInternal(h)) return;
 		try {
 			nRoute = await api<DNSRoute>('POST', '/endpoints/check', { hostname: h });
 			nError = '';
@@ -283,8 +295,7 @@
 			type="button"
 			class="btnp"
 			onclick={openCreate}
-			disabled={!configured}
-			title={configured ? undefined : 'Renseignez d’abord le compte ACME et au moins un fournisseur DNS'}>+ Point d’entrée</button
+			>+ Point d’entrée</button
 		>
 	{/if}
 </div>
@@ -315,13 +326,13 @@
 						</th>
 						<td>{services[e.service] ?? e.service}</td>
 						<td>
-							{#if e.not_after}
-								{#if e.staging}<span class="chip warn" title="Certificat de test : non reconnu par les navigateurs">Let’s Encrypt (staging)</span>
-								{:else}<span class="chip ok">Let’s Encrypt</span>{/if}
-							{/if}
+							{#if e.issuer === 'internal'}<span class="chip accent" title="Reconnu par les ordinateurs inscrits">CA interne</span>
+							{:else if e.issuer === 'self'}<span class="chip warn" title="Non reconnu par les navigateurs : pour les tests">Auto-signé</span>
+							{:else if e.staging && e.not_after}<span class="chip warn" title="Certificat de test : non reconnu par les navigateurs">Let’s Encrypt (staging)</span>
+							{:else}<span class="chip ok">Let’s Encrypt</span>{/if}
 							{#if slabel}<span class="chip {scls}">{slabel}</span>{/if}
 						</td>
-						<td class="mono small">DNS-01</td>
+						<td class="mono small">{e.issuer === 'acme' ? 'DNS-01' : '—'}</td>
 						<td>
 							{#if d !== null}<span class="chip {expiryClass(d)}" title={formatDate(e.not_after)}>{d} j</span>{:else}<span class="muted">—</span>{/if}
 						</td>
@@ -333,7 +344,7 @@
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="6" class="muted">Aucun point d’entrée public : la console présente le certificat de sa CA interne.</td></tr>
+					<tr><td colspan="6" class="muted">Aucun point d’entrée : la console présente le certificat de sa CA interne.</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -447,9 +458,17 @@
 				</select>
 			</label>
 			<label class="field">Certificat
-				<select class="inp" disabled><option>Let’s Encrypt (public) — DNS-01 (enregistrement TXT)</option></select>
+				<select class="inp" bind:value={nIssuer} onchange={previewRoute}>
+					{#each Object.entries(issuers) as [k, label] (k)}
+						<option value={k} disabled={(k === 'acme' && !configured) || (k === 'internal' && !st?.internal_ca)}>{label}</option>
+					{/each}
+				</select>
 			</label>
-			{#if nRoute}
+			{#if nIssuer === 'internal'}
+				<div class="muted small">Pour les noms internes (<span class="mono">intranet.{adDomain}</span>) : signé par l’autorité interne que les ordinateurs inscrits reconnaissent, valable 397 jours et renouvelé automatiquement. Le nom doit pointer vers un contrôleur (enregistrement DNS).</div>
+			{:else if nIssuer === 'self'}
+				<div class="alert warn small">Un certificat auto-signé n’est reconnu par aucun navigateur : réservez-le aux essais.</div>
+			{:else if nRoute}
 				<div class="alert info small">
 					Défi publié chez <strong>{nRoute.provider}</strong>, zone <span class="mono">{bare(nRoute.zone)}</span
 					>{#if nRoute.target !== nRoute.challenge}, délégué par alias vers <span class="mono">{bare(nRoute.target)}</span>{/if}.

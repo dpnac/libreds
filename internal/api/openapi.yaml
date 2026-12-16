@@ -2307,17 +2307,22 @@ paths:
                         role: { type: string }
                         status: { type: string }
                         up_to_date: { type: boolean, description: The controller's host has the current certificates }
+                  internal_ca: { type: boolean, description: Certificates of the internal CA can be issued (automatic TLS) }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
     post:
       tags: [endpoints]
       operationId: createEndpoint
-      summary: Add a public endpoint and request its certificate
+      summary: Add an endpoint and request its certificate
       description: >
-        The host name must be public (not under the Active Directory domain
-        nor an internal suffix such as .lan): hostname internal. Needs the
-        ACME settings (409 acme_not_configured). The certificate is
-        requested in the background.
+        issuer acme (default): the host name must be public (not under the
+        Active Directory domain nor an internal suffix such as .lan):
+        hostname internal; needs the ACME settings (409 acme_not_configured).
+        issuer internal: certificate of the console's internal CA, trusted by
+        the enrolled computers, for any name (409 no_internal_ca without
+        automatic TLS). issuer self: self-signed certificate (tests). The
+        certificate is issued in the background, then installed on every
+        controller's console.
       x-permission: settings.write
       requestBody:
         required: true
@@ -2329,6 +2334,7 @@ paths:
               properties:
                 hostname: { type: string, example: portail.entreprise.fr }
                 service: { type: string, enum: [console, enroll, api, custom] }
+                issuer: { type: string, enum: [acme, internal, self], default: acme }
       responses:
         "201":
           description: Created
@@ -2762,6 +2768,7 @@ components:
         id: { type: string, format: uuid }
         hostname: { type: string }
         service: { type: string, enum: [console, enroll, api, custom] }
+        issuer: { type: string, enum: [acme, internal, self], description: "Let's Encrypt (ACME), internal CA or self-signed" }
         status: { type: string, enum: [pending, issuing, valid, failed] }
         last_error: { type: string, description: Error of the last attempt (status failed) }
         staging: { type: boolean, description: Issued by the staging authority (not trusted by browsers) }

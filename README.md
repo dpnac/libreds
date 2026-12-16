@@ -11,7 +11,7 @@ messagerie, et début de la phase 4 : serveurs Linux et ordinateurs Windows join
 `libreds-agent`, règles d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
 [0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
 [0.2.1](docs/notes-0.2.1.md), [0.3.0](docs/notes-0.3.0.md), [0.3.1](docs/notes-0.3.1.md),
-[0.3.2](docs/notes-0.3.2.md) et [0.3.3](docs/notes-0.3.3.md),
+[0.3.2](docs/notes-0.3.2.md), [0.3.3](docs/notes-0.3.3.md) et [0.3.4](docs/notes-0.3.4.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
@@ -27,7 +27,8 @@ et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en ser
 - Contrôleurs Samba AD : domaine créé par LibreDS, réplica joint depuis sa console, SYSVOL, santé et
   réplication (compagnon `libreds-dc`).
 - Annuaire : utilisateurs, groupes, unités d'organisation, DNS, départ en un clic, modèles.
-- Points d'entrée publics (Let's Encrypt DNS-01) et mots de passe d'application (IMAP, POP3, SMTP).
+- Points d'entrée publics (Let's Encrypt DNS-01) ou internes (CA interne, auto-signé) et mots de passe
+  d'application (IMAP, POP3, SMTP).
 - Serveurs Linux : jonction au domaine par jeton (`libreds-agent join`, sans mot de passe
   d'administrateur), règles d'accès (HBAC) et sudo (avec ou sans mot de passe), noms courts.
 - Ordinateurs Windows : installateur MSI servi par la console, jonction par jeton, groupes des règles
@@ -99,6 +100,12 @@ avant l'échéance), puis le compagnon de chaque contrôleur l'installe dans
 navigateurs qui demandent ce nom, et son certificat interne aux autres (adresse IP, noms internes) ainsi
 qu'aux compagnons et réplicas, qui épinglent la CA interne. Indiquez ce nom dans `http.public_url` sur
 chaque serveur. Une autre autorité ACME (step-ca…) : `acme.directory_url`.
+
+Noms internes (`intranet.entreprise.lan`, `console.entreprise.lan`) : même page, certificat **CA interne**,
+signé par l'autorité interne de la console principale que les ordinateurs inscrits reconnaissent (valable
+397 jours, renouvelé seul, sans compte ACME ni fournisseur DNS) ; **auto-signé** pour les essais. Ces
+certificats sont installés sur la console de chaque contrôleur comme ceux de Let's Encrypt. Faites pointer
+le nom vers les contrôleurs qui doivent le servir (enregistrement A dans la zone AD, page **DNS**).
 
 Samba n'est servi que sur l'adresse déclarée pour chaque contrôleur (plus la boucle locale) : choisissez
 une adresse privée (réseau local, VPN). Au démarrage, Samba attend que cette adresse soit

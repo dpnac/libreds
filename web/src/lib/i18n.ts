@@ -42,6 +42,7 @@ const errors: Record<string, string> = {
 	fingerprint_mismatch: 'Le serveur principal présente un autre certificat que celui confirmé : vérifiez de nouveau l’empreinte.',
 	endpoint_exists: 'Ce point d’entrée existe déjà.',
 	acme_not_configured: 'Renseignez d’abord le compte ACME et au moins un fournisseur DNS.',
+	no_internal_ca: 'La console n’a pas d’autorité interne (TLS automatique désactivé) : choisissez Let’s Encrypt ou un certificat auto-signé.',
 	no_zone: 'Aucune zone de vos fournisseurs DNS ne contient ce nom.',
 	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
 	name_taken: 'Ce nom est déjà utilisé.',

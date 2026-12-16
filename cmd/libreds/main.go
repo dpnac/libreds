@@ -245,8 +245,13 @@ func runServe(ctx context.Context, args []string) error {
 		return err
 	}
 	if caFingerprint != "" && rep == nil {
-		// The replicas' consoles present a certificate of the same CA.
+		// The replicas' consoles and the internal endpoints present a
+		// certificate of the same CA.
 		tlsDir := filepath.Join(e.cfg.DataDir, "tls")
+		epSvc.InternalCA = func(hostname string) (string, string, time.Time, error) {
+			c, err := selftls.Issue(tlsDir, []string{hostname}, time.Now())
+			return c.CertPEM, c.KeyPEM, c.NotAfter, err //nolint:wrapcheck // wrapped by endpoints.
+		}
 		dcSvc.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
 			c, err := selftls.Issue(tlsDir, names, time.Now())
 			if err != nil {

@@ -136,6 +136,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   textes de la console dans `dnsKindTexts` de `web/src/lib/i18n.ts`) ;
   test réel contre Pebble avec `LIBREDS_TEST_PEBBLE`, `LIBREDS_TEST_PEBBLE_CA`, `LIBREDS_TEST_CHALLTESTSRV`.
   Les clients qui épinglent la CA interne annoncent l'ALPN `libreds-pinned` (`dcproto.PinnedALPN`).
+  Émetteur par point d'entrée (`issuer`, migration `0016`) : `acme`, `internal` (`endpoints.Service.InternalCA`,
+  CA de la console principale, branchée dans `main.go` avec le TLS automatique) ou `self` (auto-signé) ;
+  seuls les noms `acme` doivent être publics.
 - Audit : `audit.Record(ctx, tx, ...)` dans la transaction du changement ; jamais de secret dans
   `Before`/`After` (utiliser `AuditView()`).
 - Console : SvelteKit 3 (config dans `vite.config.ts`, imports `#lib/...` avec extension `.ts`),

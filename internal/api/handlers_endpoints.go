@@ -28,6 +28,10 @@ func endpointsError(err error) error {
 		return field("hostname", "internal")
 	case errors.Is(err, endpoints.ErrInvalidService):
 		return field("service", "invalid")
+	case errors.Is(err, endpoints.ErrInvalidIssuer):
+		return field("issuer", "invalid")
+	case errors.Is(err, endpoints.ErrNoInternalCA):
+		return errorf(http.StatusConflict, "no_internal_ca", "the console has no internal certificate authority (automatic TLS is off)")
 	case errors.Is(err, endpoints.ErrInvalidEmail):
 		return field("email", "invalid")
 	case errors.Is(err, endpoints.ErrProviderNotFound):
@@ -72,6 +76,8 @@ type endpointsResponse struct {
 	Providers   []endpoints.DNSProvider `json:"providers"`
 	Kinds       []endpoints.Kind        `json:"kinds"`
 	Controllers []endpointController    `json:"controllers"`
+	// InternalCA tells whether internal CA certificates can be issued.
+	InternalCA bool `json:"internal_ca"`
 }
 
 func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) error {
@@ -93,6 +99,7 @@ func (s *Server) listEndpoints(w http.ResponseWriter, r *http.Request) error {
 	}
 	out := endpointsResponse{
 		Endpoints: eps, Settings: st, Providers: ps, Kinds: endpoints.Kinds(), Controllers: []endpointController{},
+		InternalCA: s.ep.InternalCAAvailable(),
 	}
 	for _, c := range cs {
 		out.Controllers = append(out.Controllers, endpointController{
@@ -204,11 +211,12 @@ func (s *Server) createEndpoint(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Hostname string `json:"hostname"`
 		Service  string `json:"service"`
+		Issuer   string `json:"issuer"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
-	e, err := s.ep.Create(r.Context(), req.Hostname, req.Service)
+	e, err := s.ep.Create(r.Context(), req.Hostname, req.Service, req.Issuer)
 	if err != nil {
 		return endpointsError(err)
 	}

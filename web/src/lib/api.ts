@@ -234,6 +234,7 @@ export interface Endpoint {
 	id: string;
 	hostname: string;
 	service: 'console' | 'enroll' | 'api' | 'custom';
+	issuer: 'acme' | 'internal' | 'self';
 	status: 'pending' | 'issuing' | 'valid' | 'failed';
 	last_error?: string;
 	staging: boolean;
@@ -282,6 +283,7 @@ export interface EndpointsState {
 	providers: DNSProvider[];
 	kinds: DNSProviderKind[];
 	controllers: { id: string; hostname: string; role: string; status: string; up_to_date: boolean }[];
+	internal_ca: boolean;
 }
 
 export interface DNSZone {
