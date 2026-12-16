@@ -1,5 +1,7 @@
 # Recette 0.1.0 — tests en conditions réelles
 
+Valable pour la 0.1.1 ; les lignes marquées (0.1.1) portent sur ses corrections.
+
 Liste à dérouler sur l'infrastructure cible avant la mise en service. Chaque ligne donne l'action et
 le résultat attendu ; notez l'écart (capture, `journalctl`) si le résultat diffère. Les noms
 ci-dessous sont des exemples : `dc1` (principal) et `dc2` (réplica), domaine AD `entreprise.lan`,
@@ -28,9 +30,16 @@ domaine de messagerie `entreprise.fr`.
 
 - [ ] Page Contrôleurs de domaine : « Créer le domaine » → état **actif** en quelques minutes.
 - [ ] Santé : Samba actif, rôles FSMO sur dc1, Samba à l'écoute sur l'adresse déclarée seulement
-      (`ss -lntp | grep samba`).
+      (`sudo ss -lntp | grep -E ':(53|88|389|445|636) '` : processus `ldap[master]`, `kdc[master]`,
+      `dns[master]`, `smbd`).
 - [ ] Sur dc1 : `kinit administrator@ENTREPRISE.LAN` puis `klist` ; `host -t SRV _ldap._tcp.entreprise.lan`
-      répond.
+      répond ; `host debian.org` aussi (noms extérieurs transmis par Samba, `dns forwarder`).
+- [ ] Avec systemd-resolved (`resolvectl status`) : le domaine `~entreprise.lan` est routé vers Samba
+      (`/etc/systemd/resolved.conf.d/libreds-dc.conf`) ; `sudo samba-tool user show Administrator`
+      indique `userAccountControl: 66048` (mot de passe sans échéance, 0.1.1).
+- [ ] SSH sur dc1 avec un compte membre de Domain Admins (`ENTREPRISE\identifiant` ou
+      `identifiant@entreprise.lan`) : shell ouvert dans `/home/ENTREPRISE/identifiant` ; refus pour un
+      compte ordinaire du domaine (0.1.1).
 
 ## 3. Réplica (dc2)
 

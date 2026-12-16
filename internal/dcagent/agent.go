@@ -300,7 +300,7 @@ func fetchCA(ctx context.Context, rawURL, sum string) ([]byte, error) {
 
 // facts describes the host.
 func (a *Agent) facts(ctx context.Context) dcproto.Facts {
-	f := dcproto.Facts{Arch: runtime.GOARCH, Companion: a.Version}
+	f := dcproto.Facts{Arch: runtime.GOARCH, Companion: a.Version, BindRevision: dcproto.BindRevision}
 	if data, err := os.ReadFile("/etc/os-release"); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {

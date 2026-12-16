@@ -4,11 +4,12 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.1.0 (socle et annuaire)
+## État : 0.1.1 (socle et annuaire)
 
 Version stable : phases 1 et 2 de la feuille de route, points d'entrée publics et mots de passe
-d'application pour la messagerie. Voir les [notes de version](docs/notes-0.1.0.md) et le
-[plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
+d'application pour la messagerie. Voir les notes de version [0.1.0](docs/notes-0.1.0.md) et
+[0.1.1](docs/notes-0.1.1.md) (corrections), et le [plan de recette](docs/recette-0.1.0.md) à dérouler
+avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
   `/api/openapi.yaml`), console web embarquée, workers.
@@ -37,10 +38,33 @@ par les correctifs de sécurité Debian) et ce couple n'est pas testé : à évi
 Pour un serveur de messagerie Debian 12, le pont `libreds auth-check` (binaire statique) convient :
 il a été testé avec Dovecot 2.3 (checkpassword et PAM), la version de bookworm.
 
+Dépôt APT (canal `stable` ; `test` pour les versions candidates) :
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://libreds.dpnac.fr/key.asc | sudo tee /etc/apt/keyrings/libreds.asc > /dev/null
+sudo tee /etc/apt/sources.list.d/libreds.sources > /dev/null <<'EOF'
+Types: deb
+URIs: https://libreds.dpnac.fr/apt
+Suites: trixie
+Components: stable
+Signed-By: /etc/apt/keyrings/libreds.asc
+EOF
+sudo apt update
+```
+
 ```sh
 sudo apt install libreds        # crée l'utilisateur, la base locale, migre et démarre le service
 sudo libreds setup-token        # jeton à usage unique pour créer le premier administrateur
 ```
+
+`libreds-dc` (compagnon du contrôleur, avec Samba) est installé avec `libreds` (paquet recommandé) :
+la machine devient le contrôleur principal à la fin de l'assistant. Sur une machine qui ne doit être
+que console : `sudo apt install --no-install-recommends libreds`.
+
+Pendant l'installation, le paquet `krb5-config` pose des questions Kerberos : indiquez le domaine AD
+prévu en majuscules (`AD.ENTREPRISE.FR`) et laissez les serveurs vides. Peu importe la réponse :
+`/etc/krb5.conf` est remplacé par celui de Samba à la création du domaine.
 
 La console est servie en HTTPS sur le port 443 (`https://<serveur>`), avec un certificat émis par
 l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, à importer dans les navigateurs pour
@@ -74,6 +98,12 @@ une adresse privée (réseau local, VPN). Au démarrage, Samba attend que cette 
 présente (interface d'un VPN lancée après lui, par exemple). Les contrôleurs installés avant la 0.1.0-rc6
 sont mis à jour par le compagnon dès sa mise à jour, et les enregistrements DNS de leurs autres adresses
 sont supprimés.
+
+Avec systemd-resolved (images cloud), le compagnon confie les noms du domaine à Samba par
+`/etc/systemd/resolved.conf.d/libreds-dc.conf` et donne au DNS de Samba les serveurs amont pour les
+noms extérieurs (`dns forwarder`). Sur les contrôleurs, seuls les membres de Domain Admins ouvrent une
+session avec un compte du domaine (`require_membership_of` de pam_winbind), avec `/bin/bash` et un
+dossier personnel créé à la première connexion ; `sudo` reste réservé aux comptes locaux.
 
 La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse déclarée, et un autre
 programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cette adresse.

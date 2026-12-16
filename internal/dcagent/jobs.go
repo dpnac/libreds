@@ -167,28 +167,37 @@ func (a *Agent) keepHosts(l *log) {
 	l.printf("%s : cloud-init ne réécrit plus /etc/hosts", path)
 }
 
-// nameservers returns the resolvers of resolv.conf.
+// resolvedHeader marks the files libreds-dc writes for name resolution.
+const resolvedHeader = "# libreds-dc"
+
+// nameservers returns the upstream resolvers of this host: those of
+// resolv.conf, unless libreds-dc wrote it (they are the controllers), and
+// with systemd-resolved, its upstream servers (resolv.conf then only
+// holds its local stub, 127.0.0.53).
 func (a *Agent) nameservers() []string {
-	data, err := os.ReadFile(a.Paths.ResolvConf)
-	if err != nil {
-		return nil
-	}
 	var ns []string
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) >= 2 && f[0] == "nameserver" {
-			ns = append(ns, f[1])
+	for _, path := range []string{a.Paths.ResolvConf, a.Paths.ResolvedUpstream} {
+		data, err := os.ReadFile(path)
+		if err != nil || strings.HasPrefix(string(data), resolvedHeader) {
+			continue
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && f[0] == "nameserver" && !slices.Contains(ns, f[1]) {
+				ns = append(ns, f[1])
+			}
 		}
 	}
 	return ns
 }
 
 // forwarder picks the upstream DNS server for Samba: the first resolver
-// that is neither loopback nor one of the controllers.
+// that is neither loopback, nor this host, nor one of the controllers.
 func (a *Agent) forwarder(exclude ...string) string {
+	own := a.addresses()
 	for _, ns := range a.nameservers() {
 		ip, err := netip.ParseAddr(ns)
-		if err != nil || ip.IsLoopback() || slices.Contains(exclude, ns) {
+		if err != nil || ip.IsLoopback() || slices.Contains(exclude, ns) || slices.Contains(own, ns) {
 			continue
 		}
 		return ns
@@ -196,9 +205,44 @@ func (a *Agent) forwarder(exclude ...string) string {
 	return ""
 }
 
-// setResolvers rewrites resolv.conf, unless another tool manages it (a
-// symlink, as with systemd-resolved): then it only logs what to do.
-func (a *Agent) setResolvers(l *log, domain string, servers ...string) error {
+// resolvedManaged reports whether systemd-resolved manages resolv.conf (a
+// symlink to its stub or upstream file, as on most cloud images).
+func (a *Agent) resolvedManaged() bool {
+	target, err := os.Readlink(a.Paths.ResolvConf)
+	return err == nil && strings.Contains(target, "systemd/resolve")
+}
+
+func (a *Agent) resolvedDropInPath() string {
+	return filepath.Join(a.Paths.ResolvedConfD, "libreds-dc.conf")
+}
+
+// ensureResolved sends the domain's names (and only them) to servers
+// through systemd-resolved; it reports whether it changed anything.
+func (a *Agent) ensureResolved(ctx context.Context, l *log, domain string, servers ...string) (bool, error) {
+	want := resolvedHeader + ": the names of " + domain + " are resolved by the domain controllers.\n" +
+		"[Resolve]\nDNS=" + strings.Join(servers, " ") + "\nDomains=~" + domain + "\n"
+	if cur, err := os.ReadFile(a.resolvedDropInPath()); err == nil && string(cur) == want {
+		return false, nil
+	}
+	if err := writeFile(a.resolvedDropInPath(), []byte(want), 0o644); err != nil {
+		return false, err
+	}
+	l.printf("%s : les noms de %s sont résolus par %s (systemd-resolved)", a.resolvedDropInPath(), domain, strings.Join(servers, ", "))
+	if _, err := a.run(ctx, l, nil, "systemctl", "restart", "systemd-resolved"); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// setResolvers makes the domain resolvable through servers: in resolv.conf,
+// or with systemd-resolved, in a drop-in that leaves the other names to
+// the host's usual servers. Another tool managing resolv.conf: it only
+// logs what to do.
+func (a *Agent) setResolvers(ctx context.Context, l *log, domain string, servers ...string) error {
+	if a.resolvedManaged() {
+		_, err := a.ensureResolved(ctx, l, domain, servers...)
+		return err
+	}
 	if fi, err := os.Lstat(a.Paths.ResolvConf); err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		l.printf("%s est géré par un autre outil : configurez-y les serveurs DNS %s et le domaine %s",
 			a.Paths.ResolvConf, strings.Join(servers, ", "), domain)
@@ -208,7 +252,7 @@ func (a *Agent) setResolvers(l *log, domain string, servers ...string) error {
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("# libreds-dc\nsearch " + domain + "\n")
+	b.WriteString(resolvedHeader + "\nsearch " + domain + "\n")
 	for _, s := range servers {
 		b.WriteString("nameserver " + s + "\n")
 	}
@@ -343,6 +387,11 @@ func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayloa
 	if _, err := a.run(ctx, l, nil, "samba-tool", args...); err != nil {
 		return "", fmt.Errorf("samba-tool domain provision : %w", err)
 	}
+	// Administrator is the emergency access, kept in a vault: its password
+	// must not expire under the domain's default policy (42 days).
+	if _, err := a.run(ctx, l, nil, "samba-tool", "user", "setexpiry", "Administrator", "--noexpiry"); err != nil {
+		return "", fmt.Errorf("samba-tool user setexpiry : %w", err)
+	}
 	if _, err := a.ensureDropIn(ctx, l, p.Address); err != nil {
 		return "", err
 	}
@@ -352,7 +401,7 @@ func (a *Agent) provision(ctx context.Context, l *log, p dcproto.ProvisionPayloa
 	if err := a.startSamba(ctx, l); err != nil {
 		return "", err
 	}
-	if err := a.setResolvers(l, p.DNSDomain, "127.0.0.1"); err != nil {
+	if err := a.setResolvers(ctx, l, p.DNSDomain, "127.0.0.1"); err != nil {
 		return "", err
 	}
 	a.configureChrony(ctx, l)
@@ -400,7 +449,7 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 		return "", err
 	}
 	// Resolve the domain through the primary while joining.
-	if err := a.setResolvers(l, p.DNSDomain, p.PrimaryAddress); err != nil {
+	if err := a.setResolvers(ctx, l, p.DNSDomain, p.PrimaryAddress); err != nil {
 		return "", err
 	}
 	krb := "[libdefaults]\n\tdefault_realm = " + p.Realm + "\n\tdns_lookup_realm = false\n\tdns_lookup_kdc = true\n"
@@ -428,7 +477,7 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 	if err := a.startSamba(ctx, l); err != nil {
 		return "", err
 	}
-	if err := a.setResolvers(l, p.DNSDomain, "127.0.0.1", p.PrimaryAddress); err != nil {
+	if err := a.setResolvers(ctx, l, p.DNSDomain, "127.0.0.1", p.PrimaryAddress); err != nil {
 		return "", err
 	}
 	a.configureChrony(ctx, l)

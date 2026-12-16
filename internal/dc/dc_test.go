@@ -49,7 +49,7 @@ func enroll(t *testing.T, s *Service, id, hostname string) Controller {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := s.Enroll(ctx, dcproto.EnrollRequest{Token: tok, Hostname: hostname, Facts: dcproto.Facts{OS: "Debian GNU/Linux 13 (trixie)"}})
+	resp, err := s.Enroll(ctx, dcproto.EnrollRequest{Token: tok, Hostname: hostname, Facts: dcproto.Facts{OS: "Debian GNU/Linux 13 (trixie)", BindRevision: dcproto.BindRevision}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestEnrollmentAndJobs(t *testing.T) {
 	}
 	// Facts sent with the health replace the enrollment ones; a health
 	// without facts keeps them.
-	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true, Facts: &dcproto.Facts{Companion: "0.2.0", OS: "Debian GNU/Linux 13 (trixie)"}}); err != nil {
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true, Facts: &dcproto.Facts{Companion: "0.2.0", OS: "Debian GNU/Linux 13 (trixie)", BindRevision: dcproto.BindRevision}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Heartbeat(ctx, dc1, dcproto.Health{SambaRunning: true}); err != nil {
@@ -324,6 +324,17 @@ func TestInstallAgainstSamba(t *testing.T) {
 	// Bound again after an upgrade (migration resetting samba_bound): at
 	// once, a job that succeeded does not count.
 	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET samba_bound = false WHERE id = $1`, dc1.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Not before the companion is upgraded: an older one would run the
+	// job without the new repairs and the controller would count as bound.
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{Facts: &dcproto.Facts{Companion: "0.1.0", BindRevision: dcproto.BindRevision - 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if dc1, job = bindJob(dc1.ID); job != nil {
+		t.Fatalf("bind job for an older companion: %+v", job)
+	}
+	if err := s.Heartbeat(ctx, dc1, dcproto.Health{Facts: &dcproto.Facts{Companion: "0.2.0", BindRevision: dcproto.BindRevision}}); err != nil {
 		t.Fatal(err)
 	}
 	if dc1, job = bindJob(dc1.ID); job == nil || job.Kind != dcproto.JobBindAddress {

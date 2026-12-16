@@ -525,7 +525,7 @@ UPDATE domain_controllers SET last_seen_at = now() WHERE secret_hash = $1 RETURN
 func (s *Service) Poll(ctx context.Context, c Controller) (*dcproto.Job, error) {
 	var job *dcproto.Job
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if c.Status == StatusActive && !c.sambaBound {
+		if c.Status == StatusActive && !c.sambaBound && c.Facts.BindRevision >= dcproto.BindRevision {
 			if err := s.queueBind(ctx, tx, c); err != nil {
 				return err
 			}
@@ -568,7 +568,8 @@ func jobAD(controllerID, kind string) []byte { return []byte("dc_job:" + control
 
 // enqueueJob seals and queues a job for a controller.
 // queueBind limits an active controller's Samba to its declared address,
-// once (retried hourly while it fails). A job that succeeded does not hold
+// once (retried hourly while it fails), when its companion runs the
+// current bind job (dcproto.BindRevision). A job that succeeded does not hold
 // back a new one: samba_bound is reset when the binding must be redone.
 func (s *Service) queueBind(ctx context.Context, tx pgx.Tx, c Controller) error {
 	var busy bool

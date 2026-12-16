@@ -164,8 +164,84 @@ func (a *Agent) ensureBindConf(l *log, address string) (bool, error) {
 	return true, nil
 }
 
+// ensureForwarder gives Samba's DNS an upstream server for the names
+// outside the domain when smb.conf has none (a controller provisioned
+// while systemd-resolved hid the upstream servers); an existing value is
+// kept. It reports whether it changed.
+func (a *Agent) ensureForwarder(l *log, exclude ...string) (bool, error) {
+	conf, err := a.readSmbGlobal()
+	if err != nil {
+		return false, err
+	}
+	if conf.params["dnsforwarder"] != "" {
+		return false, nil
+	}
+	fwd := a.forwarder(exclude...)
+	if fwd == "" {
+		l.printf("DNS : aucun serveur amont trouvé ; les noms hors du domaine ne sont pas résolus par Samba (dns forwarder dans %s)", a.Paths.SambaConf)
+		return false, nil
+	}
+	if err := a.addSmbGlobal(l, conf, "dns forwarder = "+fwd); err != nil {
+		return false, err
+	}
+	l.printf("%s : les noms hors du domaine sont transmis à %s (dns forwarder)", a.Paths.SambaConf, fwd)
+	return true, nil
+}
+
+// smbGlobal is smb.conf with the position and parameters of its [global]
+// section (keys normalised by smbKey, comments ignored).
+type smbGlobal struct {
+	lines  []string
+	global int
+	params map[string]string
+}
+
+func (a *Agent) readSmbGlobal() (smbGlobal, error) {
+	data, err := os.ReadFile(a.Paths.SambaConf)
+	if err != nil {
+		return smbGlobal{}, fmt.Errorf("lire %s : %w", a.Paths.SambaConf, err)
+	}
+	c := smbGlobal{lines: strings.Split(strings.TrimRight(string(data), "\n"), "\n"), global: -1, params: map[string]string{}}
+	section := ""
+	for i, line := range c.lines {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			section = strings.ToLower(strings.Trim(t, "[] "))
+			if section == "global" {
+				c.global = i
+			}
+			continue
+		}
+		if section == "global" && !strings.HasPrefix(t, "#") && !strings.HasPrefix(t, ";") {
+			if k, v, ok := smbKey(t); ok {
+				c.params[k] = v
+			}
+		}
+	}
+	if c.global < 0 {
+		return smbGlobal{}, fmt.Errorf("%s : section [global] introuvable", a.Paths.SambaConf)
+	}
+	return c, nil
+}
+
+// addSmbGlobal writes smb.conf with params added at the top of [global].
+func (a *Agent) addSmbGlobal(l *log, c smbGlobal, params ...string) error {
+	out := append([]string{}, c.lines[:c.global+1]...)
+	for _, p := range params {
+		out = append(out, "\t"+p)
+	}
+	out = append(out, c.lines[c.global+1:]...)
+	if err := backup(l, a.Paths.SambaConf); err != nil {
+		return err
+	}
+	return writeFile(a.Paths.SambaConf, []byte(strings.Join(out, "\n")+"\n"), 0o644)
+}
+
 // bindAddress limits an installed controller to its declared address,
 // then removes the DNS records Samba registered for its other addresses.
+// It also repairs what older companions left out: Samba's DNS forwarder,
+// with systemd-resolved the routing of the domain's names, and the
+// sessions of the domain administrators on the controller.
 func (a *Agent) bindAddress(ctx context.Context, l *log, p dcproto.BindPayload) error {
 	if _, err := netip.ParseAddr(p.Address); err != nil {
 		return fmt.Errorf("adresse invalide : %q", p.Address)
@@ -177,9 +253,23 @@ func (a *Agent) bindAddress(ctx context.Context, l *log, p dcproto.BindPayload) 
 	if err != nil {
 		return err
 	}
+	fwdChanged, err := a.ensureForwarder(l, p.Address)
+	if err != nil {
+		return err
+	}
+	logonChanged, err := a.ensureAdminLogon(ctx, l)
+	if err != nil {
+		return err
+	}
+	confChanged = confChanged || fwdChanged || logonChanged
 	unitChanged, err := a.ensureDropIn(ctx, l, p.Address)
 	if err != nil {
 		return err
+	}
+	if p.DNSDomain != "" && a.resolvedManaged() && !exists(a.resolvedDropInPath()) {
+		if _, err := a.ensureResolved(ctx, l, p.DNSDomain, "127.0.0.1"); err != nil {
+			return err
+		}
 	}
 	if p.Hostname != "" && p.DNSDomain != "" {
 		// Samba reaches itself by name: on the declared address too.
