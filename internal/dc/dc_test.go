@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/directory"
@@ -455,5 +457,96 @@ func TestConsoleCertsJob(t *testing.T) {
 	c, j = poll()
 	if j != nil || c.TLSGeneration != 2 {
 		t.Fatalf("after install: generation %d, job %+v", c.TLSGeneration, j)
+	}
+}
+
+func TestAllowedConsoleNames(t *testing.T) {
+	c := Controller{Hostname: "DC2", Address: "10.0.0.11", Facts: dcproto.Facts{
+		Addresses: []string{"192.0.2.20"},
+		ConsoleNames: []string{
+			"dc2", "DC2.entreprise.lan.", "console2.entreprise.fr", "localhost", "127.0.0.1", "::1",
+			"10.0.0.11", "192.0.2.20", "dc2.entreprise.lan", // kept once
+			"dc1", "dc1.entreprise.lan", "dc1.entreprise.fr", "10.0.0.10", // another controller's
+			"www.example.test", "198.51.100.7", "", "intranet", // not its own
+		},
+	}}
+	others := map[string]bool{"dc1": true, "dc1.entreprise.lan": true, "10.0.0.10": true}
+	got := allowedConsoleNames(c, "entreprise.lan", "entreprise.fr", others)
+	want := []string{"dc2", "dc2.entreprise.lan", "console2.entreprise.fr", "localhost", "127.0.0.1", "::1", "10.0.0.11", "192.0.2.20"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("allowed = %v\nwant      %v", got, want)
+	}
+}
+
+func TestConsoleCertIssued(t *testing.T) {
+	s, ids := newService(t, "10.0.0.10")
+	ctx := context.Background()
+	var issued [][]string
+	s.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
+		issued = append(issued, names)
+		return dcproto.IssuedConsoleCert{CertPEM: "cert", KeyPEM: "key"}, nil
+	})
+	clock := time.Now()
+	s.now = func() time.Time { return clock }
+	c := enroll(t, s, ids["dc2"], "dc2")
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET status = 'active', samba_bound = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	poll := func() (Controller, *dcproto.Job) {
+		t.Helper()
+		c, err := s.Get(ctx, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.Poll(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, j
+	}
+	install := func(names ...string) {
+		t.Helper()
+		if err := s.Heartbeat(ctx, c, dcproto.Health{Facts: &dcproto.Facts{BindRevision: dcproto.BindRevision, ConsoleNames: names}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No console on the host (old companion): nothing to send.
+	if _, j := poll(); j != nil {
+		t.Fatalf("job without console: %+v", j)
+	}
+	install("dc2", "dc2.entreprise.lan", "dc1.entreprise.lan", "10.0.0.11")
+	c, j := poll()
+	if j == nil || j.Kind != dcproto.JobConsoleCerts {
+		t.Fatalf("job = %+v", j)
+	}
+	var p dcproto.ConsoleCertsPayload
+	if err := json.Unmarshal(j.Payload, &p); err != nil || p.Console == nil || p.Console.CertPEM != "cert" ||
+		!slices.Equal(p.Console.Names, []string{"dc2", "dc2.entreprise.lan", "10.0.0.11"}) {
+		t.Fatalf("payload = %s, %v", j.Payload, err)
+	}
+	if err := s.Result(ctx, c, j.ID, dcproto.JobResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, j := poll(); j != nil {
+		t.Fatalf("installed certificate sent again: %+v", j)
+	}
+	// New names, then renewal.
+	install("dc2", "console2.entreprise.fr")
+	c, j = poll()
+	if j == nil || j.Kind != dcproto.JobConsoleCerts {
+		t.Fatalf("job for new names = %+v", j)
+	}
+	if err := s.Result(ctx, c, j.ID, dcproto.JobResult{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, j := poll(); j != nil {
+		t.Fatalf("sent again: %+v", j)
+	}
+	clock = clock.Add(consoleCertRenewal + time.Hour)
+	if _, j := poll(); j == nil {
+		t.Fatal("certificate not renewed")
+	}
+	if len(issued) != 3 {
+		t.Fatalf("issued %d certificates", len(issued))
 	}
 }

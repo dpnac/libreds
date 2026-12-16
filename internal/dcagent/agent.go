@@ -283,6 +283,7 @@ func (a *Agent) facts(ctx context.Context) dcproto.Facts {
 	}
 	f.Addresses = localAddresses()
 	f.Provisioned = a.provisionedRealm(ctx)
+	f.ConsoleNames = consoleNames(filepath.Dir(a.Paths.ConsoleTLSDir))
 	return f
 }
 

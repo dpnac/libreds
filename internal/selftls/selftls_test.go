@@ -95,3 +95,58 @@ func TestSplit(t *testing.T) {
 		t.Fatalf("split = %v %v", dns, ips)
 	}
 }
+
+func TestIssue(t *testing.T) {
+	now := time.Now()
+	primary := filepath.Join(t.TempDir(), "tls")
+	f, err := Ensure(primary, []string{"dc1.entreprise.lan"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Never creates a CA.
+	if _, err := Issue(filepath.Join(t.TempDir(), "none"), []string{"dc2"}, now); err == nil {
+		t.Fatal("issued without a CA")
+	}
+	if _, err := Issue(primary, nil, now); err == nil {
+		t.Fatal("issued without a name")
+	}
+	ic, err := Issue(primary, []string{"dc2", "dc2.entreprise.lan", "10.0.1.6"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The replica's console: its own CA, plus the issued certificate.
+	replica := filepath.Join(t.TempDir(), "tls")
+	if _, err := Ensure(replica, []string{"dc2.entreprise.lan"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadIssued(replica, now); err == nil {
+		t.Fatal("loaded a missing certificate")
+	}
+	if err := os.WriteFile(filepath.Join(replica, IssuedCert), []byte(ic.CertPEM), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(replica, IssuedKey), []byte(ic.KeyPEM), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := LoadIssued(replica, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := loadCert(f.CACert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(ca)
+	for _, name := range []string{"dc2", "dc2.entreprise.lan", "10.0.1.6"} {
+		if _, err := c.Leaf.Verify(x509.VerifyOptions{DNSName: name, Roots: roots, CurrentTime: now}); err != nil {
+			t.Errorf("verify %s against the primary's CA: %v", name, err)
+		}
+	}
+	if !ic.NotAfter.Equal(c.Leaf.NotAfter) {
+		t.Errorf("NotAfter = %v, want %v", c.Leaf.NotAfter, ic.NotAfter)
+	}
+	if _, err := LoadIssued(replica, ic.NotAfter.Add(-time.Hour)); err == nil {
+		t.Error("certificate expiring within a day still used")
+	}
+}

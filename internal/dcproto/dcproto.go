@@ -49,6 +49,18 @@ type ConsoleCert struct {
 type ConsoleCertsPayload struct {
 	Generation int64         `json:"generation"`
 	Certs      []ConsoleCert `json:"certs"`
+	// Console, when set, is the certificate of the console of the
+	// controller's host issued by the primary's internal CA, the one the
+	// computers trust: browsers then trust a replica's console too.
+	Console *IssuedConsoleCert `json:"console,omitempty"`
+}
+
+// IssuedConsoleCert is a console certificate issued by the primary's
+// internal CA (chain then key, PEM).
+type IssuedConsoleCert struct {
+	Names   []string `json:"names"`
+	CertPEM string   `json:"cert_pem"`
+	KeyPEM  string   `json:"key_pem"`
 }
 
 // EnrollRequest is sent once, with the token shown in the console.
@@ -78,6 +90,10 @@ type Facts struct {
 	// Provisioned is the realm of an existing Samba AD configuration,
 	// if any.
 	Provisioned string `json:"provisioned,omitempty"`
+	// ConsoleNames are the names of the LibreDS console of this host
+	// (those of its automatic certificate), if any: the primary issues
+	// the console a certificate for them.
+	ConsoleNames []string `json:"console_names,omitempty"`
 }
 
 // EnrollResponse carries the companion's long-lived secret.

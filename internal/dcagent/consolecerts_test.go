@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/selftls"
 )
 
 func consoleCert(t *testing.T, host string) dcproto.ConsoleCert {
@@ -77,5 +78,56 @@ func TestConsoleCerts(t *testing.T) {
 	bad.Hostname = "../../etc/x"
 	if res := run(dcproto.ConsoleCertsPayload{Generation: 3, Certs: []dcproto.ConsoleCert{bad}}); res.OK {
 		t.Error("path in host name accepted")
+	}
+}
+
+func TestConsoleIssuedCert(t *testing.T) {
+	a, _ := testAgent(t, "dc2", "ENTREPRISE.LAN")
+	root := filepath.Dir(filepath.Dir(a.Paths.StateDir))
+	a.Paths.ConsoleTLSDir = filepath.Join(root, "var/lib/libreds/tls/public")
+	tlsDir := filepath.Dir(a.Paths.ConsoleTLSDir)
+	if names := consoleNames(tlsDir); names != nil {
+		t.Fatalf("names without console = %v", names)
+	}
+	// The console's own certificate gives the names to announce.
+	if _, err := selftls.Ensure(tlsDir, []string{"dc2.entreprise.lan", "dc2", "10.0.1.6"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := consoleNames(tlsDir); strings.Join(got, " ") != "dc2.entreprise.lan dc2 10.0.1.6" {
+		t.Fatalf("names = %v", got)
+	}
+	if f := a.facts(context.Background()); len(f.ConsoleNames) != 3 {
+		t.Fatalf("facts = %+v", f)
+	}
+	primary := filepath.Join(t.TempDir(), "tls")
+	if _, err := selftls.Ensure(primary, []string{"dc1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ic, err := selftls.Issue(primary, []string{"dc2", "dc2.entreprise.lan"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(dcproto.ConsoleCertsPayload{Generation: 1, Certs: []dcproto.ConsoleCert{},
+		Console: &dcproto.IssuedConsoleCert{Names: []string{"dc2", "dc2.entreprise.lan"}, CertPEM: ic.CertPEM, KeyPEM: ic.KeyPEM}})
+	must(t, err)
+	res := a.runJob(context.Background(), dcproto.Job{ID: 1, Kind: dcproto.JobConsoleCerts, Payload: b})
+	if !res.OK || !strings.Contains(res.Output, "dc2.entreprise.lan") || strings.Contains(res.Output, "PRIVATE KEY") {
+		t.Fatalf("install: %+v", res)
+	}
+	if st, err := os.Stat(filepath.Join(tlsDir, selftls.IssuedKey)); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %v, %v", st, err)
+	}
+	if _, err := selftls.LoadIssued(tlsDir, time.Now()); err != nil {
+		t.Fatalf("console cannot load it: %v", err)
+	}
+	// A broken pair is refused and leaves the installed one.
+	b, err = json.Marshal(dcproto.ConsoleCertsPayload{Generation: 2, Certs: []dcproto.ConsoleCert{},
+		Console: &dcproto.IssuedConsoleCert{CertPEM: ic.CertPEM, KeyPEM: "x"}})
+	must(t, err)
+	if res := a.runJob(context.Background(), dcproto.Job{ID: 2, Kind: dcproto.JobConsoleCerts, Payload: b}); res.OK {
+		t.Fatal("broken certificate accepted")
+	}
+	if got := read(t, filepath.Join(tlsDir, selftls.IssuedKey)); got != ic.KeyPEM {
+		t.Error("installed key replaced")
 	}
 }

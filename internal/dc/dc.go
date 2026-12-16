@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -119,7 +120,31 @@ type Service struct {
 	box   *secretbox.Box
 	queue *tasks.Queue
 	now   func() time.Time
+
+	// issue signs a console certificate with the internal CA (automatic
+	// TLS on the primary only); nil otherwise.
+	issue ConsoleIssuer
+	// issued remembers, per controller, the names of the last console
+	// certificate installed and when.
+	issuedMu sync.Mutex
+	issued   map[string]issuedState
 }
+
+// ConsoleIssuer signs a console certificate for names.
+type ConsoleIssuer func(names []string) (dcproto.IssuedConsoleCert, error)
+
+type issuedState struct {
+	names string
+	at    time.Time
+}
+
+// consoleCertRenewal is how often a console certificate is issued again
+// (valid 397 days).
+const consoleCertRenewal = 30 * 24 * time.Hour
+
+// SetConsoleIssuer lets the controllers' consoles present a certificate
+// of the internal CA (see dcproto.ConsoleCertsPayload.Console).
+func (s *Service) SetConsoleIssuer(f ConsoleIssuer) { s.issue = f }
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, box *secretbox.Box, queue *tasks.Queue) *Service {
@@ -600,7 +625,11 @@ func (s *Service) queueConsoleCerts(ctx context.Context, tx pgx.Tx, c Controller
 	if err != nil {
 		return err //nolint:wrapcheck // wrapped by endpoints.
 	}
-	if gen <= c.TLSGeneration {
+	names, err := s.consoleNames(ctx, tx, c)
+	if err != nil {
+		return err
+	}
+	if gen <= c.TLSGeneration && !s.needsConsoleCert(c.ID, names) {
 		return nil
 	}
 	var busy bool
@@ -617,7 +646,98 @@ SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2
 	if err != nil {
 		return err //nolint:wrapcheck // wrapped by endpoints.
 	}
+	if len(names) > 0 {
+		ic, err := s.issue(names)
+		if err != nil {
+			return fmt.Errorf("issue console certificate: %w", err)
+		}
+		ic.Names = names
+		p.Console = &ic
+	}
 	return s.enqueueJob(ctx, tx, c.ID, dcproto.JobConsoleCerts, p)
+}
+
+// needsConsoleCert tells whether the controller's console waits for a
+// certificate for names: never sent by this process, other names, or due
+// for renewal.
+func (s *Service) needsConsoleCert(id string, names []string) bool {
+	if len(names) == 0 {
+		return false
+	}
+	s.issuedMu.Lock()
+	defer s.issuedMu.Unlock()
+	st, ok := s.issued[id]
+	return !ok || st.names != strings.Join(names, " ") || s.now().Sub(st.at) > consoleCertRenewal
+}
+
+// consoleNames returns the names the controller's console may get a
+// certificate for: those it announces that are its own (host name, under
+// the AD or mail domain, its addresses), never another controller's.
+// Nil without an issuer or a console.
+func (s *Service) consoleNames(ctx context.Context, tx pgx.Tx, c Controller) ([]string, error) {
+	if s.issue == nil || len(c.Facts.ConsoleNames) == 0 {
+		return nil, nil
+	}
+	var adDomain, mailDomain string
+	if err := tx.QueryRow(ctx, `SELECT lower(ad_domain), lower(mail_domain) FROM organization`).Scan(&adDomain, &mailDomain); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("load organization: %w", err)
+	}
+	others := map[string]bool{}
+	rows, err := tx.Query(ctx, `SELECT lower(hostname), host(address) FROM domain_controllers WHERE id <> $1`, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("list controllers: %w", err)
+	}
+	for rows.Next() {
+		var h, a string
+		if err := rows.Scan(&h, &a); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("list controllers: %w", err)
+		}
+		others[h], others[h+"."+adDomain], others[a] = true, true, true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list controllers: %w", err)
+	}
+	return allowedConsoleNames(c, adDomain, mailDomain, others), nil
+}
+
+// allowedConsoleNames filters the names announced by a controller.
+func allowedConsoleNames(c Controller, adDomain, mailDomain string, others map[string]bool) []string {
+	host := strings.ToLower(c.Hostname)
+	addrs := map[string]bool{}
+	for _, a := range append([]string{c.Address}, c.Facts.Addresses...) {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(a)); err == nil {
+			addrs[ip.Unmap().String()] = true
+		}
+	}
+	var out []string
+	for _, n := range c.Facts.ConsoleNames {
+		n = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+		if n == "" || others[n] || slices.Contains(out, n) {
+			continue
+		}
+		ok := false
+		if ip, err := netip.ParseAddr(n); err == nil {
+			n = ip.Unmap().String()
+			ok = ip.IsLoopback() || addrs[n]
+		} else {
+			ok = n == "localhost" || n == host ||
+				(adDomain != "" && strings.HasSuffix(n, "."+adDomain)) ||
+				(mailDomain != "" && strings.HasSuffix(n, "."+mailDomain))
+			// Another controller's short name under a domain.
+			if first, _, found := strings.Cut(n, "."); found && others[first] {
+				ok = false
+			}
+		}
+		if ok && len(out) < 32 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 func (s *Service) enqueueJob(ctx context.Context, tx pgx.Tx, controllerID, kind string, payload any) error {
@@ -732,6 +852,14 @@ func (s *Service) noteConsoleCerts(ctx context.Context, tx pgx.Tx, c Controller,
 	if _, err := tx.Exec(ctx, `
 UPDATE domain_controllers SET tls_generation = GREATEST(tls_generation, $2) WHERE id = $1`, c.ID, p.Generation); err != nil {
 		return fmt.Errorf("record installed certificates: %w", err)
+	}
+	if p.Console != nil {
+		s.issuedMu.Lock()
+		if s.issued == nil {
+			s.issued = map[string]issuedState{}
+		}
+		s.issued[c.ID] = issuedState{names: strings.Join(p.Console.Names, " "), at: s.now()}
+		s.issuedMu.Unlock()
 	}
 	return nil
 }

@@ -5,12 +5,15 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/dpnac/libreds/internal/config"
+	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/selftls"
 )
@@ -25,7 +28,7 @@ func publicCertDir(cfg config.Config) string { return filepath.Join(cfg.DataDir,
 // asking for a public endpoint's name: they get its certificate (Let's
 // Encrypt). It also returns the internal CA fingerprint (automatic TLS).
 func consoleTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (*tls.Config, string, error) {
-	var own func() *tls.Certificate
+	var own func(*tls.ClientHelloInfo) *tls.Certificate
 	fingerprint := ""
 	switch {
 	case cfg.HTTP.TLS.Auto:
@@ -39,7 +42,7 @@ func consoleTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (*tls.
 		if err != nil {
 			return nil, "", fmt.Errorf("http.tls: %w", err)
 		}
-		own = func() *tls.Certificate { return &pair }
+		own = func(*tls.ClientHelloInfo) *tls.Certificate { return &pair }
 	default:
 		return nil, "", nil
 	}
@@ -72,15 +75,19 @@ func consoleTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (*tls.
 			if c := sel.Pick(hello); c != nil {
 				return c, nil
 			}
-			return own(), nil
+			return own(hello), nil
 		},
 	}, fingerprint, nil
 }
 
 // autoTLS issues the console certificate from the internal CA and keeps
 // it fresh: the leaf is checked daily and reloaded when re-issued.
-// It returns the current certificate and the CA fingerprint.
-func autoTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (func() *tls.Certificate, string, error) {
+// When the primary issued a certificate for this console (selftls.IssuedCert,
+// installed by the companion of a replica), browsers get it: it chains to
+// the CA the computers trust. The clients pinning this console's own CA
+// (dcproto.PinnedALPN) keep getting its own certificate.
+// It returns the certificate picker and the CA fingerprint.
+func autoTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (func(*tls.ClientHelloInfo) *tls.Certificate, string, error) {
 	host := ""
 	if u, err := url.Parse(cfg.HTTP.PublicURL); err == nil {
 		host = u.Host
@@ -103,6 +110,36 @@ func autoTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (func() *
 	if err != nil {
 		return nil, "", err
 	}
+	var issued atomic.Pointer[tls.Certificate]
+	var issuedNotAfter time.Time
+	loadIssued := func() {
+		c, err := selftls.LoadIssued(dir, time.Now())
+		if err != nil {
+			if issued.Swap(nil) != nil {
+				log.Warn("console certificate issued by the primary no longer used", "err", err)
+			}
+			return
+		}
+		if !c.Leaf.NotAfter.Equal(issuedNotAfter) {
+			log.Info("console certificate issued by the primary's internal CA loaded",
+				"names", append(slices.Clone(c.Leaf.DNSNames), ipStrings(c.Leaf.IPAddresses)...), "not_after", c.Leaf.NotAfter)
+			issuedNotAfter = c.Leaf.NotAfter
+		}
+		issued.Store(c)
+	}
+	loadIssued()
+	go func() {
+		t := time.NewTicker(time.Minute)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				loadIssued()
+			}
+		}
+	}()
 	log.Info("automatic TLS: console certificate issued by the internal CA",
 		"ca_file", f.CACert, "ca_sha256", f.Fingerprint)
 	go func() {
@@ -119,5 +156,20 @@ func autoTLS(ctx context.Context, cfg config.Config, log *slog.Logger) (func() *
 			}
 		}
 	}()
-	return cert.Load, f.Fingerprint, nil
+	pick := func(hello *tls.ClientHelloInfo) *tls.Certificate {
+		if c := issued.Load(); c != nil && hello != nil && !slices.Contains(hello.SupportedProtos, dcproto.PinnedALPN) &&
+			hello.SupportsCertificate(c) == nil {
+			return c
+		}
+		return cert.Load()
+	}
+	return pick, f.Fingerprint, nil
+}
+
+func ipStrings(ips []net.IP) []string {
+	out := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, ip.String())
+	}
+	return out
 }

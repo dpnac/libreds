@@ -13,6 +13,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -50,7 +51,7 @@ type Files struct {
 func Ensure(dir string, names []string, now time.Time) (Files, error) {
 	f := Files{
 		CACert:   filepath.Join(dir, "ca.crt"),
-		CertFile: filepath.Join(dir, "console.crt"),
+		CertFile: filepath.Join(dir, LeafCert),
 		KeyFile:  filepath.Join(dir, "console.key"),
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -275,4 +276,94 @@ func LocalNames(ctx context.Context, publicURLHost string) []string {
 		}
 	}
 	return append(names, "localhost", "127.0.0.1", "::1")
+}
+
+// Issued is a certificate issued by the internal CA for another host.
+type Issued struct {
+	CertPEM  string // leaf then CA
+	KeyPEM   string
+	NotAfter time.Time
+}
+
+// Issue signs a certificate for names with the CA kept in dir, which must
+// exist: the console of another controller (replica) then presents a
+// certificate the computers already trust.
+func Issue(dir string, names []string, now time.Time) (Issued, error) {
+	ca, err := loadCert(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return Issued{}, err
+	}
+	caKey, err := loadKey(filepath.Join(dir, "ca.key"))
+	if err != nil {
+		return Issued{}, err
+	}
+	if now.After(ca.NotAfter) {
+		return Issued{}, errors.New("internal CA expired")
+	}
+	dns, ips := split(names)
+	if len(dns)+len(ips) == 0 {
+		return Issued{}, errors.New("issue certificate: no name")
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return Issued{}, fmt.Errorf("generate key: %w", err)
+	}
+	cn := "libreds"
+	if len(dns) > 0 {
+		cn = dns[0]
+	}
+	notAfter := now.Add(leafValidity).UTC().Truncate(time.Second)
+	if notAfter.After(ca.NotAfter) {
+		notAfter = ca.NotAfter
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: cn, Organization: []string{"LibreDS"}},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     dns,
+		IPAddresses:  ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
+	if err != nil {
+		return Issued{}, fmt.Errorf("issue certificate: %w", err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return Issued{}, fmt.Errorf("marshal key: %w", err)
+	}
+	return Issued{
+		CertPEM:  string(append(pemBlock("CERTIFICATE", der), pemBlock("CERTIFICATE", ca.Raw)...)),
+		KeyPEM:   string(pemBlock("PRIVATE KEY", keyDER)),
+		NotAfter: notAfter,
+	}, nil
+}
+
+// Files of the console's own certificate, and of the certificate the
+// primary issued for this console.
+const (
+	LeafCert   = "console.crt"
+	IssuedCert = "primary.crt"
+	IssuedKey  = "primary.key"
+)
+
+// LoadIssued returns the certificate the primary issued for this console
+// (dir/primary.crt and .key), when it is present and valid for at least a
+// day.
+func LoadIssued(dir string, now time.Time) (*tls.Certificate, error) {
+	pair, err := tls.LoadX509KeyPair(filepath.Join(dir, IssuedCert), filepath.Join(dir, IssuedKey))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller tells a missing file apart.
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", IssuedCert, err)
+	}
+	if now.Add(24*time.Hour).After(leaf.NotAfter) || now.Before(leaf.NotBefore) {
+		return nil, fmt.Errorf("%s expired", IssuedCert)
+	}
+	pair.Leaf = leaf
+	return &pair, nil
 }

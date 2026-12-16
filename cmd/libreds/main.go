@@ -29,12 +29,14 @@ import (
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/selftls"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/web"
 )
@@ -241,6 +243,17 @@ func runServe(ctx context.Context, args []string) error {
 	tlsCfg, caFingerprint, err := consoleTLS(ctx, e.cfg, log)
 	if err != nil {
 		return err
+	}
+	if caFingerprint != "" && rep == nil {
+		// The replicas' consoles present a certificate of the same CA.
+		tlsDir := filepath.Join(e.cfg.DataDir, "tls")
+		dcSvc.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
+			c, err := selftls.Issue(tlsDir, names, time.Now())
+			if err != nil {
+				return dcproto.IssuedConsoleCert{}, err //nolint:wrapcheck // wrapped by dc.
+			}
+			return dcproto.IssuedConsoleCert{CertPEM: c.CertPEM, KeyPEM: c.KeyPEM}, nil
+		})
 	}
 	if caFingerprint != "" && rep == nil {
 		// Computers trust the internal CA: the console and the internal
