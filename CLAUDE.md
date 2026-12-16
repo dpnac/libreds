@@ -176,3 +176,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Contrôleurs : `POST /dc/policy` (règles sudo « Tous les ordinateurs ») appliqué chaque minute par le compagnon
   dans `/etc/sudoers.d/libreds-dc` (`%NETBIOS\\groupe\ nom`, noms winbind en minuscules, `visudo -cf`) ;
   pas de HBAC ni de noms courts sur les contrôleurs (pam_winbind `require_membership_of` Domain Admins).
+- Console d'un réplica (TLS automatique) : le compagnon annonce les noms de `tls/console.crt`
+  (`Facts.ConsoleNames`), le primaire signe avec sa CA (`selftls.Issue`, `dc.Service.SetConsoleIssuer`,
+  noms filtrés par `allowedConsoleNames`) et l'ajoute au job `console_certs` (`Console`) ; le compagnon
+  écrit `tls/primary.crt|key`, la console le sert aux navigateurs (jamais aux clients `libreds-pinned`).
+- Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
