@@ -27,7 +27,7 @@ const (
 // fakeConsole answers /api/v1/auth/check like LibreDS: the test account
 // (any of its names) with goodApp for imap and smtp only; the password
 // "slow-down" gets rate_limited.
-func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
+func fakeConsole(t *testing.T, seen *[]credCheck) *httptest.Server {
 	t.Helper()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/auth/check" {
@@ -38,7 +38,7 @@ func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		var c mailCheck
+		var c credCheck
 		if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -61,9 +61,9 @@ func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
 	}))
 }
 
-// writeMailAuthConfig writes a configuration that trusts srv's
+// writeAuthCheckConfig writes a configuration that trusts srv's
 // certificate, and returns its path.
-func writeMailAuthConfig(t *testing.T, srv *httptest.Server, token string, tokenMode os.FileMode, extra ...string) string {
+func writeAuthCheckConfig(t *testing.T, srv *httptest.Server, token string, tokenMode os.FileMode, extra ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	ca := filepath.Join(dir, "ca.pem")
@@ -77,7 +77,7 @@ func writeMailAuthConfig(t *testing.T, srv *httptest.Server, token string, token
 	if err := os.Chmod(tok, tokenMode); err != nil {
 		t.Fatal(err)
 	}
-	conf := filepath.Join(dir, "mail-auth.conf")
+	conf := filepath.Join(dir, "auth-check.conf")
 	body := "# test\nurl = " + srv.URL + "/\ntoken_file = " + tok + "\nca_file = " + ca + "\ntimeout = 3s\n" + strings.Join(extra, "\n") + "\n"
 	if err := os.WriteFile(conf, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -89,20 +89,29 @@ func envOf(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-func TestMailUsage(t *testing.T) {
+func TestServiceUsage(t *testing.T) {
 	for in, want := range map[string]string{"imap": "imap", "IMAP": "imap", "pop3": "pop3", "smtp": "smtp", "submission": "smtp", "libreds-imap": "imap"} {
-		if got, ok := mailUsage(in); !ok || got != want {
-			t.Errorf("mailUsage(%q) = %q, %v; want %q", in, got, ok, want)
+		if got, ok := serviceUsage(defaultServices, in); !ok || got != want {
+			t.Errorf("serviceUsage(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
 	for _, in := range []string{"", "lmtp", "sieve", "dovecot", "dav"} {
-		if _, ok := mailUsage(in); ok {
-			t.Errorf("mailUsage(%q) accepted", in)
+		if _, ok := serviceUsage(defaultServices, in); ok {
+			t.Errorf("serviceUsage(%q) accepted", in)
+		}
+	}
+	m, err := parseServices("imap:imap,  libreds-Submission:SMTP\tvsftpd:ftp")
+	if err != nil || len(m) != 3 || m["submission"] != "smtp" || m["vsftpd"] != "ftp" {
+		t.Fatalf("parseServices: %v, %v", m, err)
+	}
+	for _, bad := range []string{"", " , ", "imap", "imap:", ":imap", "im ap:imap:x", "imap:IM@P", "a:" + strings.Repeat("x", 33)} {
+		if _, err := parseServices(bad); err == nil {
+			t.Errorf("parseServices(%q) accepted", bad)
 		}
 	}
 }
 
-func TestMailAuthConfig(t *testing.T) {
+func TestAuthCheckConfig(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) string {
 		p := filepath.Join(dir, "c.conf")
@@ -118,23 +127,31 @@ func TestMailAuthConfig(t *testing.T) {
 		"unknown key":   "url = https://console.example.org\ntoken_file = /x\npassword = y\n",
 		"no equal sign": "url https://console.example.org\n",
 		"bad timeout":   "url = https://console.example.org\ntoken_file = /x\ntimeout = 2h\n",
+		"bad services":  "url = https://console.example.org\ntoken_file = /x\nservices = imap\n",
+		"bad username":  "url = https://console.example.org\ntoken_file = /x\nusername = uid\n",
 	} {
-		if _, err := loadMailAuthConfig(write(body)); err == nil {
+		if _, err := loadAuthCheckConfig(write(body)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	cfg, err := loadMailAuthConfig(write("url = http://127.0.0.1:8080/\ntoken_file = /x\n"))
-	if err != nil || cfg.URL != "http://127.0.0.1:8080" || cfg.Timeout.Seconds() != 5 {
+	cfg, err := loadAuthCheckConfig(write("url = http://127.0.0.1:8080/\ntoken_file = /x\n"))
+	if err != nil || cfg.URL != "http://127.0.0.1:8080" || cfg.Timeout.Seconds() != 5 || cfg.Services["submission"] != "smtp" {
 		t.Fatalf("loopback http: %+v, %v", cfg, err)
+	}
+	cfg, err = loadAuthCheckConfig(write("url = https://console.example.org\ntoken_file = /x\nservices = vsftpd:ftp\n"))
+	if err != nil || len(cfg.Services) != 1 || cfg.Services["vsftpd"] != "ftp" {
+		t.Fatalf("services: %+v, %v", cfg, err)
 	}
 }
 
-func TestMailAuthPAM(t *testing.T) {
-	var seen []mailCheck
+func TestAuthCheckPAM(t *testing.T) {
+	var seen []credCheck
 	srv := fakeConsole(t, &seen)
 	defer srv.Close()
-	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
-	byLogin := writeMailAuthConfig(t, srv, testToken, 0o640, "username = login")
+	conf := writeAuthCheckConfig(t, srv, testToken, 0o640)
+	byLogin := writeAuthCheckConfig(t, srv, testToken, 0o640, "username = login")
+	// Another PAM service: only the services listed are checked.
+	ftp := writeAuthCheckConfig(t, srv, testToken, 0o640, "username = login", "services = vsftpd:ftp")
 	pamUser := func(user, svc string) func(string) string {
 		return envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": user, "PAM_SERVICE": svc, "PAM_RHOST": "192.0.2.10"})
 	}
@@ -158,12 +175,14 @@ func TestMailAuthPAM(t *testing.T) {
 		{"login refused when known by address", conf, nil, pamUser(acctLogin, "imap"), goodApp + "\x00", exitDenied},
 		{"login accepted when known by login", byLogin, nil, pamUser(acctLogin, "imap"), goodApp + "\x00", 0},
 		{"rate limited is temporary", conf, nil, pamEnv("imap"), "slow-down\x00", exitTemporary},
+		{"other service", ftp, nil, pamUser(acctLogin, "vsftpd"), goodApp + "\x00", 0},
+		{"service not listed", ftp, nil, pamUser(acctLogin, "libreds-imap"), goodApp + "\x00", exitDenied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var stderr bytes.Buffer
 			args := append([]string{"-config", tc.conf}, tc.args...)
-			code, reply, _ := runMailAuth(context.Background(), args, tc.env, strings.NewReader(tc.stdin), nil, &stderr)
+			code, reply, _ := runAuthCheck(context.Background(), args, tc.env, strings.NewReader(tc.stdin), nil, &stderr)
 			if code != tc.want || reply != nil {
 				t.Fatalf("code %d reply %v, want %d; stderr: %s", code, reply, tc.want, stderr.String())
 			}
@@ -175,16 +194,19 @@ func TestMailAuthPAM(t *testing.T) {
 	if len(seen) == 0 || seen[0].RemoteIP != "192.0.2.10" || seen[0].Usage != "imap" || seen[1].Usage != "smtp" {
 		t.Fatalf("requests sent: %+v", seen)
 	}
+	if last := seen[len(seen)-1]; last.Usage != "ftp" || last.Username != acctLogin {
+		t.Fatalf("other service sent %+v", last)
+	}
 }
 
-func TestMailAuthCheckpassword(t *testing.T) {
+func TestAuthCheckCheckpassword(t *testing.T) {
 	srv := fakeConsole(t, nil)
 	defer srv.Close()
-	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
+	conf := writeAuthCheckConfig(t, srv, testToken, 0o640)
 	env := envOf(map[string]string{"SERVICE": "imap", "TCPREMOTEIP": "192.0.2.10"})
 	run := func(args []string, env func(string) string, fd3 string) (int, []string, string) {
 		var stderr bytes.Buffer
-		code, reply, user := runMailAuth(context.Background(), append([]string{"-config", conf}, args...), env, nil, strings.NewReader(fd3), &stderr)
+		code, reply, user := runAuthCheck(context.Background(), append([]string{"-config", conf}, args...), env, nil, strings.NewReader(fd3), &stderr)
 		if strings.Contains(stderr.String(), goodApp) {
 			t.Fatal("password written to stderr")
 		}
@@ -209,24 +231,24 @@ func TestMailAuthCheckpassword(t *testing.T) {
 	}
 }
 
-func TestMailAuthTemporaryFailures(t *testing.T) {
+func TestAuthCheckTemporaryFailures(t *testing.T) {
 	srv := fakeConsole(t, nil)
 	defer srv.Close()
 	pam := envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": acctMail, "PAM_SERVICE": "imap"})
 	try := func(conf string) int {
-		code, _, _ := runMailAuth(context.Background(), []string{"-config", conf}, pam, strings.NewReader(goodApp), nil, &bytes.Buffer{})
+		code, _, _ := runAuthCheck(context.Background(), []string{"-config", conf}, pam, strings.NewReader(goodApp), nil, &bytes.Buffer{})
 		return code
 	}
-	if code := try(writeMailAuthConfig(t, srv, "lds_svc_Revoked1_0123456789abcdefghijKLMN", 0o640)); code != exitTemporary {
+	if code := try(writeAuthCheckConfig(t, srv, "lds_svc_Revoked1_0123456789abcdefghijKLMN", 0o640)); code != exitTemporary {
 		t.Errorf("token refused: %d", code)
 	}
-	if code := try(writeMailAuthConfig(t, srv, testToken, 0o644)); code != exitTemporary {
+	if code := try(writeAuthCheckConfig(t, srv, testToken, 0o644)); code != exitTemporary {
 		t.Errorf("world-readable token: %d", code)
 	}
 	if code := try(filepath.Join(t.TempDir(), "missing.conf")); code != exitTemporary {
 		t.Errorf("missing configuration: %d", code)
 	}
-	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
+	conf := writeAuthCheckConfig(t, srv, testToken, 0o640)
 	// A configuration other users can change could send the passwords
 	// anywhere.
 	if err := os.Chmod(conf, 0o666); err != nil {
@@ -248,7 +270,7 @@ func TestMailAuthTemporaryFailures(t *testing.T) {
 	})
 	moved := httptest.NewTLSServer(mux)
 	defer moved.Close()
-	if code := try(writeMailAuthConfig(t, moved, testToken, 0o640)); code != exitTemporary || followed {
+	if code := try(writeAuthCheckConfig(t, moved, testToken, 0o640)); code != exitTemporary || followed {
 		t.Errorf("redirect: code %d, followed %v", code, followed)
 	}
 	srv.Close()
@@ -257,20 +279,20 @@ func TestMailAuthTemporaryFailures(t *testing.T) {
 	}
 }
 
-// TestMailAuthExecReply runs the command as Dovecot would: credentials on
+// TestAuthCheckExecReply runs the command as Dovecot would: credentials on
 // fd 3, then the reply program replaces it with USER set.
-func TestMailAuthExecReply(t *testing.T) {
-	if os.Getenv("LIBREDS_MAILAUTH_CHILD") == "1" {
+func TestAuthCheckExecReply(t *testing.T) {
+	if os.Getenv("LIBREDS_AUTHCHECK_CHILD") == "1" {
 		for i, a := range os.Args {
 			if a == "--" {
-				mailAuthMain(context.Background(), os.Args[i+1:])
+				authCheckMain(context.Background(), os.Args[i+1:])
 			}
 		}
 		t.Fatal("no -- in the arguments")
 	}
 	srv := fakeConsole(t, nil)
 	defer srv.Close()
-	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
+	conf := writeAuthCheckConfig(t, srv, testToken, 0o640)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -283,8 +305,8 @@ func TestMailAuthExecReply(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'user=%s' \"$USER\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestMailAuthExecReply$", "--", "-config", conf, script)
-	cmd.Env = append(os.Environ(), "LIBREDS_MAILAUTH_CHILD=1", "SERVICE=imap", "TCPREMOTEIP=192.0.2.10", "USER=dovecot")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestAuthCheckExecReply$", "--", "-config", conf, script)
+	cmd.Env = append(os.Environ(), "LIBREDS_AUTHCHECK_CHILD=1", "SERVICE=imap", "TCPREMOTEIP=192.0.2.10", "USER=dovecot")
 	cmd.ExtraFiles = []*os.File{r}
 	out, err := cmd.CombinedOutput()
 	if err != nil {

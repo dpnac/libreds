@@ -6,7 +6,7 @@ LibreDS garde son état dans deux endroits, à sauvegarder **ensemble** :
 |---|---|---|
 | Base PostgreSQL `libreds` | comptes d'administration, rôles, audit, organisation, contrôleurs, mots de passe d'application (empreintes), points d'entrée… | tout est perdu |
 | `/var/lib/libreds/` | `master.key` (clé maîtresse), `tls/` (autorité interne `ca.key` / `ca.crt`, certificats publics) | secrets TOTP, identifiants de l'annuaire et des fournisseurs DNS illisibles ; compagnons et réplicas qui ne reconnaissent plus la console |
-| `/etc/libreds/` | `libreds.yaml` (et, sur un serveur de messagerie, `mail-auth.*`) | configuration à refaire |
+| `/etc/libreds/` | `libreds.yaml` (et, sur un serveur de messagerie, `auth-check.*`) | configuration à refaire |
 
 La clé maîtresse chiffre les secrets stockés en base : une copie de la base sans **sa** `master.key`
 ne sert à rien, et la clé seule non plus. Rangez les sauvegardes hors de la machine, avec des droits

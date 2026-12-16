@@ -119,7 +119,7 @@
 		copied = what;
 	}
 	const confSnippet = $derived(
-		`# /etc/libreds/mail-auth.conf\nurl = ${typeof location === 'undefined' ? 'https://console' : location.origin}\ntoken_file = /etc/libreds/mail-auth.token\n# nom des comptes pour Dovecot : mail, login ou upn\nusername = mail`
+		`# /etc/libreds/auth-check.conf\nurl = ${typeof location === 'undefined' ? 'https://console' : location.origin}\ntoken_file = /etc/libreds/auth-check.token\n# nom des comptes pour Dovecot : mail, login ou upn\nusername = mail`
 	);
 </script>
 
@@ -185,7 +185,7 @@
 			{#if canWrite}<button type="button" class="btn sm" onclick={() => openClient(null)}>+ Client</button>{/if}
 		</div>
 		<p class="muted small" style="margin-top: 6px">
-			Les serveurs qui vérifient les connexions auprès de LibreDS : Dovecot et Postfix avec <span class="mono">libreds mail-auth</span> (PAM sous
+			Les serveurs qui vérifient les connexions auprès de LibreDS : Dovecot et Postfix avec <span class="mono">libreds auth-check</span> (PAM sous
 			Dovecot 2.4, checkpassword sous 2.3). Un mot de passe qui commence par <span class="mono">lds_app_</span> n’est jamais envoyé à l’annuaire :
 			une erreur ne verrouille pas le compte AD. Les autres mots de passe ne sont acceptés que si le client autorise le mot de passe de l’annuaire.
 		</p>
@@ -254,12 +254,12 @@
 	<Modal title="Jeton de {token.name}" onclose={() => ((token = null), (copied = ''))}>
 		<div class="stack">
 			<p style="margin: 0">
-				À enregistrer sur le serveur de messagerie dans <span class="mono">/etc/libreds/mail-auth.token</span> (lisible par root et Dovecot
+				À enregistrer sur le serveur de messagerie dans <span class="mono">/etc/libreds/auth-check.token</span> (lisible par root et Dovecot
 				seulement). Il ne sera plus affiché :
 			</p>
 			<code class="otp secret">{token.token}</code>
 			<div class="row"><button type="button" class="btn" onclick={() => copy('token', token!.token)}>{copied === 'token' ? 'Copié' : 'Copier le jeton'}</button></div>
-			<p class="small" style="margin: 0">Configuration de <span class="mono">libreds mail-auth</span> :</p>
+			<p class="small" style="margin: 0">Configuration de <span class="mono">libreds auth-check</span> :</p>
 			<pre class="snippet">{confSnippet}</pre>
 			<div class="row"><button type="button" class="btn sm" onclick={() => copy('conf', confSnippet)}>{copied === 'conf' ? 'Copié' : 'Copier la configuration'}</button></div>
 			<p class="muted small" style="margin: 0">

@@ -33,7 +33,8 @@ autres sections (SSO, appareils, politiques…) avec la phase qui les livrera.
 - Un secret par appareil ou par agent, limité à des usages (IMAP, POP3, SMTP), à des réseaux, avec
   échéance ; affiché une seule fois, stocké haché ; jamais envoyé à Samba.
 - Clients d'authentification (jeton `lds_svc_`) et `POST /api/v1/auth/check`.
-- Pont `libreds mail-auth` pour Dovecot 2.4 (PAM) et 2.3 (checkpassword), Postfix par Dovecot SASL :
+- Pont `libreds auth-check` pour Dovecot 2.4 (PAM) et 2.3 (checkpassword), Postfix par Dovecot SASL,
+  et tout autre service PAM (correspondance service → usage par la clé `services`) :
   voir [messagerie.md](messagerie.md).
 - Révocation au départ, à la suppression du compte et, au choix, à la réinitialisation du mot de passe ;
   création pour un compte privilégié réservée aux détenteurs de `admins.write`.
