@@ -30,6 +30,9 @@ type Connector interface {
 	LoginTaken(ctx context.Context, login string) (bool, error)
 	FindUser(ctx context.Context, name string) (directory.User, error)
 	CheckPassword(ctx context.Context, u directory.User, password string) (bool, error)
+	CheckTemporaryPassword(ctx context.Context, u directory.User, password string) (bool, error)
+	ChangePassword(ctx context.Context, u directory.User, current, next string) error
+	GroupsOf(ctx context.Context, dn string) ([]directory.Group, error)
 	AddressTaken(ctx context.Context, addr string) (bool, error)
 	UsersOU() string
 	GroupsOU() string
@@ -47,6 +50,8 @@ type Service struct {
 	// revoker removes credentials kept outside the directory (application
 	// passwords) when a user leaves or is deleted.
 	revoker CredentialRevoker
+	// sessions ends a leaving user's single sign-on sessions.
+	sessions CredentialRevoker
 }
 
 // CredentialRevoker removes the credentials LibreDS keeps for a user
@@ -57,6 +62,9 @@ type CredentialRevoker interface {
 
 // SetRevoker sets what removes a leaving user's application passwords.
 func (s *Service) SetRevoker(r CredentialRevoker) { s.revoker = r }
+
+// SetSessionRevoker sets what ends a leaving user's sign-in sessions.
+func (s *Service) SetSessionRevoker(r CredentialRevoker) { s.sessions = r }
 
 // New returns a Service. hidden lists the logins of the accounts LibreDS
 // uses itself (the directory service account).

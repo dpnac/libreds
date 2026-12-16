@@ -14,6 +14,7 @@ type specOperation struct {
 	Security   *[]map[string][]string `yaml:"security"`
 	Permission string                 `yaml:"x-permission"`
 	Stages     []string               `yaml:"x-stages"`
+	UserStages []string               `yaml:"x-user-stages"`
 }
 
 // TestOpenAPICoversRoutes enforces the project rule "every API route is in
@@ -65,6 +66,13 @@ func TestOpenAPICoversRoutes(t *testing.T) {
 		isDevice := op.Security != nil && len(*op.Security) == 1 && (*op.Security)[0]["device"] != nil
 		if isDevice != (rt.access == device) {
 			t.Errorf("%s: device security in spec = %v, in router = %v", key, isDevice, rt.access == device)
+		}
+		isUser := op.Security != nil && len(*op.Security) == 1 && (*op.Security)[0]["userSession"] != nil
+		if isUser != (rt.access == user) {
+			t.Errorf("%s: userSession security in spec = %v, in router = %v", key, isUser, rt.access == user)
+		}
+		if !slices.Equal(op.UserStages, rt.userStages) {
+			t.Errorf("%s: x-user-stages %v, router allows %v", key, op.UserStages, rt.userStages)
 		}
 		if op.Permission != string(rt.perm) {
 			t.Errorf("%s: x-permission %q, router requires %q", key, op.Permission, rt.perm)

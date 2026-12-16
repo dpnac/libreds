@@ -1,0 +1,656 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/dpnac/libreds/internal/apppass"
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/sso"
+)
+
+// ssoError maps SSO errors to API errors.
+func ssoError(err error) error {
+	var fe sso.FieldErrors
+	if errors.As(err, &fe) {
+		return fieldErrors(fe).err()
+	}
+	switch {
+	case errors.Is(err, sso.ErrNotFound):
+		return errNotFound
+	case errors.Is(err, sso.ErrNotEnabled):
+		return errorf(http.StatusConflict, "sso_disabled", "single sign-on is not enabled")
+	case errors.Is(err, sso.ErrHydraUnavailable):
+		return errorf(http.StatusServiceUnavailable, "sso_unavailable", "the single sign-on server is not available")
+	case errors.Is(err, sso.ErrInvalidCredentials), errors.Is(err, directory.ErrInvalidCredentials):
+		return errorf(http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+	case errors.Is(err, sso.ErrAccountDisabled):
+		return errorf(http.StatusForbidden, "account_disabled", "this account is disabled")
+	case errors.Is(err, sso.ErrInvalidCode):
+		return errorf(http.StatusUnauthorized, "invalid_code", "invalid code")
+	case errors.Is(err, sso.ErrAppNotAllowed):
+		return errorf(http.StatusForbidden, "app_not_allowed", "this account may not use this application")
+	case errors.Is(err, sso.ErrChallenge):
+		return errorf(http.StatusGone, "sign_in_expired", "the sign-in request expired: start again from the application")
+	case errors.Is(err, sso.ErrStage):
+		return errorf(http.StatusForbidden, "stage_required", "this step is not expected now")
+	case errors.Is(err, sso.ErrSessionInvalid):
+		return errUnauthorized
+	}
+	return dirError(err)
+}
+
+func (s *Server) requireSSO() error {
+	if s.sso == nil {
+		return errorf(http.StatusConflict, "sso_disabled", "single sign-on is not enabled")
+	}
+	return nil
+}
+
+// ------------------------------------------------------------ admin
+
+func (s *Server) ssoSettings(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	st, err := s.sso.Settings(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) updateSSOSettings(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var in sso.SettingsUpdate
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	st, err := s.sso.UpdateSettings(r.Context(), in)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) listSSOClients(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	cs, err := s.sso.Clients(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"clients": cs})
+	return nil
+}
+
+func (s *Server) getSSOClient(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	c, err := s.sso.Client(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, c)
+	return nil
+}
+
+func (s *Server) createSSOClient(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var in sso.ClientInput
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	c, secret, err := s.sso.CreateClient(r.Context(), in)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"client": c, "secret": secret})
+	return nil
+}
+
+func (s *Server) updateSSOClient(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var in sso.ClientInput
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if in.Kind != "" {
+		return fieldErrors{"kind": "read_only"}.err()
+	}
+	c, err := s.sso.UpdateClient(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, c)
+	return nil
+}
+
+func (s *Server) rotateSSOClient(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	secret, err := s.sso.RotateSecret(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"secret": secret})
+	return nil
+}
+
+func (s *Server) deleteSSOClient(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	if err := s.sso.DeleteClient(r.Context(), r.PathValue("id")); err != nil {
+		return ssoError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// userSSO returns a user's second factor and sign-in sessions.
+func (s *Server) userSSO(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	u, err := s.dir.User(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dirError(err)
+	}
+	mfa, err := s.sso.MFA(r.Context(), u.GUID)
+	if err != nil {
+		return err
+	}
+	sessions, err := s.sso.Sessions(r.Context(), u.GUID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mfa": mfa, "sessions": sessions})
+	return nil
+}
+
+func (s *Server) revokeUserSessions(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	u, err := s.dir.User(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dirError(err)
+	}
+	n, err := s.sso.RevokeUser(r.Context(), u)
+	if err != nil {
+		return err
+	}
+	if err := audit.Record(r.Context(), s.pool, audit.Entry{
+		Action: "sso.session.revoke_all", TargetType: "user", TargetID: u.GUID, TargetName: u.Login,
+		Details: map[string]int{"sessions": n},
+	}); err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": n})
+	return nil
+}
+
+func (s *Server) resetUserMFA(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	u, err := s.dir.User(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dirError(err)
+	}
+	if err := s.sso.ResetMFA(r.Context(), u); err != nil {
+		return ssoError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// ------------------------------------------------------------ sign-in
+
+// ssoStatus tells the sign-in page whether the SSO is on.
+func (s *Server) ssoStatus(w http.ResponseWriter, r *http.Request) error {
+	resp := map[string]any{"enabled": false}
+	if s.sso != nil {
+		st, err := s.sso.Settings(r.Context())
+		if err != nil {
+			return err
+		}
+		resp["enabled"] = st.Enabled
+	}
+	if o, err := org.Get(r.Context(), s.pool); err == nil {
+		resp["organization"] = o.Name
+		resp["domain"] = o.ADDomain
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+type userPrincipalKey struct{}
+
+func withUserSession(ctx context.Context, sess *sso.UserSession) context.Context {
+	return context.WithValue(ctx, userPrincipalKey{}, sess)
+}
+
+func userSessionFrom(ctx context.Context) *sso.UserSession {
+	p, _ := ctx.Value(userPrincipalKey{}).(*sso.UserSession)
+	return p
+}
+
+func (s *Server) authenticateUser(r *http.Request) (*sso.UserSession, error) {
+	if s.sso == nil {
+		return nil, errUnauthorized
+	}
+	c, err := r.Cookie(sso.SessionCookie)
+	if err != nil {
+		return nil, errUnauthorized
+	}
+	sess, err := s.sso.Authenticate(r.Context(), c.Value)
+	if errors.Is(err, sso.ErrSessionInvalid) {
+		return nil, errUnauthorized
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &sess, nil
+}
+
+func (s *Server) setUserCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see setSessionCookie.
+		Name: sso.SessionCookie, Value: token, Path: "/",
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func (s *Server) clearUserCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see setSessionCookie.
+		Name: sso.SessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode,
+	})
+}
+
+type userStageResponse struct {
+	Stage     string    `json:"stage"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var req loginRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
+		return fieldErrors{"username": "required", "password": "required"}.err()
+	}
+	ip := clientIP(r.Context())
+	userKey := "sso:" + ip + ":" + strings.ToLower(strings.TrimSpace(req.Username))
+	addrKey := "sso:" + ip
+	if s.checkUserFail.blocked(userKey) || s.checkAddrFail.blocked(addrKey) {
+		w.Header().Set("Retry-After", "60")
+		return errRateLimited
+	}
+	token, sess, err := s.sso.SignIn(r.Context(), req.Username, req.Password, ip, r.UserAgent())
+	if errors.Is(err, sso.ErrInvalidCredentials) {
+		s.checkUserFail.allow(userKey)
+		s.checkAddrFail.allow(addrKey)
+	}
+	if err != nil {
+		return ssoError(err)
+	}
+	s.setUserCookie(w, token)
+	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
+	return nil
+}
+
+func (s *Server) userSession(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	resp := map[string]any{"stage": sess.Stage, "expires_at": sess.ExpiresAt, "login": sess.Login}
+	if u, err := s.sso.SessionUser(r.Context(), *sess); err == nil {
+		resp["display_name"] = u.DisplayName
+		resp["given_name"] = u.GivenName
+		resp["family_name"] = u.FamilyName
+		resp["must_change_password"] = u.MustChangePassword
+	}
+	writeJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+func (s *Server) userSignOut(w http.ResponseWriter, r *http.Request) error {
+	if err := s.sso.EndSession(r.Context(), *userSessionFrom(r.Context())); err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	s.clearUserCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) userMFA(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	sess := userSessionFrom(r.Context())
+	if err := s.sso.VerifyMFA(r.Context(), sess, req.Code); err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
+	return nil
+}
+
+func (s *Server) userBeginTOTP(w http.ResponseWriter, r *http.Request) error {
+	setup, err := s.sso.EnrollBegin(r.Context(), *userSessionFrom(r.Context()))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, setup)
+	return nil
+}
+
+func (s *Server) userConfirmTOTP(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	sess := userSessionFrom(r.Context())
+	codes, err := s.sso.EnrollConfirm(r.Context(), sess, req.Code)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"stage": sess.Stage, "expires_at": sess.ExpiresAt, "recovery_codes": codes})
+	return nil
+}
+
+func (s *Server) userChangePassword(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	if req.Current == "" || req.New == "" {
+		return fieldErrors{"current_password": "required", "new_password": "required"}.err()
+	}
+	sess := userSessionFrom(r.Context())
+	if err := s.sso.ChangePassword(r.Context(), sess, req.Current, req.New); err != nil {
+		if errors.Is(err, directory.ErrInvalidCredentials) {
+			return errorf(http.StatusUnprocessableEntity, "invalid_current_password", "the current password is wrong")
+		}
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
+	return nil
+}
+
+// ------------------------------------------------------------ Hydra requests
+
+func (s *Server) ssoLoginInfo(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	app, err := s.sso.LoginInfo(r.Context(), r.URL.Query().Get("login_challenge"))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app": app})
+	return nil
+}
+
+type challengeRequest struct {
+	Challenge string `json:"challenge"`
+}
+
+func (s *Server) ssoAcceptLogin(w http.ResponseWriter, r *http.Request) error {
+	var req challengeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	to, err := s.sso.AcceptLogin(r.Context(), req.Challenge, userSessionFrom(r.Context()))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect_to": to})
+	return nil
+}
+
+func (s *Server) ssoConsent(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var req challengeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	to, app, err := s.sso.Consent(r.Context(), req.Challenge)
+	if errors.Is(err, sso.ErrAppNotAllowed) {
+		e := errorf(http.StatusForbidden, "app_not_allowed", "this account may not use this application")
+		e.Details = map[string]any{"app": app}
+		return e
+	}
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"redirect_to": to})
+	return nil
+}
+
+func (s *Server) ssoLogout(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var req challengeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	sess, _ := s.authenticateUser(r)
+	to, err := s.sso.Logout(r.Context(), req.Challenge, sess)
+	if err != nil {
+		return ssoError(err)
+	}
+	s.clearUserCookie(w)
+	writeJSON(w, http.StatusOK, map[string]string{"redirect_to": to})
+	return nil
+}
+
+// ------------------------------------------------------------ Mon espace
+
+func (s *Server) sessionUser(r *http.Request) (directory.User, *sso.UserSession, error) {
+	sess := userSessionFrom(r.Context())
+	u, err := s.sso.SessionUser(r.Context(), *sess)
+	if err != nil {
+		return directory.User{}, nil, ssoError(err)
+	}
+	return u, sess, nil
+}
+
+func (s *Server) account(w http.ResponseWriter, r *http.Request) error {
+	u, _, err := s.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	groups, err := s.dir.UserGroups(r.Context(), u)
+	if err != nil {
+		return dirError(err)
+	}
+	names := make([]string, 0, len(groups))
+	for _, g := range groups {
+		names = append(names, g.Name)
+	}
+	mfa, err := s.sso.MFA(r.Context(), u.GUID)
+	if err != nil {
+		return err
+	}
+	n := 0
+	if s.apppass != nil {
+		ps, err := s.apppass.List(r.Context(), u.GUID)
+		if err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		n = len(ps)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"user": map[string]any{
+			"id": u.GUID, "login": u.Login, "upn": u.UPN, "mail": u.Mail, "dn": u.DN, "ou": u.OU,
+			"given_name": u.GivenName, "family_name": u.FamilyName, "display_name": u.DisplayName,
+			"title": u.Title, "department": u.Department, "must_change_password": u.MustChangePassword,
+			"password_last_set": u.PasswordLastSet,
+		},
+		"groups": names, "mfa": mfa, "app_passwords": n,
+	})
+	return nil
+}
+
+func (s *Server) accountApps(w http.ResponseWriter, r *http.Request) error {
+	u, _, err := s.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	apps, err := s.sso.UserApps(r.Context(), u)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"apps": apps})
+	return nil
+}
+
+func (s *Server) accountSessions(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	list, err := s.sso.Sessions(r.Context(), sess.UserID)
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	cs, err := s.sso.Clients(r.Context())
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	names := map[string]string{}
+	for _, c := range cs {
+		names[c.ID] = c.Name
+	}
+	type view struct {
+		sso.UserSession
+		AppNames []string `json:"app_names"`
+	}
+	out := make([]view, 0, len(list))
+	for _, l := range list {
+		l.Current = l.ID == sess.ID
+		v := view{UserSession: l, AppNames: []string{}}
+		for _, a := range l.Apps {
+			if n, ok := names[a]; ok {
+				v.AppNames = append(v.AppNames, n)
+			}
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+	return nil
+}
+
+func (s *Server) accountRevokeSession(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	id := r.PathValue("id")
+	if err := s.sso.RevokeSession(withUserActor(r.Context(), sess), sess.UserID, id); err != nil {
+		return ssoError(err)
+	}
+	if id == sess.ID {
+		s.clearUserCookie(w)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) accountRevokeOthers(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	n, err := s.sso.RevokeOthers(r.Context(), sess.UserID, sess.ID)
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	if err := audit.Record(withUserActor(r.Context(), sess), s.pool, audit.Entry{
+		Action: "sso.session.revoke_others", TargetType: "user", TargetID: sess.UserID, TargetName: sess.Login,
+		Details: map[string]int{"sessions": n},
+	}); err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"revoked": n})
+	return nil
+}
+
+func (s *Server) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) error {
+	u, _, err := s.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	codes, err := s.sso.RegenerateRecoveryCodes(r.Context(), u)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": codes})
+	return nil
+}
+
+func (s *Server) accountAppPasswords(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	ps, err := s.apppass.List(r.Context(), sess.UserID)
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"app_passwords": ps})
+	return nil
+}
+
+func (s *Server) accountCreateAppPassword(w http.ResponseWriter, r *http.Request) error {
+	u, _, err := s.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	var in apppass.NewPassword
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	p, token, err := s.apppass.Create(r.Context(), u, in)
+	if err != nil {
+		return appPassError(err)
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"app_password": p, "password": token})
+	return nil
+}
+
+func (s *Server) accountRevokeAppPassword(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	if err := s.apppass.Revoke(r.Context(), sess.UserID, r.PathValue("id")); err != nil {
+		return appPassError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// withUserActor names the directory user in the audit entries of their
+// own actions.
+func withUserActor(ctx context.Context, sess *sso.UserSession) context.Context {
+	a := audit.ActorFrom(ctx)
+	a.ID, a.Name = sess.UserID, sess.Login
+	return audit.WithActor(ctx, a)
+}

@@ -264,8 +264,12 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := json.Unmarshal(plain, &sec); err != nil {
 		return fmt.Errorf("decode sso secrets: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS `+Schema); err != nil {
-		return fmt.Errorf("create schema %s: %w", Schema, err)
+	schema := s.runner.Schema
+	if schema == "" {
+		schema = Schema
+	}
+	if _, err := s.pool.Exec(ctx, `CREATE SCHEMA IF NOT EXISTS `+pgx.Identifier{schema}.Sanitize()); err != nil {
+		return fmt.Errorf("create schema %s: %w", schema, err)
 	}
 	s.runner.Apply(&RunConfig{Issuer: r.Issuer, SystemSecrets: sec.System, CookieSecrets: sec.Cookie})
 	return nil

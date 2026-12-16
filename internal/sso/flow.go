@@ -1,0 +1,489 @@
+package sso
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/directory"
+)
+
+// Errors of the sign-in flow.
+var (
+	ErrInvalidCredentials = errors.New("sso: invalid credentials")
+	ErrAccountDisabled    = errors.New("sso: account disabled or expired")
+	// ErrAppNotAllowed: the user is not in the application's groups, or
+	// the application is disabled.
+	ErrAppNotAllowed = errors.New("sso: application not allowed")
+	// ErrChallenge: the request of the application is unknown or expired.
+	ErrChallenge = errors.New("sso: sign-in request expired")
+	ErrStage     = errors.New("sso: wrong sign-in stage")
+)
+
+// AppInfo names the application a sign-in is for.
+type AppInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func usable(u directory.User, now time.Time) bool {
+	return u.Enabled && (u.Expires == nil || now.Before(*u.Expires))
+}
+
+// SignIn checks a directory password and opens a session at the stage
+// that follows. A wrong password and an unknown account are the same
+// error; the state of an account is only told to whoever knows its
+// password.
+func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (string, UserSession, error) {
+	if _, err := s.enabled(ctx); err != nil {
+		return "", UserSession{}, err
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || password == "" || len(name) > 256 || len(password) > 512 {
+		return "", UserSession{}, ErrInvalidCredentials
+	}
+	u, err := s.dir.FindUser(ctx, name)
+	if errors.Is(err, directory.ErrNotFound) {
+		return "", UserSession{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return "", UserSession{}, fmt.Errorf("find user: %w", err)
+	}
+	ok, err := s.dir.CheckPassword(ctx, u, password)
+	if err != nil {
+		return "", UserSession{}, fmt.Errorf("check password: %w", err)
+	}
+	if !ok && u.MustChangePassword && u.Enabled {
+		// A temporary password: the domain refuses the bind even when it
+		// is right.
+		if ok, err = s.dir.CheckTemporaryPassword(ctx, u, password); err != nil {
+			return "", UserSession{}, fmt.Errorf("check password: %w", err)
+		}
+	}
+	if !ok {
+		s.recordSignIn(ctx, u, audit.Failure, "invalid_credentials")
+		return "", UserSession{}, ErrInvalidCredentials
+	}
+	if !usable(u, s.now()) {
+		s.recordSignIn(ctx, u, audit.Failure, "account_disabled")
+		return "", UserSession{}, ErrAccountDisabled
+	}
+	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodPassword}}
+	stage, err := s.nextStage(ctx, u, tmp)
+	if err != nil {
+		return "", UserSession{}, err
+	}
+	token, sess, err := s.newSession(ctx, u, stage, ip, ua)
+	if err != nil {
+		return "", UserSession{}, err
+	}
+	if stage == StageFull {
+		s.recordSignIn(ctx, u, audit.Success, "")
+	}
+	return token, sess, nil
+}
+
+func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome audit.Outcome, reason string) {
+	e := audit.Entry{Action: "sso.sign_in", TargetType: "user", TargetID: u.GUID, TargetName: u.Login, Outcome: outcome}
+	if reason != "" {
+		e.Details = map[string]string{"reason": reason}
+	}
+	a := audit.ActorFrom(ctx)
+	a.Name = u.Login
+	if err := audit.Record(audit.WithActor(ctx, a), s.pool, e); err != nil {
+		s.log.Warn("sso: audit sign-in", "err", err)
+	}
+}
+
+// nextStage decides what a session still needs: the second factor, a
+// new password, setting up a second factor, or nothing.
+func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSession) (string, error) {
+	mfa, err := s.MFA(ctx, u.GUID)
+	if err != nil {
+		return "", err
+	}
+	if mfa.TOTP && !slices.Contains(sess.Methods, MethodOTP) && !slices.Contains(sess.Methods, MethodRecovery) {
+		return StageMFA, nil
+	}
+	if u.MustChangePassword {
+		return StagePassword, nil
+	}
+	st, err := s.Settings(ctx)
+	if err != nil {
+		return "", err
+	}
+	if st.RequireMFA && !mfa.TOTP {
+		return StageEnroll, nil
+	}
+	return StageFull, nil
+}
+
+// advance moves a session to the stage that follows a completed step.
+func (s *Service) advance(ctx context.Context, sess *UserSession, method string) error {
+	u, err := s.dir.User(ctx, sess.UserID)
+	if err != nil {
+		return fmt.Errorf("load user: %w", err)
+	}
+	if !usable(u, s.now()) {
+		_ = s.EndSession(ctx, *sess)
+		return ErrAccountDisabled
+	}
+	if method != "" && !slices.Contains(sess.Methods, method) {
+		sess.Methods = append(sess.Methods, method)
+	}
+	stage, err := s.nextStage(ctx, u, *sess)
+	if err != nil {
+		return err
+	}
+	wasFull := sess.Stage == StageFull
+	if err := s.setStage(ctx, sess, stage, method); err != nil {
+		return err
+	}
+	if stage == StageFull && !wasFull {
+		s.recordSignIn(ctx, u, audit.Success, "")
+	}
+	return nil
+}
+
+// VerifyMFA completes the second factor stage.
+func (s *Service) VerifyMFA(ctx context.Context, sess *UserSession, code string) error {
+	if sess.Stage != StageMFA {
+		return ErrStage
+	}
+	method, err := s.VerifyCode(ctx, sess.UserID, code)
+	if err != nil {
+		return err
+	}
+	return s.advance(ctx, sess, method)
+}
+
+// SessionUser returns the directory account of a session.
+func (s *Service) SessionUser(ctx context.Context, sess UserSession) (directory.User, error) {
+	u, err := s.dir.User(ctx, sess.UserID)
+	if err != nil {
+		return directory.User{}, fmt.Errorf("load user: %w", err)
+	}
+	return u, nil
+}
+
+// EnrollBegin starts setting up the second factor during sign-in (stage
+// enroll) or from Mon espace (full session).
+func (s *Service) EnrollBegin(ctx context.Context, sess UserSession) (TOTPSetup, error) {
+	if sess.Stage != StageEnroll && sess.Stage != StageFull {
+		return TOTPSetup{}, ErrStage
+	}
+	u, err := s.SessionUser(ctx, sess)
+	if err != nil {
+		return TOTPSetup{}, err
+	}
+	return s.BeginTOTP(ctx, u)
+}
+
+// EnrollConfirm confirms the authenticator app; at stage enroll, the
+// sign-in goes on.
+func (s *Service) EnrollConfirm(ctx context.Context, sess *UserSession, code string) ([]string, error) {
+	if sess.Stage != StageEnroll && sess.Stage != StageFull {
+		return nil, ErrStage
+	}
+	u, err := s.SessionUser(ctx, *sess)
+	if err != nil {
+		return nil, err
+	}
+	codes, err := s.ConfirmTOTP(ctx, u, code)
+	if err != nil {
+		return nil, err
+	}
+	if sess.Stage == StageEnroll {
+		if err := s.advance(ctx, sess, MethodOTP); err != nil {
+			return nil, err
+		}
+	}
+	return codes, nil
+}
+
+// ChangePassword changes the user's directory password (stage password
+// during sign-in, or from Mon espace).
+func (s *Service) ChangePassword(ctx context.Context, sess *UserSession, current, next string) error {
+	if sess.Stage != StagePassword && sess.Stage != StageFull {
+		return ErrStage
+	}
+	u, err := s.SessionUser(ctx, *sess)
+	if err != nil {
+		return err
+	}
+	if current == next {
+		return directory.ErrPasswordPolicy
+	}
+	if err := s.dir.ChangeOwnPassword(ctx, u, current, next); err != nil {
+		return err //nolint:wrapcheck // directory errors are matched by callers.
+	}
+	if sess.Stage == StagePassword {
+		return s.advance(ctx, sess, "")
+	}
+	// Other sessions were opened with the former password.
+	if _, err := s.RevokeOthers(ctx, u.GUID, sess.ID); err != nil {
+		s.log.Warn("sso: close other sessions after a password change", "err", err)
+	}
+	return nil
+}
+
+// ------------------------------------------------------------ Hydra
+
+// LoginInfo reads a login request of an application.
+func (s *Service) LoginInfo(ctx context.Context, challenge string) (AppInfo, error) {
+	h, err := s.hydra()
+	if err != nil {
+		return AppInfo{}, err
+	}
+	lr, err := h.LoginRequest(ctx, challenge)
+	if err != nil {
+		return AppInfo{}, challengeErr(err)
+	}
+	return s.appInfo(ctx, lr.Client.ClientID), nil
+}
+
+func (s *Service) appInfo(ctx context.Context, id string) AppInfo {
+	c, err := s.Client(ctx, id)
+	if err != nil {
+		return AppInfo{ID: id, Name: id}
+	}
+	return AppInfo{ID: c.ID, Name: c.Name}
+}
+
+func challengeErr(err error) error {
+	var he *hydraError
+	if errors.Is(err, errHydraNotFound) || (errors.As(err, &he) && (he.Status == 404 || he.Status == 410 || he.Status == 400)) {
+		return ErrChallenge
+	}
+	return err
+}
+
+// AcceptLogin answers an application's login request with a signed-in
+// session and returns where to send the browser.
+func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserSession) (string, error) {
+	if sess.Stage != StageFull {
+		return "", ErrStage
+	}
+	h, err := s.hydra()
+	if err != nil {
+		return "", err
+	}
+	lr, err := h.LoginRequest(ctx, challenge)
+	if err != nil {
+		return "", challengeErr(err)
+	}
+	if lr.Skip && lr.Subject != sess.UserID {
+		// Hydra remembers another account in this browser: end that
+		// session; the application starts the sign-in again.
+		if err := h.RevokeLoginSessions(ctx, "", lr.SessionID); err != nil {
+			return "", err
+		}
+		return "", ErrChallenge
+	}
+	if _, err := s.allowed(ctx, lr.Client.ClientID, sess.UserID); err != nil {
+		return "", err
+	}
+	amr := slices.Clone(sess.Methods)
+	acr := "1"
+	if slices.Contains(amr, MethodOTP) || slices.Contains(amr, MethodRecovery) {
+		amr = append(amr, "mfa")
+		acr = "2"
+	}
+	remember := int64(time.Until(sess.ExpiresAt).Seconds())
+	to, err := h.AcceptLogin(ctx, challenge, LoginAccept{
+		Subject: sess.UserID, Remember: remember > 60, RememberFor: max(remember, 0), ACR: acr, AMR: amr,
+	})
+	if err != nil {
+		return "", challengeErr(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+UPDATE user_sessions SET hydra_sid = CASE WHEN $2 <> '' THEN $2 ELSE hydra_sid END,
+       apps = CASE WHEN $3 = ANY(apps) THEN apps ELSE array_append(apps, $3) END
+WHERE id = $1`, sess.ID, lr.SessionID, lr.Client.ClientID); err != nil {
+		s.log.Warn("sso: record application sign-in", "err", err)
+	}
+	return to, nil
+}
+
+// allowed checks that a user may sign in to an application.
+func (s *Service) allowed(ctx context.Context, clientID, userID string) (Client, error) {
+	c, err := s.Client(ctx, clientID)
+	if errors.Is(err, ErrNotFound) {
+		return Client{}, ErrAppNotAllowed
+	}
+	if err != nil {
+		return Client{}, err
+	}
+	if !c.Enabled || c.Kind == KindService {
+		return c, ErrAppNotAllowed
+	}
+	if len(c.AllowedGroups) == 0 {
+		return c, nil
+	}
+	u, err := s.dir.User(ctx, userID)
+	if err != nil {
+		return c, fmt.Errorf("load user: %w", err)
+	}
+	groups, err := s.dir.UserGroups(ctx, u)
+	if err != nil {
+		return c, fmt.Errorf("load groups: %w", err)
+	}
+	for _, g := range groups {
+		if slices.Contains(c.AllowedGroups, strings.ToLower(g.GUID)) {
+			return c, nil
+		}
+	}
+	return c, ErrAppNotAllowed
+}
+
+// Consent answers an application's consent request: the user's claims
+// go in the tokens. Applications are declared by administrators, so the
+// user is never asked to consent.
+func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInfo, error) {
+	h, err := s.hydra()
+	if err != nil {
+		return "", AppInfo{}, err
+	}
+	cr, err := h.ConsentRequest(ctx, challenge)
+	if err != nil {
+		return "", AppInfo{}, challengeErr(err)
+	}
+	app := s.appInfo(ctx, cr.Client.ClientID)
+	if _, err := s.allowed(ctx, cr.Client.ClientID, cr.Subject); err != nil {
+		return "", app, err
+	}
+	u, err := s.dir.User(ctx, cr.Subject)
+	if err != nil {
+		return "", app, fmt.Errorf("load user: %w", err)
+	}
+	if !usable(u, s.now()) {
+		return "", app, ErrAccountDisabled
+	}
+	var scopes []string
+	for _, sc := range cr.RequestedScope {
+		if slices.Contains(supportedScopes, sc) && !slices.Contains(scopes, sc) {
+			scopes = append(scopes, sc)
+		}
+	}
+	claims, err := s.Claims(ctx, u, scopes)
+	if err != nil {
+		return "", app, err
+	}
+	to, err := h.AcceptConsent(ctx, challenge, ConsentAccept{
+		GrantScope: scopes, GrantAudience: []string{},
+		Session: ConsentSession{IDToken: claims},
+	})
+	if err != nil {
+		return "", app, challengeErr(err)
+	}
+	s.TouchClient(ctx, cr.Client.ClientID)
+	return to, app, nil
+}
+
+// Claims returns the claims of a user for the granted scopes.
+func (s *Service) Claims(ctx context.Context, u directory.User, scopes []string) (map[string]any, error) {
+	c := map[string]any{}
+	if slices.Contains(scopes, "profile") {
+		name := u.DisplayName
+		if name == "" {
+			name = strings.TrimSpace(u.GivenName + " " + u.FamilyName)
+		}
+		c["name"] = name
+		c["given_name"] = u.GivenName
+		c["family_name"] = u.FamilyName
+		c["preferred_username"] = u.Login
+		if u.UPN != "" {
+			c["upn"] = u.UPN
+		}
+	}
+	if slices.Contains(scopes, "email") && u.Mail != "" {
+		c["email"] = u.Mail
+		// Addresses are set by administrators in the directory.
+		c["email_verified"] = true
+	}
+	if slices.Contains(scopes, "groups") {
+		gs, err := s.dir.UserGroups(ctx, u)
+		if err != nil {
+			return nil, fmt.Errorf("load groups: %w", err)
+		}
+		names := make([]string, 0, len(gs))
+		for _, g := range gs {
+			names = append(names, g.Name)
+		}
+		slices.Sort(names)
+		c["groups"] = names
+	}
+	return c, nil
+}
+
+// Logout answers an application's logout request: the LibreDS session
+// of this browser ends too.
+func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSession) (string, error) {
+	h, err := s.hydra()
+	if err != nil {
+		return "", err
+	}
+	lr, err := h.LogoutRequest(ctx, challenge)
+	if err != nil {
+		return "", challengeErr(err)
+	}
+	if lr.SessionID != "" {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE hydra_sid = $1`, lr.SessionID); err != nil {
+			return "", fmt.Errorf("end user session: %w", err)
+		}
+	}
+	if sess != nil {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE id = $1`, sess.ID); err != nil {
+			return "", fmt.Errorf("end user session: %w", err)
+		}
+	}
+	to, err := h.AcceptLogout(ctx, challenge)
+	if err != nil {
+		return "", challengeErr(err)
+	}
+	return to, nil
+}
+
+// MyApp is an application listed in Mon espace.
+type MyApp struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// UserApps lists the enabled applications a user may open.
+func (s *Service) UserApps(ctx context.Context, u directory.User) ([]MyApp, error) {
+	all, err := s.Clients(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var groups []string
+	loaded := false
+	out := []MyApp{}
+	for _, c := range all {
+		if !c.Enabled || c.Kind == KindService || c.LaunchURL() == "" {
+			continue
+		}
+		if len(c.AllowedGroups) > 0 {
+			if !loaded {
+				gs, err := s.dir.UserGroups(ctx, u)
+				if err != nil {
+					return nil, fmt.Errorf("load groups: %w", err)
+				}
+				for _, g := range gs {
+					groups = append(groups, strings.ToLower(g.GUID))
+				}
+				loaded = true
+			}
+			if !slices.ContainsFunc(c.AllowedGroups, func(g string) bool { return slices.Contains(groups, g) }) {
+				continue
+			}
+		}
+		out = append(out, MyApp{ID: c.ID, Name: c.Name, URL: c.LaunchURL()})
+	}
+	return out, nil
+}

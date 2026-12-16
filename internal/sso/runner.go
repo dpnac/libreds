@@ -49,8 +49,11 @@ const (
 type Runner struct {
 	Binary string
 	Dir    string
-	// DSN is Hydra's database: the LibreDS database, schema hydra.
+	// DSN is Hydra's database: the LibreDS database, schema Schema.
 	DSN string
+	// Schema is the PostgreSQL schema of the DSN's search_path, created
+	// before Hydra's migrations (default: Schema).
+	Schema string
 	Log *slog.Logger
 	// OnReady runs each time Hydra (re)starts and answers.
 	OnReady func(ctx context.Context)
@@ -205,15 +208,20 @@ func (r *Runner) runOnce(ctx context.Context, cfg *RunConfig, changed <-chan str
 		return fmt.Errorf("start hydra: %w", err)
 	}
 	r.Log.Info("Hydra started", "pid", cmd.Process.Pid, "issuer", cfg.Issuer)
-	go relayLogs(stdout, r.Log)
+	tail := &lineTail{}
+	logged := make(chan struct{})
+	go func() { defer close(logged); relayLogs(stdout, r.Log, tail) }()
 
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		<-logged
+		done <- cmd.Wait()
+	}()
 	go r.waitReady(pctx)
 
 	select {
 	case err := <-done:
-		return fmt.Errorf("hydra exited: %w", err)
+		return fmt.Errorf("hydra exited: %w: %s", err, tail.String())
 	case <-changed:
 		r.ready.Store(false)
 		stop()
@@ -255,12 +263,37 @@ func lastLines(s string, n int) string {
 	return strings.Join(lines, " | ")
 }
 
+// lineTail keeps the last lines Hydra wrote (why it stopped).
+type lineTail struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (t *lineTail) add(l string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if strings.TrimSpace(l) == "" || strings.Contains(l, "ory.sh/l/sign-up") || strings.Contains(l, "Security Newsletter") {
+		return
+	}
+	t.lines = append(t.lines, l)
+	if len(t.lines) > 3 {
+		t.lines = t.lines[1:]
+	}
+}
+
+func (t *lineTail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return strings.Join(t.lines, " | ")
+}
+
 // relayLogs copies Hydra's JSON log lines to the LibreDS log.
-func relayLogs(rd io.Reader, log *slog.Logger) {
+func relayLogs(rd io.Reader, log *slog.Logger, tail *lineTail) {
 	sc := bufio.NewScanner(rd)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
 		line := sc.Text()
+		tail.add(line)
 		var e struct {
 			Level string `json:"level"`
 			Msg   string `json:"msg"`
@@ -359,7 +392,7 @@ func hydraConfig(cfg *RunConfig, adminSock, publicSock string) ([]byte, error) {
 		"webfinger": map[string]any{
 			"oidc_discovery": map[string]any{"supported_scope": supportedScopes, "supported_claims": supportedClaims},
 		},
-		"log": map[string]any{"level": "warning", "format": "json"},
+		"log": map[string]any{"level": "warn", "format": "json"},
 		"sqa": map[string]any{"opt_out": true},
 	}
 	out, err := yaml.Marshal(c)

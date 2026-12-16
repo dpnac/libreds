@@ -364,17 +364,73 @@ func (s *Service) CheckPassword(ctx context.Context, u directory.User, password 
 	return ok, nil
 }
 
-// Offboarding lists what to do when someone leaves. Revoking sessions,
-// tokens and SSH keys arrives with the SSO and device phases.
+// CheckTemporaryPassword checks a password the user must change at the
+// next logon (a bind refuses it).
+func (s *Service) CheckTemporaryPassword(ctx context.Context, u directory.User, password string) (bool, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return false, err
+	}
+	ok, err := d.CheckTemporaryPassword(ctx, u, password)
+	if err != nil {
+		return false, fmt.Errorf("check password: %w", err)
+	}
+	return ok, nil
+}
+
+// ChangeOwnPassword changes a user's password, knowing the current one
+// (self-service). directory.ErrInvalidCredentials: the current password
+// is wrong; directory.ErrPasswordPolicy: the domain refuses the new one.
+func (s *Service) ChangeOwnPassword(ctx context.Context, u directory.User, current, next string) error {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	if u.Builtin || s.isHidden(u.Login) {
+		return directory.ErrProtected
+	}
+	err = d.ChangePassword(ctx, u, current, next)
+	e := audit.Entry{Action: "users.password.change", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login}
+	switch {
+	case errors.Is(err, directory.ErrInvalidCredentials):
+		e.Outcome, e.Details = audit.Failure, map[string]string{"reason": "invalid_credentials"}
+	case errors.Is(err, directory.ErrPasswordPolicy):
+		e.Outcome, e.Details = audit.Failure, map[string]string{"reason": "password_policy"}
+	case err != nil:
+		return fmt.Errorf("change password: %w", err)
+	}
+	if rerr := s.record(ctx, e); rerr != nil {
+		return rerr
+	}
+	return err //nolint:wrapcheck // directory errors, matched by callers.
+}
+
+// UserGroups returns the groups of a user, nested ones included.
+func (s *Service) UserGroups(ctx context.Context, u directory.User) ([]directory.Group, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gs, err := d.GroupsOf(ctx, u.DN)
+	if err != nil {
+		return nil, fmt.Errorf("user groups: %w", err)
+	}
+	return gs, nil
+}
+
+// Offboarding lists what to do when someone leaves.
 type Offboarding struct {
 	Disable            bool `json:"disable"`
 	RemoveGroups       bool `json:"remove_groups"`
 	RevokeAppPasswords bool `json:"revoke_app_passwords"`
+	// RevokeSessions ends the single sign-on sessions and the tokens of
+	// the applications.
+	RevokeSessions bool `json:"revoke_sessions"`
 }
 
 // Offboard applies the departure actions and returns how many were done.
 func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (directory.User, int, error) {
-	if !in.Disable && !in.RemoveGroups && !in.RevokeAppPasswords {
+	if !in.Disable && !in.RemoveGroups && !in.RevokeAppPasswords && !in.RevokeSessions {
 		return directory.User{}, 0, FieldErrors{"actions": "required"}
 	}
 	d, err := s.connect(ctx)
@@ -421,6 +477,14 @@ func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (dire
 			done["app_passwords_revoked"] = k
 			n++
 		}
+	}
+	if in.RevokeSessions && s.sessions != nil {
+		k, err := s.sessions.RevokeUser(ctx, before)
+		if err != nil {
+			return directory.User{}, 0, fmt.Errorf("revoke sessions: %w", err)
+		}
+		done["sessions_revoked"] = k
+		n++
 	}
 	after, err := d.User(ctx, id)
 	if err != nil {

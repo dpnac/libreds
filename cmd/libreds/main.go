@@ -37,6 +37,7 @@ import (
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/selftls"
+	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/web"
 )
@@ -213,6 +214,34 @@ func runServe(ctx context.Context, args []string) error {
 		return dcSvc.Directory(ctx)
 	}, dcSvc.AgentDomain)
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
+
+	// Single sign-on: Hydra runs on the primary only, next to the console.
+	var hydra *sso.Runner
+	if rep == nil {
+		hydraDSN, err := sso.HydraDSN(e.cfg.Database.URL)
+		if err != nil {
+			return err
+		}
+		hydra = &sso.Runner{
+			Binary: e.cfg.SSO.HydraBinary, Dir: filepath.Join(e.cfg.DataDir, "hydra"), DSN: hydraDSN,
+			Log: log.With("component", "sso"),
+		}
+	}
+	ssoSvc := sso.New(e.pool, box, hydra, dirSvc, log.With("component", "sso"))
+	dirSvc.SetSessionRevoker(ssoSvc)
+	if hydra != nil {
+		hydra.OnReady = ssoSvc.Reconcile
+		queue.Handle("sso.reconcile", func(ctx context.Context, _ tasks.Task) error {
+			ssoSvc.Reconcile(ctx)
+			return nil
+		})
+		queue.Every("sso.reconcile", 10*time.Minute)
+	}
+	queue.Handle("sso.sessions.purge", func(ctx context.Context, _ tasks.Task) error {
+		_, err := ssoSvc.PurgeSessions(ctx)
+		return err //nolint:wrapcheck // already wrapped.
+	})
+	queue.Every("sso.sessions.purge", time.Hour)
 	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error {
 		if err := dcSvc.Bootstrap(ctx); err != nil {
 			return err //nolint:wrapcheck // already wrapped.
@@ -270,11 +299,15 @@ func runServe(ctx context.Context, args []string) error {
 		devSvc.TrustedCAs = []string{string(ca)}
 	}
 
+	var ssoProxy http.Handler
+	if hydra != nil {
+		ssoProxy = hydra.Proxy()
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc,
+		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy,
 	})
 	if err != nil {
 		return err
@@ -288,6 +321,19 @@ func runServe(ctx context.Context, args []string) error {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+
+	hydraDone := make(chan struct{})
+	if hydra != nil {
+		go func() {
+			defer close(hydraDone)
+			hydra.Run(ctx)
+		}()
+		if err := ssoSvc.Start(ctx); err != nil {
+			log.Warn("single sign-on not started", "err", err)
+		}
+	} else {
+		close(hydraDone)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
@@ -325,6 +371,7 @@ func runServe(ctx context.Context, args []string) error {
 	stopWorkers()
 	<-workersDone
 	links.Wait()
+	<-hydraDone
 	return nil
 }
 

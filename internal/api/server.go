@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"net/url"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
+	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 )
 
@@ -69,6 +71,11 @@ type Options struct {
 	// AgentDir holds the agent installers the console serves
 	// (default /usr/share/libreds/agent).
 	AgentDir string
+	// SSO manages the single sign-on (nil: not available).
+	SSO *sso.Service
+	// SSOProxy forwards the public OpenID Connect endpoints to Hydra
+	// (nil: they answer 404).
+	SSOProxy http.Handler
 }
 
 // Server is the HTTP API.
@@ -91,6 +98,8 @@ type Server struct {
 	apppass  *apppass.Store
 	devices  *devices.Service
 	agentMSI *agentFile
+	sso      *sso.Service
+	ssoProxy http.Handler
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -112,6 +121,8 @@ func New(o Options) (*Server, error) {
 		apppass:  o.AppPasswords,
 		devices:  o.Devices,
 		agentMSI: newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
+		sso:      o.SSO,
+		ssoProxy: o.SSOProxy,
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -168,6 +179,7 @@ const (
 	controller               // a libreds-dc companion (bearer secret)
 	authClient               // a server checking credentials (bearer token)
 	device                   // a libreds-agent (bearer secret)
+	user                     // a directory user's sign-in session, at a stage in route.userStages
 )
 
 type route struct {
@@ -175,6 +187,8 @@ type route struct {
 	path    string // net/http pattern path, relative to /api/v1
 	access  access
 	stages  []auth.Stage    // for partial
+	// userStages: the stages of a directory user's session allowed (user).
+	userStages []string
 	perm    rbac.Permission // for full; empty means any signed-in admin
 	limited bool            // per-IP rate limit (credential endpoints)
 	handler func(w http.ResponseWriter, r *http.Request) error
@@ -299,6 +313,43 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/agent/sync", access: device, handler: s.agentSync},
 		{method: "GET", path: "/agent/windows.msi", access: public, handler: s.agentWindowsMSI},
 
+		{method: "GET", path: "/sso/settings", access: full, perm: rbac.SSORead, handler: s.ssoSettings},
+		{method: "PUT", path: "/sso/settings", access: full, perm: rbac.SSOWrite, handler: s.updateSSOSettings},
+		{method: "GET", path: "/sso/clients", access: full, perm: rbac.SSORead, handler: s.listSSOClients},
+		{method: "POST", path: "/sso/clients", access: full, perm: rbac.SSOWrite, handler: s.createSSOClient},
+		{method: "GET", path: "/sso/clients/{id}", access: full, perm: rbac.SSORead, handler: s.getSSOClient},
+		{method: "PATCH", path: "/sso/clients/{id}", access: full, perm: rbac.SSOWrite, handler: s.updateSSOClient},
+		{method: "DELETE", path: "/sso/clients/{id}", access: full, perm: rbac.SSOWrite, handler: s.deleteSSOClient},
+		{method: "POST", path: "/sso/clients/{id}/secret", access: full, perm: rbac.SSOWrite, handler: s.rotateSSOClient},
+		{method: "GET", path: "/users/{id}/sso", access: full, perm: rbac.UsersRead, handler: s.userSSO},
+		{method: "DELETE", path: "/users/{id}/sso/sessions", access: full, perm: rbac.UsersPassword, handler: s.revokeUserSessions},
+		{method: "DELETE", path: "/users/{id}/sso/mfa", access: full, perm: rbac.UsersMFA, handler: s.resetUserMFA},
+
+		// Sign-in of directory users (applications and Mon espace).
+		{method: "GET", path: "/sign-in", access: public, handler: s.ssoStatus},
+		{method: "POST", path: "/sign-in", access: public, limited: true, handler: s.userSignIn},
+		{method: "GET", path: "/sign-in/session", access: user, userStages: userAllStages, handler: s.userSession},
+		{method: "POST", path: "/sign-in/sign-out", access: user, userStages: userAllStages, handler: s.userSignOut},
+		{method: "POST", path: "/sign-in/mfa", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFA},
+		{method: "POST", path: "/sign-in/totp", access: user, userStages: []string{sso.StageEnroll, sso.StageFull}, handler: s.userBeginTOTP},
+		{method: "POST", path: "/sign-in/totp/confirm", access: user, userStages: []string{sso.StageEnroll, sso.StageFull}, limited: true, handler: s.userConfirmTOTP},
+		{method: "POST", path: "/sign-in/password", access: user, userStages: []string{sso.StagePassword, sso.StageFull}, limited: true, handler: s.userChangePassword},
+		{method: "GET", path: "/sign-in/login", access: public, handler: s.ssoLoginInfo},
+		{method: "POST", path: "/sign-in/login", access: user, userStages: []string{sso.StageFull}, handler: s.ssoAcceptLogin},
+		{method: "POST", path: "/sign-in/consent", access: public, limited: true, handler: s.ssoConsent},
+		{method: "POST", path: "/sign-in/logout", access: public, limited: true, handler: s.ssoLogout},
+
+		// Mon espace.
+		{method: "GET", path: "/account", access: user, userStages: userFull, handler: s.account},
+		{method: "GET", path: "/account/apps", access: user, userStages: userFull, handler: s.accountApps},
+		{method: "GET", path: "/account/sessions", access: user, userStages: userFull, handler: s.accountSessions},
+		{method: "DELETE", path: "/account/sessions/{id}", access: user, userStages: userFull, handler: s.accountRevokeSession},
+		{method: "POST", path: "/account/sessions/revoke-others", access: user, userStages: userFull, handler: s.accountRevokeOthers},
+		{method: "POST", path: "/account/recovery-codes", access: user, userStages: userFull, handler: s.accountRecoveryCodes},
+		{method: "GET", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountAppPasswords},
+		{method: "POST", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountCreateAppPassword},
+		{method: "DELETE", path: "/account/app-passwords/{id}", access: user, userStages: userFull, handler: s.accountRevokeAppPassword},
+
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},
 		{method: "POST", path: "/admins/{id}/reset-mfa", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminMFA},
@@ -306,6 +357,11 @@ func (s *Server) routes() []route {
 }
 
 var allStages = []auth.Stage{auth.StageMFA, auth.StageEnroll, auth.StagePassword, auth.StageFull}
+
+var (
+	userAllStages = []string{sso.StageMFA, sso.StageEnroll, sso.StagePassword, sso.StageFull}
+	userFull      = []string{sso.StageFull}
+)
 
 // Handler returns the root HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -317,6 +373,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, s.log, errNotFound)
 	})
+	if s.ssoProxy != nil {
+		for _, p := range []string{"/oauth2/", "/.well-known/openid-configuration", "/.well-known/jwks.json", "/userinfo"} {
+			mux.Handle(p, s.ssoProxy)
+		}
+	}
 	mux.Handle("/", s.console)
 	return s.middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := s.relay.Load(); h != nil && relayed(r.URL.Path) {
@@ -359,11 +420,27 @@ func (s *Server) wrap(rt route) http.Handler {
 				return
 			}
 			ctx = cctx
+		case user:
+			sess, err := s.authenticateUser(r)
+			if err != nil {
+				s.clearUserCookie(w)
+				writeError(w, r, s.log, err)
+				return
+			}
+			if !slices.Contains(rt.userStages, sess.Stage) {
+				e := errorf(http.StatusForbidden, "stage_required", "sign-in is not complete: current stage is %s", sess.Stage)
+				e.Details = map[string]string{"stage": sess.Stage}
+				writeError(w, r, s.log, e)
+				return
+			}
+			ctx = withUserActor(withUserSession(ctx, sess), sess)
 		case public:
 		default:
 			p, err := s.authenticate(r)
 			if err != nil {
-				clearSessionCookie(w, s.cfg.SecureCookies())
+				if r.Header.Get("Authorization") == "" {
+					clearSessionCookie(w, s.cfg.SecureCookies())
+				}
 				writeError(w, r, s.log, err)
 				return
 			}
@@ -385,6 +462,9 @@ func (s *Server) wrap(rt route) http.Handler {
 func checkAccess(rt route, p *principal) error {
 	switch rt.access {
 	case partial:
+		if p.service {
+			return forbidden("session")
+		}
 		for _, st := range rt.stages {
 			if p.session.Stage == st {
 				return nil
@@ -394,6 +474,9 @@ func checkAccess(rt route, p *principal) error {
 	case full:
 		if p.session.Stage != auth.StageFull {
 			return stageError(p.session.Stage)
+		}
+		if p.service && rt.perm == "" {
+			return forbidden("session")
 		}
 		if rt.perm != "" && !p.perms.Has(rt.perm) {
 			return forbidden(string(rt.perm))
@@ -413,6 +496,29 @@ type principal struct {
 	session auth.Session
 	account auth.Account
 	perms   rbac.Set
+	// service: a service account with an OAuth 2.0 access token.
+	service bool
+}
+
+// authenticateServiceAccount accepts the access token of a service
+// account (client credentials): its scopes are LibreDS permissions.
+func (s *Server) authenticateServiceAccount(r *http.Request, token string) (*principal, error) {
+	sa, err := s.sso.AuthenticateToken(r.Context(), token)
+	if errors.Is(err, sso.ErrSessionInvalid) {
+		return nil, errUnauthorized
+	}
+	if err != nil {
+		return nil, ssoError(err)
+	}
+	perms := make([]rbac.Permission, 0, len(sa.Scopes))
+	for _, sc := range sa.Scopes {
+		perms = append(perms, rbac.Permission(sc))
+	}
+	return &principal{
+		session: auth.Session{Stage: auth.StageFull},
+		account: auth.Account{ID: "svc:" + sa.ID, Username: sa.Name},
+		perms:   rbac.NewSet(perms), service: true,
+	}, nil
 }
 
 type principalKey struct{}
@@ -427,6 +533,9 @@ func principalFrom(ctx context.Context) *principal {
 }
 
 func (s *Server) authenticate(r *http.Request) (*principal, error) {
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && s.sso != nil {
+		return s.authenticateServiceAccount(r, strings.TrimSpace(tok))
+	}
 	c, err := r.Cookie(SessionCookie)
 	if err != nil {
 		return nil, errUnauthorized
