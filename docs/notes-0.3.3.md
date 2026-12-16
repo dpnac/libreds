@@ -1,7 +1,7 @@
 # LibreDS 0.3.3 — notes de version
 
 Agent Windows validé sur un vrai poste ; journal plus clair pendant la jonction ; console d'un réplica
-reconnue par les navigateurs.
+reconnue par les navigateurs ; connexion avec le domaine ; groupes et journal d'audit plus lisibles.
 
 ## Corrections
 
@@ -20,6 +20,17 @@ reconnue par les navigateurs.
   ceux d'un autre contrôleur. Le certificat est réémis tous les 30 jours et quand les noms changent.
   Les clients qui épinglent l'autorité propre de la console (compagnon, agents inscrits sur cette
   console) gardent son certificat habituel.
+
+- Connexion à la console : `identifiant@domaine AD`, `identifiant@domaine de messagerie` et
+  `DOMAINE\identifiant` étaient refusés (« Échec » dans l'activité récente) alors que l'identifiant
+  était correct. Ils ouvrent désormais le compte `identifiant` ; un autre domaine reste refusé.
+- Groupes : la fenêtre de gestion affichait « Enregistrer » grisé quand la description et l'adresse
+  n'avaient pas changé, comme si l'enregistrement était bloqué. Les membres, groupes imbriqués et
+  propriétaire sont enregistrés dès qu'ils sont choisis : la fenêtre le dit et propose « Fermer », ou
+  « Annuler » et « Enregistrer » dès que la description ou l'adresse change.
+- Journal d'audit : le détail d'une entrée ouvert, la liste masque les colonnes Action et IP au lieu de
+  déborder ; le panneau de détail reste visible en faisant défiler et présente les champs modifiés
+  (Champ / Avant / Après).
 
 ## Vérifié
 
