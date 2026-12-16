@@ -70,6 +70,9 @@ type Service struct {
 	now    func() time.Time
 	// admin replaces the runner's Hydra client (tests).
 	admin *Admin
+	// linked gives the second factor of console administrators mirrored
+	// in the directory (nil: none).
+	linked LinkedMFA
 
 	syncMu sync.Mutex
 }
@@ -79,6 +82,17 @@ type Service struct {
 func New(pool *pgxpool.Pool, box *secretbox.Box, runner *Runner, dir Directory, log *slog.Logger) *Service {
 	return &Service{pool: pool, box: box, runner: runner, dir: dir, log: log, now: time.Now}
 }
+
+// LinkedMFA is the second factor of the console account a directory
+// account mirrors (auth.Service).
+type LinkedMFA interface {
+	LinkedMFA(ctx context.Context, directoryGUID string) (linked bool, recoveryCodes int, err error)
+	VerifyLinkedCode(ctx context.Context, directoryGUID, code string) (string, error)
+}
+
+// SetLinkedMFA lets a console administrator mirrored in the directory
+// sign in with the authenticator app of the console.
+func (s *Service) SetLinkedMFA(l LinkedMFA) { s.linked = l }
 
 func (s *Service) hydra() (*Admin, error) {
 	if s.admin != nil {

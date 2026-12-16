@@ -19,15 +19,51 @@ import (
 // ErrInvalidCode means a wrong TOTP or recovery code.
 var ErrInvalidCode = errors.New("sso: invalid code")
 
+// ErrConsoleMFA means the second factor is the one of the user's console
+// administrator account: it is managed from the console.
+var ErrConsoleMFA = errors.New("sso: second factor managed by the console account")
+
+// consoleMFA tells whether a user signs in with the second factor of a
+// linked console administrator account.
+func (s *Service) consoleMFA(ctx context.Context, userID string) (bool, error) {
+	if s.linked == nil {
+		return false, nil
+	}
+	linked, _, err := s.linked.LinkedMFA(ctx, userID)
+	if err != nil {
+		return false, fmt.Errorf("linked console account: %w", err)
+	}
+	return linked, nil
+}
+
 // MFAState is the second factor of a user.
 type MFAState struct {
 	TOTP          bool       `json:"totp"`
 	RecoveryCodes int        `json:"recovery_codes"`
 	EnabledAt     *time.Time `json:"enabled_at,omitempty"`
+	// Console: the user is a console administrator mirrored in the
+	// directory and signs in with the console's authenticator app and
+	// recovery codes (managed from the console).
+	Console bool `json:"console,omitempty"`
 }
 
-// MFA returns a user's second factor.
+// MFA returns a user's second factor: the console's one for a console
+// administrator mirrored in the directory, else the user's own.
 func (s *Service) MFA(ctx context.Context, userID string) (MFAState, error) {
+	if s.linked != nil {
+		linked, codes, err := s.linked.LinkedMFA(ctx, userID)
+		if err != nil {
+			return MFAState{}, fmt.Errorf("linked console account: %w", err)
+		}
+		if linked {
+			return MFAState{TOTP: true, RecoveryCodes: codes, Console: true}, nil
+		}
+	}
+	return s.ownMFA(ctx, userID)
+}
+
+// ownMFA returns the second factor set up for the single sign-on.
+func (s *Service) ownMFA(ctx context.Context, userID string) (MFAState, error) {
 	var st MFAState
 	err := s.pool.QueryRow(ctx, `SELECT totp_enabled, cardinality(recovery_codes), enabled_at FROM user_mfa WHERE user_id = $1`, userID).
 		Scan(&st.TOTP, &st.RecoveryCodes, &st.EnabledAt)
@@ -51,6 +87,11 @@ func mfaAD(userID string) []byte { return []byte("user_mfa:" + userID) }
 // BeginTOTP starts setting up an authenticator app; the current one, if
 // any, keeps working until the new one is confirmed.
 func (s *Service) BeginTOTP(ctx context.Context, u directory.User) (TOTPSetup, error) {
+	if linked, err := s.consoleMFA(ctx, u.GUID); err != nil {
+		return TOTPSetup{}, err
+	} else if linked {
+		return TOTPSetup{}, ErrConsoleMFA
+	}
 	secret, err := auth.NewTOTPSecret()
 	if err != nil {
 		return TOTPSetup{}, err //nolint:wrapcheck // already wrapped.
@@ -81,6 +122,11 @@ var codeRe = regexp.MustCompile(`^\s*\d{3}\s?\d{3}\s*$`)
 // ConfirmTOTP checks a code of the app being set up and makes it the
 // user's. The first time, recovery codes are returned (shown once).
 func (s *Service) ConfirmTOTP(ctx context.Context, u directory.User, code string) ([]string, error) {
+	if linked, err := s.consoleMFA(ctx, u.GUID); err != nil {
+		return nil, err
+	} else if linked {
+		return nil, ErrConsoleMFA
+	}
 	var codes []string
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var pending []byte
@@ -132,8 +178,30 @@ WHERE user_id = $1`, u.GUID, step, hashes); err != nil {
 }
 
 // VerifyCode checks a TOTP code or a recovery code (used once) and
-// returns the method.
+// returns the method. A console administrator mirrored in the directory
+// uses the console's authenticator app and recovery codes.
 func (s *Service) VerifyCode(ctx context.Context, userID, code string) (string, error) {
+	linked, err := s.consoleMFA(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if !linked {
+		return s.verifyOwnCode(ctx, userID, code)
+	}
+	m, err := s.linked.VerifyLinkedCode(ctx, userID, code)
+	switch {
+	case errors.Is(err, auth.ErrInvalidCode):
+		return "", ErrInvalidCode
+	case err != nil:
+		return "", fmt.Errorf("linked console account: %w", err)
+	case m == "recovery_code":
+		return MethodRecovery, nil
+	default:
+		return MethodOTP, nil
+	}
+}
+
+func (s *Service) verifyOwnCode(ctx context.Context, userID, code string) (string, error) {
 	method := ""
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var sealed []byte
@@ -184,6 +252,11 @@ func (s *Service) VerifyCode(ctx context.Context, userID, code string) (string, 
 
 // RegenerateRecoveryCodes replaces a user's recovery codes.
 func (s *Service) RegenerateRecoveryCodes(ctx context.Context, u directory.User) ([]string, error) {
+	if linked, err := s.consoleMFA(ctx, u.GUID); err != nil {
+		return nil, err
+	} else if linked {
+		return nil, ErrConsoleMFA
+	}
 	codes, err := auth.NewRecoveryCodes()
 	if err != nil {
 		return nil, err //nolint:wrapcheck // already wrapped.

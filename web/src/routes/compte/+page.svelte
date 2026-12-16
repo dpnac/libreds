@@ -284,7 +284,19 @@
 
 				<section class="card pad stack" aria-label="Double authentification">
 					<h2>Double authentification</h2>
-					{#if configuring}
+					{#if account.mfa.console}
+						<div class="item">
+							<div style="flex: 1">
+								<b>Application d’authentification de la console</b>
+								<div class="muted small">
+									Vous êtes administrateur : la connexion demande le code de l’application configurée pour la console, ou l’un
+									de ses codes de secours (restants : <b>{account.mfa.recovery_codes}</b>). Gérez-les depuis la console
+									d’administration.
+								</div>
+							</div>
+							<span class="chip ok">Active</span>
+						</div>
+					{:else if configuring}
 						<TotpSetup onconfirmed={totpDone} oncancel={() => (configuring = false)} />
 					{:else}
 						<div class="item">

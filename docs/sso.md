@@ -115,6 +115,17 @@ l'annuaire, puis selon le cas :
 - la configuration de l'application d'authentification (QR code) et ses 10 codes de secours, si la
   double authentification est obligatoire et pas encore configurée.
 
+### Administrateurs de la console
+
+Un administrateur de la console a un compte lié dans l'annuaire (même identifiant, même mot de passe).
+Pour le SSO, ce compte utilise la **double authentification de la console** : le même code de
+l'application d'authentification, ou l'un des codes de secours de la console. Il n'y a rien à
+configurer de plus ; Mon espace l'indique et renvoie vers la console pour changer d'application ou
+renouveler les codes. Un code TOTP accepté par l'un n'est plus accepté par l'autre (protection
+contre le rejeu commune), et un code de secours utilisé au SSO est consommé pour la console.
+Si le compte d'administrateur est désactivé, ou n'a pas de TOTP, l'utilisateur de l'annuaire
+retrouve sa propre double authentification.
+
 Un compte désactivé ou expiré dans l'annuaire est refusé. Les échecs de mot de passe sont limités par
 compte et par adresse, comme pour la console. Les connexions (réussies ou non) sont dans le journal
 d'audit (`sso.sign_in`).
@@ -144,7 +155,9 @@ invalide ses jetons.
 
 Dans la fiche d'un utilisateur (page **Utilisateurs**) : état de sa double authentification, ses
 sessions, **Fermer les sessions** (jetons des applications révoqués) et **Réinitialiser la double
-authentification** (téléphone perdu : il la reconfigure à la connexion suivante). Le **départ** d'un
+authentification** (téléphone perdu : il la reconfigure à la connexion suivante). Pour un
+administrateur de la console, la fiche indique « Double authentification de la console » : elle se
+réinitialise depuis la page **Administrateurs**. Le **départ** d'un
 utilisateur ferme aussi ses sessions SSO ; désactiver son compte bloque toute nouvelle connexion.
 
 Permissions : `sso.read` et `sso.write` (rôle intégré « Administrateur des applications »), `users.password` pour fermer

@@ -56,6 +56,7 @@ func (e *testEnv) useSSO() (withHydra bool) {
 		r = &sso.Runner{Binary: bin, Dir: sockDir, DSN: dsn, Schema: schema, Log: log}
 	}
 	s := sso.New(e.pool, box, r, e.server.dir, log)
+	s.SetLinkedMFA(e.server.auth)
 	e.server.sso = s
 	e.server.dir.SetSessionRevoker(s)
 	if r != nil {
@@ -203,7 +204,7 @@ func TestSSOAPI(t *testing.T) {
 	ro := env.client()
 	pass := admin.must(201, "POST", "/admins", map[string]any{"username": "lecture1", "roles": []string{"read_only"}})["initial_password"].(string)
 	ro.must(200, "POST", "/auth/login", map[string]string{"username": "lecture1", "password": pass})
-	ro.enroll()
+	roSecret, roCodes := ro.enroll()
 	ro.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Lecture-passw0rd"})
 	ro.must(200, "GET", "/sso/settings", nil)
 	ro.must(200, "GET", "/sso/clients", nil)
@@ -312,6 +313,8 @@ func TestSSOAPI(t *testing.T) {
 	}
 	u.must(204, "POST", "/sign-in/sign-out", nil)
 	u.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
+
+	testLinkedAdminMFA(t, env, admin, u, uid, login, newPass, roSecret, roCodes)
 	for _, a := range []string{"sso.settings", "sso.sign_in", "user.mfa.enable", "user.mfa.recovery_codes", "user.mfa.reset",
 		"sso.session.revoke", "sso.session.revoke_others", "sso.session.revoke_all", "users.password.change"} {
 		if ev := admin.must(200, "GET", "/audit?action="+a, nil)["events"].([]any); len(ev) == 0 {
@@ -326,6 +329,71 @@ func TestSSOAPI(t *testing.T) {
 	}
 	env.waitHydra()
 	testSSOApps(t, env, admin, ro, login, newPass)
+}
+
+// testLinkedAdminMFA covers a console administrator mirrored in the
+// directory (here the read-only administrator, linked to the test user):
+// the single sign-on asks for the console's authenticator app or one of
+// its recovery codes, with the console's replay protection, and the
+// user's own second factor cannot be set up or changed.
+func testLinkedAdminMFA(t *testing.T, env *testEnv, admin, u *client, uid, login, password string, secret []byte, codes []string) {
+	t.Helper()
+	ctx := context.Background()
+	link := func(guid string, disabled bool) {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE accounts SET directory_guid = $1, disabled = $2 WHERE username = 'lecture1'`, guid, disabled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link(uid, false)
+
+	// No enrollment: the console's authenticator app is asked for.
+	if b := u.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password}); b["stage"] != sso.StageMFA {
+		t.Fatalf("linked sign-in = %v", b)
+	}
+	u.expectErr(403, "stage_required", "POST", "/sign-in/totp", nil)
+	code := auth.GenerateTOTP(secret, time.Now().Add(30*time.Second))
+	if b := u.must(200, "POST", "/sign-in/mfa", map[string]string{"code": code}); b["stage"] != sso.StageFull {
+		t.Fatalf("linked mfa = %v", b)
+	}
+	acc := u.must(200, "GET", "/account", nil)["mfa"].(map[string]any)
+	if acc["console"] != true || acc["totp"] != true || acc["recovery_codes"] != float64(len(codes)) {
+		t.Fatalf("linked account mfa = %v", acc)
+	}
+	u.expectErr(409, "console_mfa", "POST", "/sign-in/totp", nil)
+	u.expectErr(409, "console_mfa", "POST", "/account/recovery-codes", nil)
+	if m := admin.must(200, "GET", "/users/"+uid+"/sso", nil)["mfa"].(map[string]any); m["console"] != true {
+		t.Fatalf("user sso mfa = %v", m)
+	}
+	u.must(204, "POST", "/sign-in/sign-out", nil)
+
+	// The code was used: not again, here or in the console.
+	u.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password})
+	u.expectErr(401, "invalid_code", "POST", "/sign-in/mfa", map[string]string{"code": code})
+	c := env.client()
+	c.must(200, "POST", "/auth/login", map[string]string{"username": "lecture1", "password": "Lecture-passw0rd"})
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": code})
+
+	// A console recovery code is used once.
+	if b := u.must(200, "POST", "/sign-in/mfa", map[string]string{"code": codes[0]}); b["stage"] != sso.StageFull {
+		t.Fatalf("recovery code = %v", b)
+	}
+	if acc := u.must(200, "GET", "/account", nil)["mfa"].(map[string]any); acc["recovery_codes"] != float64(len(codes)-1) {
+		t.Fatalf("recovery codes left = %v", acc)
+	}
+	u.must(204, "POST", "/sign-in/sign-out", nil)
+	u.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password})
+	u.expectErr(401, "invalid_code", "POST", "/sign-in/mfa", map[string]string{"code": codes[0]})
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": codes[0]})
+	u.must(204, "POST", "/sign-in/sign-out", nil)
+
+	// A disabled console account no longer stands for the user's factor.
+	link(uid, true)
+	if b := u.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password}); b["stage"] != sso.StageEnroll {
+		t.Fatalf("disabled console account = %v", b)
+	}
+	u.must(204, "POST", "/sign-in/sign-out", nil)
+	link("", false)
 }
 
 // testSSOApps covers the applications, the service accounts and the

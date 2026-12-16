@@ -10,6 +10,7 @@ const errors: Record<string, string> = {
 	stage_required: 'Terminez d’abord la connexion.',
 	invalid_credentials: 'Identifiant ou mot de passe incorrect.',
 	invalid_code: 'Code incorrect ou expiré.',
+	console_mfa: 'Votre double authentification est celle de votre compte d’administrateur : gérez-la depuis la console.',
 	rate_limited: 'Trop de tentatives. Réessayez dans une minute.',
 	invalid_setup_token: 'Jeton d’initialisation incorrect.',
 	setup_done: 'L’instance est déjà initialisée.',

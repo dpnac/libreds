@@ -612,7 +612,7 @@
 					<div class="stack" style="gap: 8px">
 						<b class="small">Authentification unique (SSO)</b>
 						<div class="row small" style="gap: 8px">
-							<span class="chip {userMFA.totp ? 'ok' : ''}">{userMFA.totp ? 'Double authentification active' : 'Pas de double authentification'}</span>
+							<span class="chip {userMFA.totp ? 'ok' : ''}">{userMFA.console ? 'Double authentification de la console' : userMFA.totp ? 'Double authentification active' : 'Pas de double authentification'}</span>
 							{#if userMFA.totp}<span class="muted">{userMFA.recovery_codes} code{userMFA.recovery_codes > 1 ? 's' : ''} de secours</span>{/if}
 						</div>
 						{#each userSessions as s (s.id)}
@@ -624,7 +624,7 @@
 						{/each}
 						<div class="row">
 							{#if can('users.password') && userSessions.length}<button type="button" class="btn sm" onclick={() => revokeSSOSessions(u)}>Fermer les sessions</button>{/if}
-							{#if can('users.mfa') && userMFA.totp}<button type="button" class="btn sm" onclick={() => resetSSOMFA(u)}>Réinitialiser la double authentification</button>{/if}
+							{#if can('users.mfa') && userMFA.totp && !userMFA.console}<button type="button" class="btn sm" onclick={() => resetSSOMFA(u)}>Réinitialiser la double authentification</button>{/if}
 						</div>
 					</div>
 				{/if}

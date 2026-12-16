@@ -2930,6 +2930,7 @@ paths:
                   uri: { type: string }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /sign-in/totp/confirm:
     post:
       tags: [sign-in]
@@ -2960,6 +2961,7 @@ paths:
                   recovery_codes: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /sign-in/password:
     post:
       tags: [sign-in]
@@ -3171,6 +3173,7 @@ paths:
                   recovery_codes: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /account/app-passwords:
     get:
       tags: [account]
@@ -3353,6 +3356,14 @@ components:
         totp: { type: boolean }
         recovery_codes: { type: integer, description: Unused recovery codes }
         enabled_at: { type: string, format: date-time }
+        console:
+          type: boolean
+          description: |
+            The user is a console administrator mirrored in the directory:
+            the sign-in asks for the console account's authenticator app or
+            one of its recovery codes (one second factor for both), managed
+            from the console. Setting up another authenticator app or
+            replacing the recovery codes here answers 409 console_mfa.
     UserSession:
       type: object
       properties:

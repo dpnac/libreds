@@ -162,7 +162,7 @@ func TestHydra(t *testing.T) {
 	var disco map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&disco)
 	resp.Body.Close()
-	if disco["issuer"] != "https://sso.example.test/" || !slices.Contains(toStrings(disco["scopes_supported"]), "groups") {
+	if disco["issuer"] != "https://sso.example.test" || !slices.Contains(toStrings(disco["scopes_supported"]), "groups") {
 		t.Fatalf("discovery = %v", disco)
 	}
 

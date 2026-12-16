@@ -229,6 +229,9 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	}
 	ssoSvc := sso.New(e.pool, box, hydra, dirSvc, log.With("component", "sso"))
+	// A console administrator mirrored in the directory signs in to the
+	// single sign-on with the console's second factor.
+	ssoSvc.SetLinkedMFA(authSvc)
 	dirSvc.SetSessionRevoker(ssoSvc)
 	if hydra != nil {
 		hydra.OnReady = ssoSvc.Reconcile

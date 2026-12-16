@@ -194,4 +194,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   et `/compte` (`isUserPage` dans `+layout.svelte`). Point d'entrée de service `sso` : le nom ne sert que le SSO
   (filtre `ssoAllowed` dans `internal/api/ssohost.go`, avant le relais d'un réplica) ; noms lus dans
   `endpoints` sur le primaire et dans les marqueurs `<nom>.sso` de `tls/public` (`pubcert`) partout.
-  Comptes de service : jeton Bearer sur l'API, portées = permissions (`rbac.Known`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.
+  Comptes de service : jeton Bearer sur l'API, portées = permissions (`rbac.Known`).
+  Admin lié (`accounts.directory_guid`, actif, TOTP) : le SSO utilise le TOTP et les codes de secours de la
+  console (`auth.LinkedMFA`/`VerifyLinkedCode`, `sso.SetLinkedMFA`, `mfa.console`), rejeu commun ; son propre
+  facteur SSO ne peut pas être configuré (`409 console_mfa`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.

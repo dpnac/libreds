@@ -441,6 +441,8 @@ export interface UserMFA {
 	totp: boolean;
 	recovery_codes: number;
 	enabled_at?: string;
+	/** Second factor of the linked console administrator account. */
+	console?: boolean;
 }
 
 export interface UserSession {
