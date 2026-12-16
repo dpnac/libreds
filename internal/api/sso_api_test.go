@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -389,6 +390,14 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
+	// The issuer of the discovery document and of the tokens is the
+	// address shown in the console, character for character.
+	if iss := idTokenClaims(t, tok["id_token"].(string))["iss"]; iss != ssoIssuer {
+		t.Errorf("id_token iss = %q, want %q", iss, ssoIssuer)
+	}
+	if d := discovery(t, br); d["issuer"] != ssoIssuer {
+		t.Errorf("discovery issuer = %q, want %q", d["issuer"], ssoIssuer)
+	}
 	acc := br.must(200, "GET", "/account/apps", nil)
 	if apps := acc["apps"].([]any); len(apps) != 1 || apps[0].(map[string]any)["name"] != "Wiki interne" {
 		t.Errorf("my apps = %v", acc)
@@ -463,6 +472,39 @@ func tokenRequest(t *testing.T, c *client, id, secret string, form url.Values) m
 	var out map[string]any
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != http.StatusOK {
 		t.Fatalf("token: %d %v %v", res.StatusCode, out, err)
+	}
+	return out
+}
+
+// idTokenClaims decodes the payload of a JWT (not verified).
+func idTokenClaims(t *testing.T, jwt string) map[string]any {
+	t.Helper()
+	parts := strings.Split(jwt, ".")
+	if len(parts) != 3 {
+		t.Fatalf("not a JWT: %q", jwt)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// discovery reads the OpenID Connect discovery document.
+func discovery(t *testing.T, c *client) map[string]any {
+	t.Helper()
+	res, err := c.hc.Get(ssoIssuer + "/.well-known/openid-configuration")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }

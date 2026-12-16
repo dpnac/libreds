@@ -157,6 +157,8 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
   `signal: bad system call` (LibreDS 0.4.0 à 0.4.2), le filtre d'appels système de `libreds.service`
   arrête Hydra : passez en 0.4.3, ou vérifiez qu'aucune surcharge (`systemctl cat libreds`) ne remplace
   les lignes `SystemCallFilter` du paquet.
+- **« issuer does not match »** dans l'application : saisissez l'adresse de l'émetteur exactement comme
+  la console l'affiche, sans barre oblique finale (LibreDS 0.4.4 ou plus récent).
 - **Erreur de redirection** dans l'application : l'URL de redirection doit être identique à celle
   déclarée (schéma, nom, port, chemin).
 - **Le navigateur avertit sur le certificat** : l'émetteur doit avoir un certificat reconnu (point

@@ -380,7 +380,10 @@ func hydraConfig(cfg *RunConfig, adminSock, publicSock string) ([]byte, error) {
 			"cookies": map[string]any{"same_site_mode": "Lax"},
 		},
 		"urls": map[string]any{
-			"self":                 map[string]any{"issuer": base + "/", "public": base + "/"},
+			// The issuer is exactly the address shown in the console, without a
+			// trailing slash: clients compare it character for character with
+			// the "issuer" of the discovery document and the "iss" of tokens.
+			"self":                 map[string]any{"issuer": base, "public": base + "/"},
 			"login":                base + LoginPath,
 			"consent":              base + ConsentPath,
 			"logout":               base + LogoutPath,
