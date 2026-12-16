@@ -344,6 +344,9 @@ type Device struct {
 	EnrolledAt  time.Time        `json:"enrolled_at"`
 	LastSeenAt  *time.Time       `json:"last_seen_at,omitempty"`
 	LastSeenIP  string           `json:"last_seen_ip,omitempty"`
+	// Joined tells whether the agent ever applied a policy: false while
+	// the join that follows enrollment has not completed.
+	Joined bool `json:"joined"`
 	// UpToDate tells whether the server applied the current policy.
 	UpToDate  bool   `json:"up_to_date"`
 	LastError string `json:"last_error,omitempty"`
@@ -367,6 +370,7 @@ func scanDevice(row pgx.Row, extra ...any) (Device, error) {
 		return d, err //nolint:wrapcheck // wrapped by callers.
 	}
 	_ = json.Unmarshal(facts, &d.Facts)
+	d.Joined = d.appliedRevision != ""
 	return d, nil
 }
 
@@ -568,8 +572,10 @@ func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest
 	if len(rev) > 64 {
 		rev = rev[:64]
 	}
+	// An agent that just started has applied nothing yet in this run: what
+	// it applied before stays in place (files, groups) until it does.
 	if _, err := s.pool.Exec(ctx, `UPDATE devices SET facts = $2, last_seen_at = now(), last_seen_ip = $3,
-applied_revision = $4, last_error = $5 WHERE id = $1`, d.ID, factsJSON, ip, rev, msg); err != nil {
+applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 WHERE id = $1`, d.ID, factsJSON, ip, rev, msg); err != nil {
 		return agentproto.Policy{}, fmt.Errorf("update device: %w", err)
 	}
 	in, err := s.policyInputs(ctx, s.pool)

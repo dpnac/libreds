@@ -47,6 +47,7 @@
 		// winagent.ErrRestartRequired: the join completes at the next start.
 		if (d.last_error?.startsWith('redémarrage requis')) return ['À redémarrer', 'warn', 'Redémarrez l’ordinateur pour terminer la jonction au domaine ; les règles s’appliquent ensuite.'];
 		if (d.last_error) return ['Erreur', 'bad', d.last_error];
+		if (!d.joined) return ['Jonction non terminée', 'warn', 'L’ordinateur est inscrit mais la commande join ne s’est pas terminée : relancez-la sur l’ordinateur (elle reprend sans jeton) et lisez son message.'];
 		if (!d.last_seen_at || Date.now() - new Date(d.last_seen_at).getTime() > 10 * 60000) return ['Injoignable', 'warn', 'L’agent ne s’est pas manifesté depuis plus de 10 minutes.'];
 		if (!d.up_to_date) return ['En attente', 'warn', 'Les dernières règles seront appliquées à la prochaine synchronisation (une minute au plus).'];
 		return ['À jour', 'ok', 'Les règles actuelles sont appliquées.'];

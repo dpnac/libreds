@@ -349,6 +349,7 @@ export interface Device {
 	enrolled_at: string;
 	last_seen_at?: string;
 	last_seen_ip?: string;
+	joined: boolean;
 	up_to_date: boolean;
 	last_error?: string;
 }

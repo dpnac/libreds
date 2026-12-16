@@ -2624,6 +2624,7 @@ components:
         enrolled_at: { type: string, format: date-time }
         last_seen_at: { type: string, format: date-time }
         last_seen_ip: { type: string }
+        joined: { type: boolean, description: "The agent applied a policy at least once (false: join not completed)" }
         up_to_date: { type: boolean, description: The server applied the current policy }
         last_error: { type: string }
     DeviceFacts:

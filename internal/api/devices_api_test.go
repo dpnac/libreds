@@ -112,6 +112,11 @@ func TestDevicesAPI(t *testing.T) {
 	value2 := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Deux", "uses": 2})["value"].(string)
 	agent.expectErr(409, "device_exists", "POST", "/agent/enroll", map[string]any{"token": value2, "facts": facts})
 
+	// Enrolled, not joined yet.
+	if d := admin.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any); d["joined"] != false || d["up_to_date"] != false {
+		t.Fatalf("device = %v", d)
+	}
+
 	// Sync.
 	agent.expectErr(401, "unauthorized", "POST", "/agent/sync", map[string]any{})
 	agent.hdr = []string{"Authorization", "Bearer " + secret}
@@ -119,8 +124,10 @@ func TestDevicesAPI(t *testing.T) {
 	if sr["policy"].(map[string]any)["revision"] != pol["revision"] || sr["interval"].(float64) <= 0 {
 		t.Fatalf("sync = %v", sr)
 	}
+	// An agent restarting sends no revision: the one applied before stays.
+	agent.must(200, "POST", "/agent/sync", map[string]any{"facts": facts})
 	d0 := admin.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any)
-	if d0["up_to_date"] != true || d0["last_seen_at"] == nil {
+	if d0["joined"] != true || d0["up_to_date"] != true || d0["last_seen_at"] == nil {
 		t.Fatalf("device = %v", d0)
 	}
 
