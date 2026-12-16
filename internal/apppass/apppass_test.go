@@ -148,7 +148,9 @@ func TestClients(t *testing.T) {
 	if err != nil || got.ID != c.ID {
 		t.Fatalf("authenticate: %+v %v", got, err)
 	}
-	for _, bad := range []string{"", "Bearer x", tok[:len(tok)-1] + "x", strings.Replace(tok, ClientPrefix, PasswordPrefix, 1)} {
+	// Another last character (the secret may already end with x).
+	wrong := tok[:len(tok)-1] + map[bool]string{true: "y", false: "x"}[strings.HasSuffix(tok, "x")]
+	for _, bad := range []string{"", "Bearer x", wrong, strings.Replace(tok, ClientPrefix, PasswordPrefix, 1)} {
 		if _, err := s.AuthenticateClient(ctx, bad, ""); !errors.Is(err, ErrInvalidToken) {
 			t.Errorf("token %q: %v", bad, err)
 		}

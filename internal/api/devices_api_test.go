@@ -47,7 +47,9 @@ func TestDevicesAPI(t *testing.T) {
 	// Enrollment.
 	agent := env.client()
 	facts := map[string]any{"hostname": "srvapi1", "fqdn": "srvapi1.example.test", "os": "Debian GNU/Linux 13 (trixie)", "agent_version": "test"}
-	agent.expectErr(401, "invalid_token", "POST", "/agent/enroll", map[string]any{"token": value[:len(value)-1] + "x", "facts": facts})
+	// Another last character (the secret may already end with x).
+	wrong := value[:len(value)-1] + map[bool]string{true: "y", false: "x"}[strings.HasSuffix(value, "x")]
+	agent.expectErr(401, "invalid_token", "POST", "/agent/enroll", map[string]any{"token": wrong, "facts": facts})
 	agent.expectErr(422, "validation_failed", "POST", "/agent/enroll", map[string]any{"token": value, "facts": map[string]any{"hostname": "srv_bad"}})
 	en := agent.must(200, "POST", "/agent/enroll", map[string]any{"token": value, "facts": facts})
 	secret := en["secret"].(string)

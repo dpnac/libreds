@@ -672,20 +672,9 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 	return in, nil
 }
 
-// policy computes the policy of one device. Group names are lower case:
-// SSSD reports AD names in lower case.
-func (in policyInputs) policy(deviceID string) agentproto.Policy {
-	applies := func(r ruleRow) bool { return r.allHosts || slices.Contains(r.hosts, deviceID) }
-	login := []string{}
-	for _, r := range in.hbac {
-		if applies(r) {
-			for _, g := range r.groups {
-				login = append(login, strings.ToLower(g))
-			}
-		}
-	}
-	slices.Sort(login)
-	login = slices.Compact(login)
+// sudoGrants merges the enabled sudo rules that apply, per group: a group
+// needs no password if any of its rules says so.
+func (in policyInputs) sudoGrants(applies func(ruleRow) bool) []agentproto.SudoGrant {
 	nopw := map[string]bool{}
 	for _, r := range in.sudo {
 		if applies(r) {
@@ -700,6 +689,35 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 		sudo = append(sudo, agentproto.SudoGrant{Group: g, NoPassword: np})
 	}
 	slices.SortFunc(sudo, func(a, b agentproto.SudoGrant) int { return strings.Compare(a.Group, b.Group) })
+	return sudo
+}
+
+// ControllerSudo returns the sudo grants of the domain controllers: the
+// enabled rules for all servers (a rule naming servers targets enrolled
+// devices only).
+func (s *Service) ControllerSudo(ctx context.Context) ([]agentproto.SudoGrant, error) {
+	in, err := s.policyInputsWith(ctx, s.pool, agentproto.Domain{})
+	if err != nil {
+		return nil, err
+	}
+	return in.sudoGrants(func(r ruleRow) bool { return r.allHosts }), nil
+}
+
+// policy computes the policy of one device. Group names are lower case:
+// SSSD reports AD names in lower case.
+func (in policyInputs) policy(deviceID string) agentproto.Policy {
+	applies := func(r ruleRow) bool { return r.allHosts || slices.Contains(r.hosts, deviceID) }
+	login := []string{}
+	for _, r := range in.hbac {
+		if applies(r) {
+			for _, g := range r.groups {
+				login = append(login, strings.ToLower(g))
+			}
+		}
+	}
+	slices.Sort(login)
+	login = slices.Compact(login)
+	sudo := in.sudoGrants(applies)
 	dom := in.domain
 	if dom.Controllers == nil {
 		dom.Controllers = []agentproto.Controller{}

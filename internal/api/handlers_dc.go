@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -221,6 +222,27 @@ func (s *Server) dcHeartbeat(w http.ResponseWriter, r *http.Request) error {
 		return err //nolint:wrapcheck // already wrapped.
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// dcPolicy returns what the companion applies on its controller: the sudo
+// rules for all servers, with the NetBIOS name winbind prefixes to groups.
+func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
+	o, err := org.Get(r.Context(), s.pool)
+	if err != nil {
+		return fmt.Errorf("load organization: %w", err)
+	}
+	p := dcproto.Policy{NetBIOS: o.NetBIOSName, Sudo: []dcproto.SudoGrant{}}
+	if s.devices != nil {
+		grants, err := s.devices.ControllerSudo(r.Context())
+		if err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		for _, g := range grants {
+			p.Sudo = append(p.Sudo, dcproto.SudoGrant{Group: g.Group, NoPassword: g.NoPassword})
+		}
+	}
+	writeJSON(w, http.StatusOK, p)
 	return nil
 }
 

@@ -262,6 +262,7 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/dc/poll", access: controller, handler: s.dcPoll},
 		{method: "POST", path: "/dc/jobs/{id}/result", access: controller, handler: s.dcJobResult},
 		{method: "POST", path: "/dc/heartbeat", access: controller, handler: s.dcHeartbeat},
+		{method: "POST", path: "/dc/policy", access: controller, handler: s.dcPolicy},
 
 		{method: "GET", path: "/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAllAppPasswords},
 		{method: "GET", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAppPasswords},

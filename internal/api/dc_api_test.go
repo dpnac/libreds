@@ -81,6 +81,16 @@ func TestControllersAPI(t *testing.T) {
 	if r := comp.do("POST", "/dc/heartbeat", map[string]any{"samba_running": false, "errors": []string{"samba arrêté"}}, bearer...); r.status != 204 {
 		t.Fatalf("heartbeat = %d %v", r.status, r.body)
 	}
+	// Controllers' policy: the sudo rules for all servers (the default one).
+	pr := comp.do("POST", "/dc/policy", nil, bearer...)
+	pol := pr.body
+	if pr.status != 200 {
+		t.Fatalf("policy = %d %v", pr.status, pol)
+	}
+	if s := pol["sudo"].([]any); pol["netbios"] != "ENTREPRISE" || len(s) != 1 ||
+		s[0].(map[string]any)["group"] != "domain admins" || s[0].(map[string]any)["no_password"] != nil {
+		t.Fatalf("policy = %v", pol)
+	}
 	c := admin.must(200, "GET", "/controllers", nil)["controllers"].([]any)[0].(map[string]any)
 	jobs := c["jobs"].([]any)
 	if c["status"] != "failed" || c["error"] != "échec de samba-tool" || len(jobs) != 1 || jobs[0].(map[string]any)["output"] != "journal" {
@@ -116,6 +126,7 @@ func TestControllersAPI(t *testing.T) {
 	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password/rotate", nil)
 	// A console session is no companion credential.
 	ro.expectErr(401, "unauthorized", "POST", "/dc/poll", nil)
+	ro.expectErr(401, "unauthorized", "POST", "/dc/policy", nil)
 }
 
 func TestAddRemoveController(t *testing.T) {

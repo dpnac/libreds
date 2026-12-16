@@ -1033,6 +1033,25 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /dc/policy:
+    post:
+      tags: [companion]
+      operationId: companionPolicy
+      summary: The policy applied on the controllers
+      description: |
+        Called every minute by the companion. Returns the enabled sudo rules
+        for all servers, merged per group (lower case); the companion writes
+        them to /etc/sudoers.d/libreds-dc as NETBIOS\group (winbind names),
+        checked by visudo, and removes the file when there is none.
+      security: [{ companion: [] }]
+      responses:
+        "200":
+          description: Policy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ControllerPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+
   /devices:
     get:
       tags: [devices]
@@ -2603,6 +2622,19 @@ components:
       type: object
       properties:
         short_names: { type: boolean, description: "Accounts are known on servers by their name alone (alice), not alice@domain" }
+    ControllerPolicy:
+      type: object
+      required: [netbios, sudo]
+      properties:
+        netbios: { type: string, example: ENTREPRISE }
+        sudo:
+          type: array
+          items:
+            type: object
+            required: [group]
+            properties:
+              group: { type: string, example: domain admins }
+              no_password: { type: boolean }
     DevicePolicy:
       type: object
       properties:

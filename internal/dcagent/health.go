@@ -148,6 +148,9 @@ func (a *Agent) boundAddress() string {
 
 func (a *Agent) reportHealth(ctx context.Context) error {
 	h := a.Health(ctx)
+	if e := a.policyError(); e != "" {
+		h.Errors = append(h.Errors, e)
+	}
 	// Facts too: the companion and Samba versions change with upgrades.
 	f := a.facts(ctx)
 	h.Facts = &f

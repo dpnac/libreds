@@ -1,0 +1,156 @@
+package dcagent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+
+	"github.com/dpnac/libreds/internal/dcproto"
+)
+
+// sudoersFile is the name of the companion's file in /etc/sudoers.d (no
+// dot: sudo skips such names).
+const sudoersFile = "libreds-dc"
+
+// sudoersHeader starts the file: local changes are overwritten.
+const sudoersHeader = "# Managed by libreds-dc (LibreDS): local changes are overwritten.\n"
+
+// errNoPolicy: the console predates POST /dc/policy.
+var errNoPolicy = errors.New("the console does not publish controller policies")
+
+// validNetBIOS accepts the characters of a NetBIOS domain name LibreDS
+// creates (letters, digits, hyphen).
+func validNetBIOS(s string) bool {
+	if s == "" || len(s) > 15 {
+		return false
+	}
+	for _, r := range s {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// validSudoGroup accepts the group names the console allows in rules:
+// letters, digits, spaces and . _ -, not starting with a hyphen.
+func validSudoGroup(s string) bool {
+	return strings.TrimSpace(s) != "" && !strings.HasPrefix(s, "-") && !strings.ContainsFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-", r)
+	})
+}
+
+// sudoGroup is a domain group as winbind names it on a controller
+// (NETBIOS\group), escaped for sudoers: the backslash and spaces.
+func sudoGroup(netbios, group string) string {
+	return "%" + netbios + `\\` + strings.ReplaceAll(group, " ", `\ `)
+}
+
+// Sudoers renders /etc/sudoers.d/libreds-dc. Invalid names are refused
+// rather than skipped: the console validates them already.
+func Sudoers(p dcproto.Policy) (string, error) {
+	if !validNetBIOS(p.NetBIOS) {
+		return "", fmt.Errorf("nom NetBIOS non pris en charge : %q", p.NetBIOS)
+	}
+	var b strings.Builder
+	b.WriteString(sudoersHeader)
+	b.WriteString("# Sudo rules of the LibreDS console for all servers.\n")
+	for _, g := range p.Sudo {
+		if !validSudoGroup(g.Group) {
+			return "", fmt.Errorf("nom de groupe non pris en charge : %q", g.Group)
+		}
+		tag := ""
+		if g.NoPassword {
+			tag = "NOPASSWD: "
+		}
+		fmt.Fprintf(&b, "%s ALL=(ALL:ALL) %sALL\n", sudoGroup(p.NetBIOS, strings.ToLower(g.Group)), tag)
+	}
+	return b.String(), nil
+}
+
+// notePolicy logs a policy error once (not every minute) and keeps it
+// for the health report.
+func (a *Agent) notePolicy(err error) {
+	msg := ""
+	switch {
+	case errors.Is(err, errNoPolicy):
+		// An older console: nothing to apply, nothing to report.
+	case err != nil:
+		msg = err.Error()
+	}
+	a.mu.Lock()
+	prev := a.policyErr
+	a.policyErr = msg
+	a.mu.Unlock()
+	if msg != "" && msg != prev {
+		a.Log.Warn("policy not applied", "err", msg)
+	}
+}
+
+func (a *Agent) policyError() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.policyErr
+}
+
+// syncPolicy fetches the controllers' policy and applies it.
+func (a *Agent) syncPolicy(ctx context.Context) error {
+	var p dcproto.Policy
+	if _, err := a.call(ctx, "/dc/policy", true, nil, &p); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
+			return errNoPolicy
+		}
+		return err
+	}
+	return a.applySudo(ctx, p)
+}
+
+// applySudo writes the sudoers file, checked by visudo, or removes it
+// when no rule applies.
+func (a *Agent) applySudo(ctx context.Context, p dcproto.Policy) error {
+	path := filepath.Join(a.Paths.SudoersD, sudoersFile)
+	if len(p.Sudo) == 0 {
+		err := os.Remove(path)
+		switch {
+		case err == nil:
+			a.Log.Info("sudo rules removed", "file", path)
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("sudo : %w", err)
+		}
+		return nil
+	}
+	content, err := Sudoers(p)
+	if err != nil {
+		return fmt.Errorf("sudo : %w", err)
+	}
+	if cur, err := os.ReadFile(path); err == nil && string(cur) == content { //nolint:gosec // path from Paths.
+		return nil
+	}
+	if _, err := os.Stat(a.Paths.SudoersD); err != nil {
+		return fmt.Errorf("sudo : %s absent (paquet sudo non installé ?)", a.Paths.SudoersD)
+	}
+	// A dotted name: sudo ignores it while it is checked.
+	tmp := filepath.Join(a.Paths.SudoersD, ".libreds-dc.check")
+	defer os.Remove(tmp)
+	if err := os.WriteFile(tmp, []byte(content), 0o440); err != nil { //nolint:gosec // sudoers mode: read-only, root group.
+		return fmt.Errorf("sudo : %w", err)
+	}
+	if err := os.Chmod(tmp, 0o440); err != nil { //nolint:gosec // sudoers mode, as above.
+		return fmt.Errorf("sudo : %w", err)
+	}
+	if out, err := a.runner.Run(ctx, nil, "visudo", "-cf", tmp); err != nil {
+		return fmt.Errorf("sudo : règles refusées par visudo : %s", firstLine(strings.TrimSpace(out+" "+err.Error())))
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("sudo : %w", err)
+	}
+	a.Log.Info("sudo rules applied", "file", path, "groups", len(p.Sudo))
+	return nil
+}

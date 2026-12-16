@@ -32,6 +32,12 @@ func TestPolicy(t *testing.T) {
 	if p1.Revision == p2.Revision || p1.Revision != in.policy("dev1").Revision || len(p1.Revision) != 16 {
 		t.Errorf("revisions %q %q", p1.Revision, p2.Revision)
 	}
+	// Controllers: the rules for all servers only.
+	in.sudo = append(in.sudo, ruleRow{groups: []string{"Équipe Ops"}, allHosts: true, noPassword: true})
+	dc := in.sudoGrants(func(r ruleRow) bool { return r.allHosts })
+	if len(dc) != 2 || dc[0].Group != "domain admins" || dc[0].NoPassword || dc[1].Group != "équipe ops" || !dc[1].NoPassword {
+		t.Errorf("controller sudo = %+v", dc)
+	}
 	empty := policyInputs{}.policy("x")
 	if empty.LoginGroups == nil || empty.Sudo == nil || empty.Domain.Controllers == nil {
 		t.Errorf("empty policy has nil lists: %+v", empty)

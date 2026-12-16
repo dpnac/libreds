@@ -125,6 +125,8 @@
 			<p>
 				Groupes de l’annuaire autorisés à lancer toute commande en root avec <code>sudo</code> sur les <a href="/devices">serveurs Linux</a>,
 				avec leur mot de passe ou sans. Les membres doivent aussi pouvoir se connecter au serveur (<a href="/hbac">règles d’accès</a>).
+				Les règles « Tous les serveurs » s’appliquent aussi aux <a href="/controllers">contrôleurs de domaine</a>, où seuls les membres de
+				Domain Admins ouvrent une session (comptes <code>DOMAINE\identifiant</code>).
 			</p>
 		{:else}
 			<p>
@@ -195,7 +197,7 @@
 			</fieldset>
 			<fieldset class="box">
 				<legend>Serveurs</legend>
-				<label class="row"><input type="radio" name="hosts" value={true} bind:group={fAll} /> Tous les serveurs, y compris ceux inscrits plus tard</label>
+				<label class="row"><input type="radio" name="hosts" value={true} bind:group={fAll} /> Tous les serveurs, y compris ceux inscrits plus tard{sudo ? ' et les contrôleurs de domaine' : ''}</label>
 				<label class="row"><input type="radio" name="hosts" value={false} bind:group={fAll} /> Serveurs choisis</label>
 				{#if !fAll}
 					<div class="list">

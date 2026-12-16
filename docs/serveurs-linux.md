@@ -83,6 +83,19 @@ Les groupes sont désignés par leur nom dans l'annuaire (lettres, chiffres, esp
 membre d'un groupe imbriqué est pris en compte (SSSD résout l'imbrication). Une règle sudo donne
 toutes les commandes (`ALL`) ; il faut aussi une règle d'accès pour ouvrir la session.
 
+## Contrôleurs de domaine
+
+Les règles sudo qui visent « Tous les serveurs » s'appliquent aussi aux contrôleurs de domaine : le
+compagnon `libreds-dc` les écrit dans `/etc/sudoers.d/libreds-dc` (vérifié par `visudo`, retiré quand
+aucune règle ne s'applique) et se met à jour chaque minute. Sur un contrôleur, les comptes gardent le
+préfixe du domaine (`ENTREPRISE\p.martin`, noms de winbind) et seuls les membres de Domain Admins
+ouvrent une session ; les règles d'accès (HBAC) et les noms courts ne s'y appliquent pas. Une erreur
+(sudo absent, règle refusée par `visudo`) apparaît dans la santé du contrôleur.
+
+```sh
+sudo -l -U 'ENTREPRISE\p.martin'   # sur un contrôleur
+```
+
 ## Vérifier sur un serveur
 
 ```sh
@@ -104,9 +117,11 @@ connecter et l'agent est refusé. Pour le réinscrire (réinstallation) : suppri
 `/var/lib/libreds-agent/state.json` sur le serveur puis relancer `libreds-agent join` avec un nouveau
 jeton.
 
-## Limites de la 0.2.0
+## Limites
 
 - Les règles sudo sont écrites par l'agent dans `/etc/sudoers.d/libreds` ; leur stockage en objets
   `sudoRole` dans l'annuaire (lus par SSSD) viendra avec les groupes de commandes.
 - Les règles visent des groupes ; pas encore d'utilisateurs isolés ni de groupes de serveurs.
 - Serveurs Linux seulement : les postes Windows viendront avec l'agent Windows.
+- Sur les contrôleurs, seules les règles sudo « Tous les serveurs » s'appliquent ; une règle limitée à
+  des serveurs choisis ne vise que des serveurs inscrits par `libreds-agent`.

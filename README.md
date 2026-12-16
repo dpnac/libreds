@@ -4,12 +4,13 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.2.0 (socle, annuaire, serveurs Linux)
+## État : 0.2.1 (socle, annuaire, serveurs Linux)
 
 Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
 messagerie, et début de la phase 4 : serveurs Linux joints au domaine par `libreds-agent`, règles
 d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
-[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
+[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md) et
+[0.2.1](docs/notes-0.2.1.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
@@ -106,7 +107,9 @@ Avec systemd-resolved (images cloud), le compagnon confie les noms du domaine à
 `/etc/systemd/resolved.conf.d/libreds-dc.conf` et donne au DNS de Samba les serveurs amont pour les
 noms extérieurs (`dns forwarder`). Sur les contrôleurs, seuls les membres de Domain Admins ouvrent une
 session avec un compte du domaine (`require_membership_of` de pam_winbind), avec `/bin/bash` et un
-dossier personnel créé à la première connexion ; `sudo` reste réservé aux comptes locaux.
+dossier personnel créé à la première connexion. `sudo` suit les règles sudo de la console qui visent
+« Tous les serveurs » (par défaut : Domain Admins, avec mot de passe ; case « Sans mot de passe »),
+écrites par le compagnon dans `/etc/sudoers.d/libreds-dc` (comptes `NETBIOS\identifiant`).
 
 La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse déclarée, et un autre
 programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cette adresse.

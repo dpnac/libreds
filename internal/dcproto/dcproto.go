@@ -201,3 +201,16 @@ type LocalEnrollment struct {
 	// CAFile is the console's internal CA (automatic TLS), if any.
 	CAFile string `json:"ca_file,omitempty"`
 }
+
+// SudoGrant lets the members of a domain group run any command as root.
+type SudoGrant struct {
+	Group      string `json:"group"` // lower case, without the domain
+	NoPassword bool   `json:"no_password,omitempty"`
+}
+
+// Policy is what the console wants applied on every controller
+// (POST /dc/policy): the sudo rules that apply to all servers.
+type Policy struct {
+	NetBIOS string      `json:"netbios"`
+	Sudo    []SudoGrant `json:"sudo"`
+}

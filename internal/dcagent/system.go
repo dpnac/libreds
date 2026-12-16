@@ -33,6 +33,7 @@ type Paths struct {
 	PamConfigs     string // /usr/share/pam-configs
 	PamSession     string // /etc/pam.d/common-session
 	ChronyConfD    string // /etc/chrony/conf.d
+	SudoersD       string // /etc/sudoers.d
 	NTPSignd       string // /var/lib/samba/ntp_signd
 	SystemdDir     string // /etc/systemd/system
 	CloudCfgD      string // /etc/cloud/cloud.cfg.d (used only if it exists)
@@ -60,6 +61,7 @@ func DefaultPaths() Paths {
 
 		Hosts:       "/etc/hosts",
 		ChronyConfD: "/etc/chrony/conf.d",
+		SudoersD:    "/etc/sudoers.d",
 		NTPSignd:    "/var/lib/samba/ntp_signd",
 		SystemdDir:  "/etc/systemd/system",
 		CloudCfgD:   "/etc/cloud/cloud.cfg.d",

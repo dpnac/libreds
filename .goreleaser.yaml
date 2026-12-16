@@ -136,6 +136,7 @@ nfpms:
       - ldb-tools
       - rsync
       - iproute2
+      - sudo
     contents:
       - src: packaging/libreds-dc.service
         dst: /lib/systemd/system/libreds-dc.service

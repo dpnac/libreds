@@ -58,6 +58,9 @@ type Agent struct {
 
 	mu     sync.Mutex
 	sysvol *dcproto.SysvolStatus
+	// policyErr is the last error applying the console's policy, reported
+	// with the health.
+	policyErr string
 }
 
 // New returns an Agent using the real system.
@@ -289,6 +292,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	poll := time.NewTicker(5 * time.Second)
 	defer poll.Stop()
 	nextHealth := time.Now()
+	nextPolicy := time.Now()
 	var nextSysvol time.Time
 	backoff := time.Duration(0)
 	for {
@@ -309,6 +313,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = min(max(2*backoff, 5*time.Second), 5*time.Minute)
 		} else {
 			backoff = 0
+		}
+		if time.Now().After(nextPolicy) {
+			a.notePolicy(a.syncPolicy(ctx))
+			nextPolicy = time.Now().Add(time.Minute)
 		}
 		if time.Now().After(nextHealth) {
 			if err := a.reportHealth(ctx); err != nil {
