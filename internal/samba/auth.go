@@ -71,3 +71,98 @@ func (d *Directory) CheckPassword(ctx context.Context, u directory.User, passwor
 	}
 	return false, fmt.Errorf("%w: %w", directory.ErrUnavailable, errors.Join(errs...))
 }
+
+// GroupsOf returns every group the account with this DN belongs to,
+// directly or through nested groups (LDAP_MATCHING_RULE_IN_CHAIN).
+func (d *Directory) GroupsOf(ctx context.Context, dn string) ([]directory.Group, error) {
+	if dn == "" {
+		return nil, directory.ErrNotFound
+	}
+	c, err := d.conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	filter := "(&" + groupFilter + "(member:1.2.840.113556.1.4.1941:=" + ldap.EscapeFilter(dn) + "))"
+	es, err := search(c, d.base, ldap.ScopeWholeSubtree, filter, groupAttrs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]directory.Group, 0, len(es))
+	for _, e := range es {
+		out = append(out, toGroup(e))
+	}
+	return out, nil
+}
+
+// ChangePassword changes a user's own password with the change operation
+// (old value removed, new one added): the domain checks the old password
+// and applies its whole policy (history, minimum age) as for a change made
+// from a Windows session. It works for temporary and expired passwords,
+// which a bind refuses. A wrong current password is
+// directory.ErrInvalidCredentials (and counts as a bad password attempt).
+func (d *Directory) ChangePassword(ctx context.Context, u directory.User, current, next string) error {
+	if u.DN == "" || current == "" {
+		return directory.ErrInvalidCredentials
+	}
+	c, err := d.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	m := ldap.NewModifyRequest(u.DN, nil)
+	m.Delete("unicodePwd", []string{unicodePwd(current)})
+	m.Add("unicodePwd", []string{unicodePwd(next)})
+	return changeErr(c.Modify(m))
+}
+
+// wrongOldPassword is the Windows error (ERROR_INVALID_PASSWORD) a change
+// fails with when the old password does not match; policy failures carry
+// 0000052D (ERROR_PASSWORD_RESTRICTION).
+const wrongOldPassword = "00000056"
+
+func changeErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	var le *ldap.Error
+	if errors.As(err, &le) && le.ResultCode == ldap.LDAPResultConstraintViolation &&
+		strings.Contains(le.Err.Error(), wrongOldPassword) {
+		return directory.ErrInvalidCredentials
+	}
+	return mapErr(err)
+}
+
+// CheckTemporaryPassword checks the password of an account that must
+// change it at the next logon, which a bind refuses even when it is right.
+// It asks the domain to change the password to itself: a wrong password
+// fails with ERROR_INVALID_PASSWORD, a right one with a password
+// restriction (history, minimum age). When the domain keeps no history and
+// accepts the change, the value is the same and the account is put back
+// to "must change at next logon".
+func (d *Directory) CheckTemporaryPassword(ctx context.Context, u directory.User, password string) (bool, error) {
+	if u.DN == "" || password == "" {
+		return false, nil
+	}
+	c, err := d.conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer c.Close()
+	m := ldap.NewModifyRequest(u.DN, nil)
+	m.Delete("unicodePwd", []string{unicodePwd(password)})
+	m.Add("unicodePwd", []string{unicodePwd(password)})
+	err = changeErr(c.Modify(m))
+	switch {
+	case errors.Is(err, directory.ErrInvalidCredentials):
+		return false, nil
+	case errors.Is(err, directory.ErrPasswordPolicy):
+		return true, nil
+	case err == nil:
+		if err := mapErr(c.Modify(pwdLastSetReq(u.DN, true))); err != nil {
+			return false, fmt.Errorf("check temporary password: restore must change: %w", err)
+		}
+		return true, nil
+	}
+	return false, fmt.Errorf("check temporary password: %w", err)
+}

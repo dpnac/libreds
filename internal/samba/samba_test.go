@@ -372,3 +372,74 @@ func TestNegativeSerialCertificate(t *testing.T) {
 		t.Fatal("certificate with a negative serial number rejected: check the godebug line in go.mod")
 	}
 }
+
+func TestSambaPasswordChange(t *testing.T) {
+	d := testDirectory(t)
+	ctx := context.Background()
+	ou := testOU(t, d)
+	const temp = "Temporary-Pass-2026!"
+	u, err := d.CreateUser(ctx, directory.UserInput{
+		Login: ptr("change.test"), UPN: ptr("change.test@" + os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")),
+		GivenName: ptr("Change"), FamilyName: ptr("Test"), OU: &ou.DN, Enabled: ptr(true),
+		Password: temp, MustChangePassword: ptr(true),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A bind refuses a temporary password; the probe tells right from wrong.
+	if ok, err := d.CheckPassword(ctx, u, temp); ok || err != nil {
+		t.Fatalf("bind with a temporary password = %v, %v", ok, err)
+	}
+	if ok, err := d.CheckTemporaryPassword(ctx, u, "Wrong-Pass-2026!"); ok || err != nil {
+		t.Fatalf("probe wrong = %v, %v", ok, err)
+	}
+	if ok, err := d.CheckTemporaryPassword(ctx, u, temp); !ok || err != nil {
+		t.Fatalf("probe right = %v, %v", ok, err)
+	}
+	if u2, _ := d.User(ctx, u.GUID); !u2.MustChangePassword {
+		t.Fatal("the probe cleared must change")
+	}
+	if err := d.ChangePassword(ctx, u, "Wrong-Pass-2026!", "Next-Pass-2026!"); !errors.Is(err, directory.ErrInvalidCredentials) {
+		t.Fatalf("wrong current: %v", err)
+	}
+	if err := d.ChangePassword(ctx, u, temp, "short"); !errors.Is(err, directory.ErrPasswordPolicy) {
+		t.Fatalf("weak: %v", err)
+	}
+	if err := d.ChangePassword(ctx, u, temp, "Next-Pass-2026!"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.CheckPassword(ctx, u, "Next-Pass-2026!"); !ok || err != nil {
+		t.Fatalf("bind with the new password = %v, %v", ok, err)
+	}
+	if u2, _ := d.User(ctx, u.GUID); u2.MustChangePassword {
+		t.Fatal("must change still set")
+	}
+
+	// Nested groups.
+	outer, err := d.CreateGroup(ctx, directory.GroupInput{Name: ptr("chg-outer"), OU: &ou.DN, Type: ptr(directory.GroupSecurity), Scope: ptr(directory.ScopeGlobal)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner, err := d.CreateGroup(ctx, directory.GroupInput{Name: ptr("chg-inner"), OU: &ou.DN, Type: ptr(directory.GroupSecurity), Scope: ptr(directory.ScopeGlobal)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddMembers(ctx, outer.GUID, []string{inner.DN}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddMembers(ctx, inner.GUID, []string{u.DN}); err != nil {
+		t.Fatal(err)
+	}
+	gs, err := d.GroupsOf(ctx, u.DN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, g := range gs {
+		names = append(names, g.Name)
+	}
+	slices.Sort(names)
+	if !slices.Contains(names, "chg-inner") || !slices.Contains(names, "chg-outer") {
+		t.Fatalf("groups = %v", names)
+	}
+}

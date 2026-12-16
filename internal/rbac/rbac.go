@@ -37,9 +37,24 @@ const (
 	DevicesRead   Permission = "devices.read"
 	DevicesWrite  Permission = "devices.write"
 	PoliciesWrite Permission = "policies.write"
+	// UsersMFA resets the second factor of a directory user.
+	UsersMFA Permission = "users.mfa"
+	// Single sign-on: applications, service accounts and SSO settings.
+	SSORead  Permission = "sso.read"
+	SSOWrite Permission = "sso.write"
 	// SettingsWrite covers instance settings and the domain controllers.
 	SettingsWrite Permission = "settings.write"
 )
+
+// Known lists the permissions the API checks: the scopes a service
+// account can be given.
+func Known() []Permission {
+	return []Permission{
+		SystemRead, AuditRead, TasksRead, AdminsRead, RolesRead,
+		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
+		DevicesRead, DevicesWrite, PoliciesWrite, SSORead,
+	}
+}
 
 // All grants every permission.
 const All Permission = "*"
@@ -63,13 +78,15 @@ func Builtin() []Role {
 		{ID: GlobalAdmin, Name: "Administrateur global", Description: "Tous les droits sur l’instance.", Builtin: true,
 			Permissions: []Permission{All}},
 		{ID: "helpdesk", Name: "Helpdesk", Description: "Consultation des utilisateurs, réinitialisation des mots de passe et de la MFA.", Builtin: true,
-			Permissions: []Permission{"users.read", "users.password", "users.mfa", AuditRead}},
+			Permissions: []Permission{UsersRead, UsersPassword, UsersMFA, AuditRead}},
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
 			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
 		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
 			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", "devices.secrets", PoliciesWrite, UsersRead, AuditRead}},
+		{ID: "app_admin", Name: "Administrateur des applications", Description: "Applications SSO, comptes de service et réglages de l’authentification unique.", Builtin: true,
+			Permissions: []Permission{SSORead, SSOWrite, UsersRead, AuditRead}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,
-			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead, DevicesRead}},
+			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead, DevicesRead, SSORead}},
 	}
 }
 
