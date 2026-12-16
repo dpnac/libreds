@@ -183,15 +183,15 @@ const (
 )
 
 type route struct {
-	method  string
-	path    string // net/http pattern path, relative to /api/v1
-	access  access
-	stages  []auth.Stage    // for partial
+	method string
+	path   string // net/http pattern path, relative to /api/v1
+	access access
+	stages []auth.Stage // for partial
 	// userStages: the stages of a directory user's session allowed (user).
 	userStages []string
-	perm    rbac.Permission // for full; empty means any signed-in admin
-	limited bool            // per-IP rate limit (credential endpoints)
-	handler func(w http.ResponseWriter, r *http.Request) error
+	perm       rbac.Permission // for full; empty means any signed-in admin
+	limited    bool            // per-IP rate limit (credential endpoints)
+	handler    func(w http.ResponseWriter, r *http.Request) error
 }
 
 // apiPrefix is the base path of every API route.
