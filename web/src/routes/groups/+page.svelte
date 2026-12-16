@@ -109,6 +109,8 @@
 		}
 	}
 	const members = (g: DirGroup, add: string[], remove: string[]) => api('POST', `/groups/${g.id}/members`, { add, remove });
+	// Description and address are saved by the button; the rest at once.
+	const detailsChanged = (g: DirGroup) => (mDescription ?? '') !== (g.description ?? '') || (mMail ?? '') !== (g.mail ?? '');
 	const saveDetails = (g: DirGroup) =>
 		act(() => api('PATCH', `/groups/${g.id}`, { description: mDescription, mail: mMail }), `Groupe ${g.name} enregistré`);
 	const setOwner = (g: DirGroup, dn: string) => act(() => api('PATCH', `/groups/${g.id}`, { managed_by: dn }), `Propriétaire de ${g.name} modifié`);
@@ -254,9 +256,17 @@
 			{#if canWrite}
 				<label class="field">Description<input class="inp" bind:value={mDescription} /></label>
 				<label class="field">Adresse e-mail<input class="inp" type="email" bind:value={mMail} /></label>
+				<div class="muted small">Membres, groupes imbriqués et propriétaire sont enregistrés dès qu’ils sont choisis.</div>
 				<div class="row" style="justify-content: space-between">
 					{#if !g.builtin}<button type="button" class="btn sm danger" onclick={() => remove(g)}>Supprimer le groupe</button>{:else}<span></span>{/if}
-					<button type="button" class="btnp" onclick={() => saveDetails(g)} disabled={mDescription === g.description && mMail === g.mail}>Enregistrer</button>
+					{#if detailsChanged(g)}
+						<div class="row">
+							<button type="button" class="btn" onclick={() => openManage(g)}>Annuler</button>
+							<button type="button" class="btnp" onclick={() => saveDetails(g)}>Enregistrer</button>
+						</div>
+					{:else}
+						<button type="button" class="btn" onclick={() => (manageId = null)}>Fermer</button>
+					{/if}
 				</div>
 			{/if}
 			{#if mError}<div class="alert error">{mError}</div>{/if}
