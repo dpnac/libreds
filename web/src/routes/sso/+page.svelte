@@ -1,0 +1,525 @@
+<script lang="ts">
+	// Single sign-on: settings, OIDC applications and service accounts
+	// (OAuth 2.0 client credentials), served by Ory Hydra.
+	import { api, type ClientKind, type DirGroup, type SSOClient, type SSOSettings } from '#lib/api.ts';
+	import { clientKindLabel, clientKinds, formatDate, relative, scopeLabels } from '#lib/i18n.ts';
+	import { dirErrorText } from '#lib/directory.ts';
+	import { can } from '#lib/session.svelte.ts';
+	import { toast } from '#lib/toast.svelte.ts';
+	import Modal from '#lib/components/Modal.svelte';
+
+	let settings = $state<SSOSettings | null>(null);
+	let clients = $state<SSOClient[]>([]);
+	let groups = $state<DirGroup[]>([]);
+	let error = $state('');
+	let loaded = $state(false);
+	const write = $derived(can('sso.write'));
+
+	$effect(() => {
+		load();
+	});
+
+	async function load() {
+		error = '';
+		try {
+			settings = await api<SSOSettings>('GET', '/sso/settings');
+			resetSettingsForm();
+			clients = (await api<{ clients: SSOClient[] | null }>('GET', '/sso/clients')).clients ?? [];
+			if (can('users.read')) {
+				groups = (await api<{ groups: DirGroup[] | null }>('GET', '/groups').catch(() => ({ groups: [] }))).groups ?? [];
+			}
+		} catch (e) {
+			error = dirErrorText(e);
+		} finally {
+			loaded = true;
+		}
+	}
+
+	const issuer = $derived(settings?.issuer ?? '');
+	const apps = $derived(clients.filter((c) => c.kind !== 'service'));
+	const services = $derived(clients.filter((c) => c.kind === 'service'));
+	const groupName = (id: string) => groups.find((g) => g.id.toLowerCase() === id.toLowerCase())?.name ?? id;
+
+	// ------------------------------------------------------------ settings
+	let sEnabled = $state(false);
+	let sIssuer = $state('');
+	let sMFA = $state(true);
+	let sHours = $state(8);
+	let sError = $state('');
+	let sBusy = $state(false);
+	function resetSettingsForm() {
+		if (!settings) return;
+		sEnabled = settings.enabled;
+		sIssuer = settings.issuer || (typeof window !== 'undefined' ? window.location.origin : '');
+		sMFA = settings.require_mfa;
+		sHours = settings.session_hours;
+	}
+	const settingsDirty = $derived(
+		!!settings &&
+			(sEnabled !== settings.enabled || sIssuer.trim() !== settings.issuer || sMFA !== settings.require_mfa || sHours !== settings.session_hours)
+	);
+	async function saveSettings(e: SubmitEvent) {
+		e.preventDefault();
+		sError = '';
+		sBusy = true;
+		try {
+			settings = await api<SSOSettings>('PUT', '/sso/settings', {
+				enabled: sEnabled,
+				issuer: sIssuer.trim(),
+				require_mfa: sMFA,
+				session_hours: Number(sHours)
+			});
+			resetSettingsForm();
+			toast('Réglages du SSO enregistrés');
+		} catch (err) {
+			sError = dirErrorText(err);
+		} finally {
+			sBusy = false;
+		}
+	}
+	const hydraState = $derived.by((): [string, string] => {
+		if (!settings) return ['', ''];
+		if (!settings.installed) return ['Hydra non installé', 'bad'];
+		if (!settings.enabled) return ['Désactivé', ''];
+		if (!settings.running) return ['Hydra ne répond pas', 'warn'];
+		return ['En service', 'ok'];
+	});
+
+	// ------------------------------------------------------------ detail
+	let selectedId = $state<string | null>(null);
+	const selected = $derived(clients.find((c) => c.id === selectedId) ?? null);
+	let dName = $state('');
+	let dEnabled = $state(true);
+	let dRedirects = $state<string[]>([]);
+	let dPostLogout = $state<string[]>([]);
+	let dHome = $state('');
+	let dBackchannel = $state('');
+	let dGroups = $state<string[]>([]);
+	let dScopes = $state<string[]>([]);
+	let newRedirect = $state('');
+	let newPostLogout = $state('');
+	let dError = $state('');
+	function select(c: SSOClient) {
+		selectedId = c.id;
+		dName = c.name;
+		dEnabled = c.enabled;
+		dRedirects = [...c.redirect_uris];
+		dPostLogout = [...c.post_logout_uris];
+		dHome = c.home_url;
+		dBackchannel = c.backchannel_logout_uri;
+		dGroups = [...c.allowed_groups];
+		dScopes = [...c.scopes];
+		newRedirect = newPostLogout = '';
+		dError = '';
+	}
+	function addTo(list: string[], value: string): string[] {
+		const v = value.trim();
+		return v && !list.includes(v) ? [...list, v] : list;
+	}
+	async function saveDetail(e: SubmitEvent) {
+		e.preventDefault();
+		const c = selected!;
+		dError = '';
+		const body: Record<string, unknown> = { name: dName.trim() };
+		if (c.kind === 'service') {
+			body.scopes = dScopes;
+		} else {
+			body.enabled = dEnabled;
+			body.redirect_uris = addTo(dRedirects, newRedirect);
+			body.post_logout_uris = addTo(dPostLogout, newPostLogout);
+			body.home_url = dHome.trim();
+			body.backchannel_logout_uri = dBackchannel.trim();
+			body.allowed_groups = dGroups;
+		}
+		try {
+			const u = await api<SSOClient>('PATCH', `/sso/clients/${c.id}`, body);
+			clients = clients.map((x) => (x.id === u.id ? u : x));
+			select(u);
+			toast(`« ${u.name} » enregistré`);
+		} catch (err) {
+			dError = dirErrorText(err);
+		}
+	}
+	async function remove(c: SSOClient) {
+		const what = c.kind === 'service' ? 'le compte de service' : 'l’application';
+		if (!window.confirm(`Supprimer ${what} « ${c.name} » ? Ses jetons sont révoqués immédiatement.`)) return;
+		try {
+			await api('DELETE', `/sso/clients/${c.id}`);
+			if (selectedId === c.id) selectedId = null;
+			clients = clients.filter((x) => x.id !== c.id);
+			toast(`« ${c.name} » supprimé`);
+		} catch (err) {
+			error = dirErrorText(err);
+		}
+	}
+	async function rotate(c: SSOClient) {
+		if (!window.confirm(`Régénérer le secret de « ${c.name} » ? L’ancien secret cesse de fonctionner immédiatement.`)) return;
+		try {
+			const r = await api<{ secret: string }>('POST', `/sso/clients/${c.id}/secret`);
+			shown = { client: c, secret: r.secret, created: false };
+			copied = '';
+			await load();
+		} catch (err) {
+			dError = dirErrorText(err);
+		}
+	}
+
+	// ------------------------------------------------------------ creation
+	let creating = $state<ClientKind | null>(null);
+	let nName = $state('');
+	let nKind = $state<ClientKind>('web');
+	let nRedirects = $state('');
+	let nPostLogout = $state('');
+	let nHome = $state('');
+	let nScopes = $state<string[]>([]);
+	let nError = $state('');
+	function openCreate(kind: ClientKind) {
+		creating = kind;
+		nKind = kind;
+		nName = nRedirects = nPostLogout = nHome = '';
+		nScopes = [];
+		nError = '';
+	}
+	const lines = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+	async function create(e: SubmitEvent) {
+		e.preventDefault();
+		nError = '';
+		const body: Record<string, unknown> = { name: nName.trim(), kind: nKind };
+		if (nKind === 'service') body.scopes = nScopes;
+		else {
+			body.redirect_uris = lines(nRedirects);
+			body.post_logout_uris = lines(nPostLogout);
+			body.home_url = nHome.trim();
+		}
+		try {
+			const r = await api<{ client: SSOClient; secret: string }>('POST', '/sso/clients', body);
+			creating = null;
+			clients = [...clients, r.client];
+			if (r.secret) {
+				shown = { client: r.client, secret: r.secret, created: true };
+				copied = '';
+			} else toast(`« ${r.client.name} » créé`);
+			if (r.client.kind !== 'service') select(r.client);
+		} catch (err) {
+			nError = dirErrorText(err);
+		}
+	}
+	const nValid = $derived(nName.trim() !== '' && (nKind === 'service' ? nScopes.length > 0 : lines(nRedirects).length > 0));
+
+	// ------------------------------------------------------------ one-time secret
+	let shown = $state<{ client: SSOClient; secret: string; created: boolean } | null>(null);
+	let copied = $state('');
+	async function copy(key: string, text: string) {
+		await navigator.clipboard.writeText(text);
+		copied = key;
+	}
+
+	function secretText(c: SSOClient): string {
+		if (c.kind === 'spa') return 'Aucun (PKCE)';
+		if (c.secret_lost) return 'À régénérer';
+		return c.secret_hint ? `…${c.secret_hint}` : '—';
+	}
+	function accessText(c: SSOClient): string {
+		if (!c.allowed_groups.length) return 'Tous les utilisateurs';
+		return c.allowed_groups.map(groupName).join(', ');
+	}
+	const scopeKeys = Object.keys(scopeLabels);
+	const endpoints = $derived([
+		['Découverte OpenID', '/.well-known/openid-configuration'],
+		['Autorisation', '/oauth2/auth'],
+		['Jeton', '/oauth2/token'],
+		['Informations utilisateur', '/userinfo'],
+		['Clés publiques (JWKS)', '/.well-known/jwks.json'],
+		['Déconnexion', '/oauth2/sessions/logout']
+	]);
+</script>
+
+<svelte:head><title>Applications SSO — LibreDS</title></svelte:head>
+
+<div class="page-head">
+	<div>
+		<h1>Applications SSO</h1>
+		<p>Clients OIDC / OAuth 2.0 servis par Ory Hydra{issuer ? ` · émetteur ${issuer}` : ''}</p>
+	</div>
+	{#if write && settings?.enabled}
+		<div class="row"><button type="button" class="btnp" onclick={() => openCreate('web')}>+ Nouvelle application</button></div>
+	{/if}
+</div>
+
+{#if error}<div class="alert error">{error}</div>{/if}
+
+{#if settings}
+	<form class="card pad stack" onsubmit={saveSettings} aria-label="Réglages du SSO">
+		<div class="row" style="justify-content: space-between">
+			<h2>Authentification unique</h2>
+			<span class="chip {hydraState[1]}">{hydraState[0]}</span>
+		</div>
+		{#if !settings.installed}
+			<div class="alert warn">
+				Le serveur OIDC n’est pas installé. Sur ce serveur : <code>sudo apt install libreds-hydra</code>, puis rechargez cette page.
+			</div>
+		{/if}
+		<div class="row" style="gap: 20px; align-items: flex-end">
+			<label class="row"><input type="checkbox" bind:checked={sEnabled} disabled={!write} /> Activer le SSO</label>
+			<label class="row"><input type="checkbox" bind:checked={sMFA} disabled={!write} /> Double authentification obligatoire</label>
+		</div>
+		<div class="row" style="gap: 16px; align-items: flex-start">
+			<label class="field" style="flex: 2 1 320px"
+				>Adresse de l’émetteur
+				<input class="inp mono" bind:value={sIssuer} placeholder="https://sso.entreprise.fr" disabled={!write} />
+				<span class="muted small">Adresse publique HTTPS de cette console, que les applications utilisent (un point d’entrée Let’s Encrypt est recommandé).</span>
+			</label>
+			<label class="field" style="flex: 1 1 140px"
+				>Durée de session (heures)
+				<input class="inp" type="number" min="1" max="720" bind:value={sHours} disabled={!write} />
+			</label>
+		</div>
+		{#if sError}<div class="alert error">{sError}</div>{/if}
+		{#if write}
+			<div class="row">
+				<button type="submit" class="btnp" disabled={!settingsDirty || sBusy}>Enregistrer</button>
+				{#if settingsDirty}<button type="button" class="btn" onclick={resetSettingsForm}>Annuler</button>{/if}
+			</div>
+		{/if}
+		{#if settings.enabled && issuer}
+			<details>
+				<summary class="small">Points de terminaison</summary>
+				<dl class="kv small" style="margin-top: 8px">
+					{#each endpoints as [label, path] (path)}<dt>{label}</dt><dd class="mono">{issuer}{path}</dd>{/each}
+				</dl>
+				<p class="muted small" style="margin: 8px 0 0">
+					Les utilisateurs gèrent leur compte sur <a href="/compte" target="_blank" rel="noopener">{issuer}/compte</a>.
+				</p>
+			</details>
+		{/if}
+	</form>
+{/if}
+
+{#if loaded && settings?.enabled}
+	<div class="row" style="gap: 24px; align-items: flex-start; margin-top: 20px">
+		<section class="card" style="flex: 3 1 520px; min-width: 0; overflow-x: auto" aria-label="Applications">
+			<table class="t">
+				<thead><tr><th>Application</th><th>Protocole</th><th class="hide-m">Accès</th><th>État</th></tr></thead>
+				<tbody>
+					{#each apps as c (c.id)}
+						<tr class="clickable" class:sel={selectedId === c.id} onclick={() => select(c)}>
+							<td><b>{c.name}</b><div class="muted small mono">{c.id}</div></td>
+							<td class="small">OIDC · {clientKindLabel(c.kind)}</td>
+							<td class="hide-m small">{accessText(c)}</td>
+							<td>
+								{#if c.sync_error}<span class="chip bad" title={c.sync_error}>Erreur Hydra</span>
+								{:else if c.enabled}<span class="chip ok">Active</span>
+								{:else}<span class="chip">Désactivée</span>{/if}
+							</td>
+						</tr>
+					{:else}
+						<tr><td colspan="4" class="muted">Aucune application. Ajoutez-en une pour que vos utilisateurs s’y connectent avec leur compte de l’annuaire.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</section>
+
+		{#if selected}
+			{@const c = selected}
+			<form class="card pad stack detail" onsubmit={saveDetail} aria-label="Détail de l’application">
+				<div class="row" style="justify-content: space-between; flex-wrap: nowrap">
+					<h2>{c.name}</h2>
+					<button type="button" class="lnk" onclick={() => (selectedId = null)}>Fermer</button>
+				</div>
+				<dl class="kv small">
+					<dt>Type</dt><dd>{clientKindLabel(c.kind)}</dd>
+					<dt>Client ID</dt>
+					<dd class="row" style="gap: 6px"><code class="mono">{c.id}</code><button type="button" class="lnk small" onclick={() => copy('id', c.id)}>{copied === 'id' ? 'Copié' : 'Copier'}</button></dd>
+					<dt>Secret</dt>
+					<dd class="row" style="gap: 6px">
+						<span class="mono">{secretText(c)}</span>
+						{#if write && c.kind !== 'spa'}<button type="button" class="lnk small" onclick={() => rotate(c)}>Régénérer</button>{/if}
+					</dd>
+					<dt>Dernier usage</dt><dd>{relative(c.last_used_at)}</dd>
+					<dt>Créée le</dt><dd>{formatDate(c.created_at)}{c.created_by ? ` par ${c.created_by}` : ''}</dd>
+				</dl>
+				{#if c.sync_error}<div class="alert error small">Hydra : {c.sync_error}</div>{/if}
+				<label class="field">Nom<input class="inp" bind:value={dName} maxlength="64" disabled={!write} required /></label>
+				{#if c.kind !== 'service'}
+					<label class="row"><input type="checkbox" bind:checked={dEnabled} disabled={!write} /> Application active</label>
+				{/if}
+
+				{#if c.kind === 'service'}
+					{@render scopePicker(dScopes, (v) => (dScopes = v), !write)}
+				{:else}
+					{@render uriList('URLs de redirection', 'Adresses où Hydra renvoie après la connexion (exactes, HTTPS sauf localhost).', dRedirects, (v) => (dRedirects = v), newRedirect, (v) => (newRedirect = v))}
+					{@render uriList('URLs après déconnexion', 'Adresses autorisées en post_logout_redirect_uri.', dPostLogout, (v) => (dPostLogout = v), newPostLogout, (v) => (newPostLogout = v))}
+					<label class="field"
+						>Adresse d’accueil <input class="inp mono" bind:value={dHome} placeholder="https://app.entreprise.fr" disabled={!write} />
+						<span class="muted small">Lien « Ouvrir » de Mon espace.</span></label
+					>
+					<label class="field"
+						>Déconnexion back-channel <input class="inp mono" bind:value={dBackchannel} placeholder="facultatif" disabled={!write} /></label
+					>
+					<fieldset class="field box">
+						<legend>Groupes autorisés</legend>
+						<div class="row" style="gap: 6px">
+							{#each dGroups as g (g)}
+								<span class="chip">{groupName(g)}{#if write}<button type="button" class="x" aria-label="Retirer {groupName(g)}" onclick={() => (dGroups = dGroups.filter((x) => x !== g))}>✕</button>{/if}</span>
+							{:else}<span class="muted small">Aucun groupe sélectionné = tous les utilisateurs du domaine.</span>{/each}
+						</div>
+						{#if write && groups.length}
+							<select class="inp" aria-label="Ajouter un groupe" onchange={(e) => { const v = e.currentTarget.value; if (v && !dGroups.includes(v)) dGroups = [...dGroups, v]; e.currentTarget.value = ''; }}>
+								<option value="">Ajouter un groupe…</option>
+								{#each groups.filter((g) => !dGroups.includes(g.id) && g.type === 'security') as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+							</select>
+						{/if}
+					</fieldset>
+				{/if}
+				{#if dError}<div class="alert error">{dError}</div>{/if}
+				{#if write}
+					<div class="row">
+						<button type="submit" class="btnp">Enregistrer</button>
+						<button type="button" class="btn danger" onclick={() => remove(c)}>Supprimer</button>
+					</div>
+				{/if}
+			</form>
+		{/if}
+	</div>
+
+	<section class="card pad stack" style="margin-top: 20px" aria-label="Comptes de service">
+		<div class="row" style="justify-content: space-between">
+			<div>
+				<h2>Comptes de service</h2>
+				<p class="muted small" style="margin: 2px 0 0">
+					OAuth 2.0 client credentials pour les scripts, agents et API · jeton : <span class="mono">{issuer}/oauth2/token</span>
+				</p>
+			</div>
+			{#if write}<button type="button" class="btn" onclick={() => openCreate('service')}>+ Compte de service</button>{/if}
+		</div>
+		<div style="overflow-x: auto">
+			<table class="t">
+				<thead><tr><th>Nom</th><th class="hide-m">Client ID</th><th>Portées</th><th class="hide-m">Authentification</th><th>Utilisé</th><th></th></tr></thead>
+				<tbody>
+					{#each services as c (c.id)}
+						<tr class="clickable" class:sel={selectedId === c.id} onclick={() => select(c)}>
+							<td><b>{c.name}</b></td>
+							<td class="hide-m mono small">{c.id}</td>
+							<td><div class="row" style="gap: 4px">{#each c.scopes as s (s)}<span class="chip" title={scopeLabels[s] ?? s}>{s}</span>{/each}</div></td>
+							<td class="hide-m small">Secret client {c.secret_lost ? '(à régénérer)' : c.secret_hint ? `…${c.secret_hint}` : ''}</td>
+							<td class="muted">{relative(c.last_used_at)}</td>
+							<td style="text-align: right">
+								{#if write}<button type="button" class="lnk danger-t" onclick={(e) => { e.stopPropagation(); remove(c); }}>Révoquer</button>{/if}
+							</td>
+						</tr>
+					{:else}
+						<tr><td colspan="6" class="muted">Aucun compte de service.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		<p class="muted small" style="margin: 0">
+			Le jeton obtenu s’utilise comme <span class="mono">Authorization: Bearer</span> sur l’API LibreDS ; ses portées sont des permissions de
+			l’API.
+		</p>
+	</section>
+{/if}
+
+{#snippet uriList(label: string, help: string, list: string[], set: (v: string[]) => void, pending: string, setPending: (v: string) => void)}
+	<fieldset class="field box">
+		<legend>{label}</legend>
+		{#each list as u (u)}
+			<div class="row uri"><code class="mono">{u}</code>{#if write}<button type="button" class="lnk danger-t small" onclick={() => set(list.filter((x) => x !== u))}>Retirer</button>{/if}</div>
+		{:else}<span class="muted small">Aucune.</span>{/each}
+		{#if write}
+			<div class="row" style="flex-wrap: nowrap">
+				<input class="inp mono" value={pending} oninput={(e) => setPending(e.currentTarget.value)} placeholder="https://app.entreprise.fr/callback" aria-label="Ajouter : {label}" />
+				<button type="button" class="btn sm" disabled={!pending.trim()} onclick={() => { set(addTo(list, pending)); setPending(''); }}>Ajouter</button>
+			</div>
+		{/if}
+		<span class="muted small">{help}</span>
+	</fieldset>
+{/snippet}
+
+{#snippet scopePicker(value: string[], set: (v: string[]) => void, disabled: boolean)}
+	<fieldset class="field box">
+		<legend>Portées (permissions de l’API)</legend>
+		<div class="scopes">
+			{#each scopeKeys as s (s)}
+				<label class="row small"
+					><input type="checkbox" checked={value.includes(s)} {disabled} onchange={(e) => set(e.currentTarget.checked ? [...value, s] : value.filter((x) => x !== s))} />
+					<span class="mono">{s}</span> <span class="muted">{scopeLabels[s]}</span></label
+				>
+			{/each}
+		</div>
+	</fieldset>
+{/snippet}
+
+{#if creating}
+	<Modal title={creating === 'service' ? 'Nouveau compte de service' : 'Nouvelle application'} onclose={() => (creating = null)}>
+		<form class="stack" onsubmit={create}>
+			<label class="field">Nom<input class="inp" bind:value={nName} maxlength="64" placeholder={creating === 'service' ? 'Script de synchronisation' : 'Wiki, messagerie web…'} required /></label>
+			{#if creating !== 'service'}
+				<fieldset class="field box">
+					<legend>Type</legend>
+					{#each clientKinds.filter((k) => k.key !== 'service') as k (k.key)}
+						<label class="row" style="align-items: flex-start; flex-wrap: nowrap"
+							><input type="radio" value={k.key} bind:group={nKind} /> <span><b>{k.label}</b><br /><span class="muted small">{k.help}</span></span></label
+						>
+					{/each}
+				</fieldset>
+				<label class="field"
+					>URLs de redirection
+					<textarea class="inp mono" rows="2" bind:value={nRedirects} placeholder="https://app.entreprise.fr/oauth2/callback" required></textarea>
+					<span class="muted small">Une par ligne. Exactes, en HTTPS (http seulement pour localhost).</span>
+				</label>
+				<label class="field"
+					>URLs après déconnexion
+					<textarea class="inp mono" rows="2" bind:value={nPostLogout} placeholder="facultatif"></textarea>
+				</label>
+				<label class="field">Adresse d’accueil<input class="inp mono" bind:value={nHome} placeholder="https://app.entreprise.fr (facultatif)" /></label>
+			{:else}
+				{@render scopePicker(nScopes, (v) => (nScopes = v), false)}
+			{/if}
+			{#if nError}<div class="alert error">{nError}</div>{/if}
+			<div class="row" style="justify-content: flex-end">
+				<button type="button" class="btn" onclick={() => (creating = null)}>Annuler</button>
+				<button type="submit" class="btnp" disabled={!nValid}>Créer</button>
+			</div>
+		</form>
+	</Modal>
+{/if}
+
+{#if shown}
+	{@const c = shown.client}
+	<Modal title={shown.created ? `« ${c.name} » créé` : 'Nouveau secret'} onclose={() => (shown = null)}>
+		<div class="stack">
+			<p style="margin: 0">Copiez le secret maintenant : il ne sera plus affiché (LibreDS n’en garde qu’une empreinte).</p>
+			<dl class="kv small">
+				<dt>Émetteur</dt><dd class="mono">{issuer}</dd>
+				<dt>Client ID</dt>
+				<dd class="row" style="gap: 6px"><code class="mono">{c.id}</code><button type="button" class="lnk small" onclick={() => copy('sid', c.id)}>{copied === 'sid' ? 'Copié' : 'Copier'}</button></dd>
+			</dl>
+			<code class="otp">{shown.secret}</code>
+			<div class="row">
+				<button type="button" class="btn" onclick={() => copy('secret', shown!.secret)}>{copied === 'secret' ? 'Copié' : 'Copier le secret'}</button>
+				<button type="button" class="btnp" onclick={() => (shown = null)}>J’ai noté</button>
+			</div>
+			{#if c.kind === 'service'}
+				<pre class="mono small snippet">curl -s -u '{c.id}:SECRET' -d grant_type=client_credentials \
+  -d 'scope={c.scopes.join(' ')}' {issuer}/oauth2/token</pre>
+			{/if}
+		</div>
+	</Modal>
+{/if}
+
+<style>
+	.detail { flex: 2 1 360px; min-width: 0; }
+	.kv { display: grid; grid-template-columns: max-content 1fr; gap: 8px 20px; margin: 0; }
+	.kv dt { color: var(--muted); }
+	.kv dd { margin: 0; overflow-wrap: anywhere; }
+	.box { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; display: grid; gap: 8px; }
+	.box legend { padding: 0 4px; font-weight: 600; font-size: 13px; }
+	.uri { justify-content: space-between; flex-wrap: nowrap; }
+	.uri code { overflow-wrap: anywhere; font-size: 13px; }
+	.scopes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; }
+	.x { border: 0; background: none; cursor: pointer; color: var(--muted); margin-left: 4px; padding: 0; }
+	.otp { font-size: 16px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: center; overflow-wrap: anywhere; word-break: break-all; }
+	.snippet { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+	.danger-t { color: var(--danger); }
+</style>

@@ -49,6 +49,12 @@ const errors: Record<string, string> = {
 	too_many: 'Cet utilisateur a déjà 25 mots de passe d’application : révoquez-en un.',
 	device_exists: 'Un serveur de ce nom est déjà inscrit.',
 	computer_exists: 'L’annuaire a déjà un compte d’ordinateur de ce nom.',
+	sso_disabled: 'L’authentification unique (SSO) n’est pas activée.',
+	sso_unavailable: 'Le serveur d’authentification unique ne répond pas. Réessayez dans un instant.',
+	app_not_allowed: 'Votre compte n’a pas accès à cette application.',
+	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',
+	account_disabled: 'Ce compte est désactivé.',
+	invalid_current_password: 'Le mot de passe actuel est incorrect.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 
@@ -131,7 +137,19 @@ export const actionLabels: Record<string, string> = {
 	'sudo_rule.delete': 'Règle sudo supprimée',
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
-	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator'
+	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator',
+	'sso.settings': 'Réglages du SSO modifiés',
+	'sso.client.create': 'Application SSO créée',
+	'sso.client.update': 'Application SSO modifiée',
+	'sso.client.delete': 'Application SSO supprimée',
+	'sso.client.secret': 'Secret client régénéré',
+	'sso.sign_in': 'Connexion SSO',
+	'sso.session.revoke': 'Session SSO révoquée',
+	'sso.session.revoke_all': 'Sessions SSO d’un utilisateur révoquées',
+	'sso.session.revoke_others': 'Autres sessions SSO fermées',
+	'user.mfa.enable': 'Double authentification activée (utilisateur)',
+	'user.mfa.recovery_codes': 'Nouveaux codes de secours (utilisateur)',
+	'user.mfa.reset': 'Double authentification réinitialisée (utilisateur)'
 };
 
 // DNS provider kinds (ids from GET /endpoints): help, then the label,
@@ -235,3 +253,30 @@ export const appExpiries: [number, string][] = [
 	[365, '1 an'],
 	[730, '2 ans']
 ];
+
+// Permissions a service account can receive as OAuth 2.0 scopes.
+export const scopeLabels: Record<string, string> = {
+	'system.read': 'Lire l’état du système',
+	'audit.read': 'Lire le journal d’audit',
+	'tasks.read': 'Lire les tâches',
+	'admins.read': 'Lire les administrateurs',
+	'roles.read': 'Lire les rôles',
+	'users.read': 'Lire l’annuaire',
+	'users.write': 'Gérer les utilisateurs',
+	'users.password': 'Réinitialiser les mots de passe',
+	'users.mfa': 'Réinitialiser la double authentification',
+	'groups.write': 'Gérer les groupes',
+	'dns.read': 'Lire le DNS',
+	'dns.write': 'Gérer le DNS',
+	'devices.read': 'Lire les ordinateurs',
+	'devices.write': 'Gérer les ordinateurs',
+	'policies.write': 'Gérer les règles d’accès et sudo',
+	'sso.read': 'Lire les applications SSO'
+};
+
+export const clientKinds: { key: 'web' | 'spa' | 'service'; label: string; help: string }[] = [
+	{ key: 'web', label: 'Application web', help: 'Application avec une partie serveur : flux code d’autorisation avec secret client (PKCE accepté).' },
+	{ key: 'spa', label: 'Application navigateur ou mobile', help: 'Client public sans secret : flux code d’autorisation avec PKCE obligatoire.' },
+	{ key: 'service', label: 'Compte de service', help: 'Script, agent ou API : client credentials, portées = permissions LibreDS.' }
+];
+export const clientKindLabel = (k: string) => clientKinds.find((x) => x.key === k)?.label ?? k;

@@ -69,7 +69,7 @@ export const nav: NavGroup[] = [
 			{ path: '/dns', label: 'DNS', phase: 1, perm: 'dns.read' },
 			{ path: '/endpoints', label: 'Points d’entrée', phase: 1, perm: 'system.read' },
 			{ path: '/smtp', label: 'Envoi d’e-mails', phase: 3 },
-			{ path: '/sso', label: 'SSO & applications', phase: 3 },
+			{ path: '/sso', label: 'SSO & applications', phase: 1, perm: 'sso.read' },
 			{ path: '/connectors', label: 'Connecteurs', phase: 2 }
 		]
 	},

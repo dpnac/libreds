@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, ApiError, type AppPassword, type DirGroup, type DirOU, type DirUser, type ImportResult, type UserTemplate } from '#lib/api.ts';
+	import { api, ApiError, type AppPassword, type UserMFA, type UserSession, type DirGroup, type DirOU, type DirUser, type ImportResult, type UserTemplate } from '#lib/api.ts';
 	import { appExpiries, appUsageLabel, appUsages, formatDate, relative } from '#lib/i18n.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
@@ -258,10 +258,11 @@
 	let offDisable = $state(true);
 	let offGroups = $state(true);
 	let offApp = $state(true);
+	let offSessions = $state(true);
 	let offError = $state('');
 	function openOffboard(u: DirUser) {
 		leaving = u;
-		offDisable = offGroups = offApp = true;
+		offDisable = offGroups = offApp = offSessions = true;
 		offError = '';
 	}
 	async function offboard(e: SubmitEvent) {
@@ -270,15 +271,61 @@
 			const r = await api<{ actions: number }>('POST', `/users/${leaving!.id}/offboard`, {
 				disable: offDisable,
 				remove_groups: offGroups,
-				revoke_app_passwords: offApp
+				revoke_app_passwords: offApp,
+				revoke_sessions: ssoOn && offSessions
 			});
 			toast(`Départ de ${leaving!.login} traité (${r.actions} action${r.actions > 1 ? 's' : ''})`);
 			const id = leaving!.id;
 			leaving = null;
 			await load();
-			if (selectedId === id) await loadAppPasswords(id);
+			if (selectedId === id) await Promise.all([loadAppPasswords(id), loadSSO(id)]);
 		} catch (err) {
 			offError = dirErrorText(err);
+		}
+	}
+
+	// ------------------------------------------------- single sign-on
+	// Second factor and sign-in sessions of the user (Mon espace, apps).
+	let ssoOn = $state(false);
+	let userMFA = $state<UserMFA | null>(null);
+	let userSessions = $state<UserSession[]>([]);
+	async function loadSSO(id: string) {
+		try {
+			const r = await api<{ mfa: UserMFA; sessions: UserSession[] | null }>('GET', `/users/${id}/sso`);
+			ssoOn = true;
+			if (selectedId === id) {
+				userMFA = r.mfa;
+				userSessions = r.sessions ?? [];
+			}
+		} catch (err) {
+			if (err instanceof ApiError && err.code === 'sso_disabled') ssoOn = false;
+			else if (selectedId === id) actionError = dirErrorText(err);
+		}
+	}
+	$effect(() => {
+		const id = selectedId;
+		userMFA = null;
+		userSessions = [];
+		if (id) loadSSO(id);
+	});
+	async function revokeSSOSessions(u: DirUser) {
+		if (!window.confirm(`Fermer toutes les sessions SSO de ${u.login} ? Les applications lui redemanderont de se connecter.`)) return;
+		try {
+			const r = await api<{ revoked: number }>('DELETE', `/users/${u.id}/sso/sessions`);
+			toast(`${r.revoked} session${r.revoked > 1 ? 's' : ''} fermée${r.revoked > 1 ? 's' : ''}`);
+			await loadSSO(u.id);
+		} catch (err) {
+			actionError = dirErrorText(err);
+		}
+	}
+	async function resetSSOMFA(u: DirUser) {
+		if (!window.confirm(`Réinitialiser la double authentification de ${u.login} ? Il devra configurer une nouvelle application à sa prochaine connexion.`)) return;
+		try {
+			await api('DELETE', `/users/${u.id}/sso/mfa`);
+			toast(`Double authentification de ${u.login} réinitialisée`);
+			await loadSSO(u.id);
+		} catch (err) {
+			actionError = dirErrorText(err);
 		}
 	}
 
@@ -561,6 +608,27 @@
 					{#if apError}<div class="alert error">{apError}</div>{/if}
 				</div>
 
+				{#if ssoOn && userMFA}
+					<div class="stack" style="gap: 8px">
+						<b class="small">Authentification unique (SSO)</b>
+						<div class="row small" style="gap: 8px">
+							<span class="chip {userMFA.totp ? 'ok' : ''}">{userMFA.totp ? 'Double authentification active' : 'Pas de double authentification'}</span>
+							{#if userMFA.totp}<span class="muted">{userMFA.recovery_codes} code{userMFA.recovery_codes > 1 ? 's' : ''} de secours</span>{/if}
+						</div>
+						{#each userSessions as s (s.id)}
+							<div class="muted small">
+								{s.app_names.length ? s.app_names.join(', ') : 'Mon espace'} · {s.ip || '—'} · actif {relative(s.last_seen_at)}
+							</div>
+						{:else}
+							<span class="muted small">Aucune session ouverte.</span>
+						{/each}
+						<div class="row">
+							{#if can('users.password') && userSessions.length}<button type="button" class="btn sm" onclick={() => revokeSSOSessions(u)}>Fermer les sessions</button>{/if}
+							{#if can('users.mfa') && userMFA.totp}<button type="button" class="btn sm" onclick={() => resetSSOMFA(u)}>Réinitialiser la double authentification</button>{/if}
+						</div>
+					</div>
+				{/if}
+
 				<div class="row">
 					{#if can('users.write')}<button type="button" class="btn sm" onclick={() => openEdit(u)}>Modifier</button>{/if}
 					{#if can('users.password')}<button type="button" class="btn sm" onclick={() => resetPassword(u)}>Réinitialiser le MDP</button>{/if}
@@ -740,13 +808,11 @@
 			<label class="row"><input type="checkbox" bind:checked={offDisable} /> Désactiver le compte (annuaire, SSO, postes)</label>
 			<label class="row"><input type="checkbox" bind:checked={offGroups} /> Retirer de tous les groupes ({leaving.member_of?.length ?? 0})</label>
 			<label class="row"><input type="checkbox" bind:checked={offApp} /> Révoquer les mots de passe d’application (messagerie, agents)</label>
-			<p class="muted small" style="margin: 0">
-				La révocation des sessions, des jetons et des clés SSH s’ajoutera avec le SSO et la gestion des appareils.
-			</p>
+			{#if ssoOn}<label class="row"><input type="checkbox" bind:checked={offSessions} /> Fermer les sessions SSO et révoquer les jetons des applications</label>{/if}
 			{#if offError}<div class="alert error">{offError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (leaving = null)}>Annuler</button>
-				<button type="submit" class="btnp danger-btn" disabled={!offDisable && !offGroups && !offApp}>Appliquer le départ</button>
+				<button type="submit" class="btnp danger-btn" disabled={!offDisable && !offGroups && !offApp && !(ssoOn && offSessions)}>Appliquer le départ</button>
 			</div>
 		</form>
 	</Modal>

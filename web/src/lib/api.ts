@@ -383,3 +383,105 @@ export interface AccessRule {
 	created_at: string;
 	updated_at: string;
 }
+
+// ------------------------------------------------------------ single sign-on
+
+export type ClientKind = 'web' | 'spa' | 'service';
+
+export interface SSOSettings {
+	enabled: boolean;
+	issuer: string;
+	require_mfa: boolean;
+	session_hours: number;
+	updated_at: string;
+	installed: boolean;
+	running: boolean;
+}
+
+export interface SSOClient {
+	id: string;
+	name: string;
+	kind: ClientKind;
+	redirect_uris: string[];
+	post_logout_uris: string[];
+	backchannel_logout_uri: string;
+	home_url: string;
+	allowed_groups: string[];
+	scopes: string[];
+	enabled: boolean;
+	secret_hint: string;
+	secret_lost: boolean;
+	created_at: string;
+	created_by: string;
+	updated_at: string;
+	last_used_at?: string;
+	sync_error?: string;
+}
+
+export interface SSOStatus {
+	enabled: boolean;
+	organization?: string;
+	domain?: string;
+}
+
+export interface UserStage {
+	stage: Stage;
+	expires_at: string;
+}
+
+export interface UserSignIn extends UserStage {
+	login: string;
+	display_name?: string;
+	given_name?: string;
+	family_name?: string;
+	must_change_password?: boolean;
+}
+
+export interface UserMFA {
+	totp: boolean;
+	recovery_codes: number;
+	enabled_at?: string;
+}
+
+export interface UserSession {
+	id: string;
+	user_id: string;
+	login: string;
+	stage: Stage;
+	methods: string[];
+	apps: string[];
+	app_names: string[];
+	created_at: string;
+	last_seen_at: string;
+	expires_at: string;
+	ip: string;
+	user_agent: string;
+	current: boolean;
+}
+
+export interface MyAccount {
+	user: {
+		id: string;
+		login: string;
+		upn: string;
+		mail: string;
+		dn: string;
+		ou: string;
+		given_name: string;
+		family_name: string;
+		display_name: string;
+		title: string;
+		department: string;
+		must_change_password: boolean;
+		password_last_set?: string;
+	};
+	groups: string[];
+	mfa: UserMFA;
+	app_passwords: number;
+}
+
+export interface MyApp {
+	id: string;
+	name: string;
+	url: string;
+}

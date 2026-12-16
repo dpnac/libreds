@@ -12,9 +12,15 @@
 
 	// Pages reachable before sign-in is complete; they render without the shell.
 	const authPages = ['/login', '/setup', '/enroll', '/password'];
+	// Pages of directory users (single sign-on, Mon espace): they have their
+	// own session and never use the administrator's.
+	const isUserPage = (path: string) => path === '/compte' || path === '/connexion' || path.startsWith('/connexion/');
 	let loadError = $state('');
 
+	const userPage = $derived(isUserPage(page.url.pathname));
+
 	$effect(() => {
+		if (userPage || auth.loaded) return;
 		refresh().catch((e) => (loadError = errorMessage(e)));
 	});
 
@@ -28,8 +34,8 @@
 
 	// Send the user where the sign-in state requires.
 	$effect(() => {
-		if (!auth.loaded) return;
 		const path = page.url.pathname;
+		if (!auth.loaded || isUserPage(path)) return;
 		const need = requiredPath();
 		if (need && path !== need) {
 			goto(need, { replaceState: true });
@@ -42,7 +48,9 @@
 	const ready = $derived(auth.loaded && (bare ? bareAllowed(page.url.pathname) : requiredPath() === null));
 </script>
 
-{#if loadError}
+{#if userPage}
+	{@render children()}
+{:else if loadError}
 	<div class="auth-wrap"><div class="alert error">{loadError}</div></div>
 {:else if !ready}
 	<div class="auth-wrap muted" aria-busy="true">Chargement…</div>

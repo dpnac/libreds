@@ -120,7 +120,16 @@ const fieldLabels: Record<string, string> = {
 	expires_in_days: 'Expiration',
 	expires_in_hours: 'Validité',
 	uses: 'Nombre de serveurs',
-	hosts: 'Serveurs'
+	hosts: 'Serveurs',
+	issuer: 'Adresse de l’émetteur',
+	session_hours: 'Durée de session',
+	redirect_uris: 'URLs de redirection',
+	post_logout_uris: 'URLs après déconnexion',
+	backchannel_logout_uri: 'URL de déconnexion (back-channel)',
+	home_url: 'Adresse d’accueil',
+	allowed_groups: 'Groupes autorisés',
+	scopes: 'Portées',
+	enabled: 'Activation'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -134,6 +143,8 @@ const fieldCodes: Record<string, string> = {
 	too_long: 'trop long',
 	too_many: 'trop d’éléments',
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone',
+	not_allowed: 'non applicable à ce type',
+	unknown_scope: 'portée inconnue',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)'
 };
 

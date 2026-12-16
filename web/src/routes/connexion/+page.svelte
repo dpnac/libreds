@@ -1,0 +1,235 @@
+<script lang="ts">
+	// Sign-in of directory users: Mon espace and the applications of the
+	// single sign-on (Hydra sends the browser here with a login_challenge).
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { api, ApiError, type SSOStatus, type Stage, type UserSignIn, type UserStage } from '#lib/api.ts';
+	import { errorMessage } from '#lib/i18n.ts';
+	import Logo from '#lib/components/Logo.svelte';
+	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
+	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
+	import TotpSetup from '#lib/components/TotpSetup.svelte';
+
+	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect';
+
+	const challenge = page.url.searchParams.get('login_challenge') ?? '';
+	let status = $state<SSOStatus>({ enabled: false });
+	let app = $state<{ id: string; name: string } | null>(null);
+	let step = $state<Step>('loading');
+	let error = $state('');
+	let info = $state('');
+	let busy = $state(false);
+
+	let username = $state('');
+	let password = $state('');
+	let code = $state('');
+	// The password typed at the first step, kept in memory for a forced
+	// change so that it is not asked twice.
+	let typed = $state('');
+	let current = $state('');
+	let next = $state('');
+	let confirmPwd = $state('');
+	let login = $state('');
+	let codes = $state<string[]>([]);
+	let kept = $state(false);
+	let stageAfterCodes = $state<Stage>('full');
+
+	$effect(() => {
+		start();
+	});
+
+	async function start() {
+		try {
+			status = await api<SSOStatus>('GET', '/sign-in');
+		} catch (e) {
+			fail(e);
+			return;
+		}
+		if (!status.enabled) {
+			step = 'disabled';
+			return;
+		}
+		if (challenge) {
+			try {
+				app = (await api<{ app: { id: string; name: string } }>('GET', '/sign-in/login?login_challenge=' + encodeURIComponent(challenge))).app;
+			} catch (e) {
+				fail(e);
+				return;
+			}
+		}
+		try {
+			const s = await api<UserSignIn>('GET', '/sign-in/session');
+			login = s.login;
+			await proceed(s.stage);
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) step = 'credentials';
+			else fail(e);
+		}
+	}
+
+	function fail(e: unknown) {
+		error = errorMessage(e);
+		step = 'fatal';
+	}
+
+	async function proceed(stage: Stage) {
+		error = '';
+		if (stage !== 'full') {
+			step = stage;
+			return;
+		}
+		if (!challenge) {
+			goto('/compte', { replaceState: true });
+			return;
+		}
+		step = 'redirect';
+		try {
+			const r = await api<{ redirect_to: string }>('POST', '/sign-in/login', { challenge });
+			window.location.assign(r.redirect_to);
+		} catch (e) {
+			fail(e);
+		}
+	}
+
+	async function run(fn: () => Promise<void>) {
+		error = '';
+		info = '';
+		busy = true;
+		try {
+			await fn();
+		} catch (e) {
+			error = errorMessage(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	function signIn(e: SubmitEvent) {
+		e.preventDefault();
+		run(async () => {
+			const r = await api<UserStage>('POST', '/sign-in', { username, password });
+			typed = password;
+			password = '';
+			login = username;
+			await proceed(r.stage);
+		});
+	}
+
+	function verify(e: SubmitEvent) {
+		e.preventDefault();
+		run(async () => {
+			try {
+				const r = await api<UserStage>('POST', '/sign-in/mfa', { code });
+				await proceed(r.stage);
+			} catch (err) {
+				code = '';
+				// Too many wrong codes end the pending sign-in.
+				if (err instanceof ApiError && err.status === 401 && err.code === 'unauthorized') step = 'credentials';
+				throw err;
+			}
+		});
+	}
+
+	function changePassword(e: SubmitEvent) {
+		e.preventDefault();
+		run(async () => {
+			const r = await api<UserStage>('POST', '/sign-in/password', { current_password: typed || current, new_password: next });
+			typed = current = next = confirmPwd = '';
+			await proceed(r.stage);
+		});
+	}
+
+	function enrolled(r: { recovery_codes: string[]; stage: string }) {
+		codes = r.recovery_codes;
+		stageAfterCodes = r.stage as Stage;
+		kept = false;
+		step = 'codes';
+	}
+
+	async function cancel() {
+		await api('POST', '/sign-in/sign-out').catch(() => {});
+		typed = password = code = '';
+		error = '';
+		step = 'credentials';
+	}
+
+	const titles: Record<Step, string> = {
+		loading: 'Connexion',
+		disabled: 'Connexion',
+		fatal: 'Connexion impossible',
+		credentials: 'Connexion',
+		mfa: 'Vérification en deux étapes',
+		password: 'Nouveau mot de passe',
+		enroll: 'Double authentification',
+		codes: 'Codes de secours',
+		redirect: 'Connexion'
+	};
+	const passwordValid = $derived((typed !== '' || current !== '') && next !== '' && next === confirmPwd);
+</script>
+
+<svelte:head><title>{app ? `Connexion à ${app.name}` : 'Connexion'} — {status.organization || 'LibreDS'}</title></svelte:head>
+
+<div class="auth-wrap">
+	<div class="card auth-card" class:wide={step === 'enroll' || step === 'codes'}>
+		<Logo />
+		<div>
+			{#if status.organization}<div class="muted small">{status.organization}{status.domain ? ` · ${status.domain}` : ''}</div>{/if}
+			<h1 style="font-size: 22px; margin: 2px 0 0">{titles[step]}</h1>
+			{#if app && step !== 'fatal'}<p class="muted" style="margin: 6px 0 0">pour accéder à <b>{app.name}</b></p>{/if}
+		</div>
+
+		{#if step === 'loading' || step === 'redirect'}
+			<p class="muted" aria-busy="true" style="margin: 0">{step === 'redirect' ? 'Redirection vers l’application…' : 'Chargement…'}</p>
+		{:else if step === 'disabled'}
+			<div class="alert info">L’authentification unique n’est pas activée sur ce serveur. Contactez votre administrateur.</div>
+		{:else if step === 'fatal'}
+			<div class="alert error" role="alert">{error}</div>
+			{#if !challenge}<button type="button" class="btn" onclick={() => window.location.reload()}>Réessayer</button>{/if}
+		{:else if step === 'credentials'}
+			<form class="stack" onsubmit={signIn}>
+				<label class="field"
+					>Identifiant<input class="inp" bind:value={username} autocomplete="username" required placeholder="identifiant ou adresse e-mail" /></label
+				>
+				<label class="field">Mot de passe<input class="inp" type="password" bind:value={password} autocomplete="current-password" required /></label>
+				{#if info}<div class="alert ok">{info}</div>{/if}
+				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
+				<button type="submit" class="btnp" disabled={busy}>Se connecter</button>
+				<p class="muted small" style="margin: 0">Mot de passe oublié ? Contactez votre administrateur.</p>
+			</form>
+		{:else if step === 'mfa'}
+			<form class="stack" onsubmit={verify}>
+				<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
+				<!-- svelte-ignore a11y_autofocus -->
+				<label class="field"
+					>Code de vérification<input class="inp code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" autofocus required /></label
+				>
+				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
+				<button type="submit" class="btnp" disabled={busy}>Valider</button>
+				<button type="button" class="btn" onclick={cancel}>Retour</button>
+			</form>
+		{:else if step === 'password'}
+			<form class="stack" onsubmit={changePassword}>
+				<p class="muted" style="margin: 0">
+					Le mot de passe de <b>{login}</b> a expiré ou est temporaire : choisissez-en un nouveau pour continuer.
+				</p>
+				{#if !typed}
+					<label class="field">Mot de passe actuel<input class="inp" type="password" bind:value={current} autocomplete="current-password" required /></label>
+				{/if}
+				<label class="field">Nouveau mot de passe<input class="inp" type="password" bind:value={next} autocomplete="new-password" required /></label>
+				<label class="field">Confirmation<input class="inp" type="password" bind:value={confirmPwd} autocomplete="new-password" required /></label>
+				<PasswordChecks password={next} username={login} confirm={confirmPwd} />
+				<p class="muted small" style="margin: 0">Le changement s’applique à l’annuaire : sessions Windows et Linux, messagerie et applications.</p>
+				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
+				<button type="submit" class="btnp" disabled={!passwordValid || busy}>Changer le mot de passe</button>
+				<button type="button" class="btn" onclick={cancel}>Annuler</button>
+			</form>
+		{:else if step === 'enroll'}
+			<p style="margin: 0">Votre organisation exige une double authentification. Configurez votre application maintenant.</p>
+			<TotpSetup onconfirmed={enrolled} oncancel={cancel} />
+		{:else if step === 'codes'}
+			<RecoveryCodes {codes} username={login} />
+			<label class="row small"><input type="checkbox" bind:checked={kept} /> J’ai conservé mes codes de secours</label>
+			<button type="button" class="btnp" disabled={!kept} onclick={() => proceed(stageAfterCodes)}>Continuer</button>
+		{/if}
+	</div>
+</div>
