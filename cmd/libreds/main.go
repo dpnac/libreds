@@ -29,6 +29,7 @@ import (
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dc"
+	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
@@ -206,6 +207,9 @@ func runServe(ctx context.Context, args []string) error {
 	}, dc.ServiceAccount)
 	appPasswords := apppass.New(e.pool)
 	dirSvc.SetRevoker(appPasswords)
+	devSvc := devices.New(e.pool, func(ctx context.Context) (devices.Directory, error) {
+		return dcSvc.Directory(ctx)
+	}, dcSvc.AgentDomain)
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error {
 		if err := dcSvc.Bootstrap(ctx); err != nil {
@@ -243,6 +247,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
+		Devices: devSvc,
 	})
 	if err != nil {
 		return err

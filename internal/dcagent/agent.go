@@ -3,20 +3,15 @@ package dcagent
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/netip"
-	neturl "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -233,7 +228,7 @@ func (a *Agent) Enroll(ctx context.Context, url, token, caFile, caSHA256 string)
 		if caFile != "" {
 			return dcproto.EnrollResponse{}, errors.New("--ca-file and --ca-sha256 cannot be combined")
 		}
-		pemCA, err := fetchCA(ctx, url, caSHA256)
+		pemCA, err := dcproto.FetchCA(ctx, url, caSHA256)
 		if err != nil {
 			return dcproto.EnrollResponse{}, err
 		}
@@ -265,40 +260,6 @@ func (a *Agent) Enroll(ctx context.Context, url, token, caFile, caSHA256 string)
 	}
 	a.state.ControllerID, a.state.Role, a.state.Secret = resp.ControllerID, resp.Role, resp.Secret
 	return resp, a.saveState()
-}
-
-// fetchCA connects to the console and returns, as PEM, the certificate of
-// its chain whose SHA-256 is sum. Nothing else of the connection is
-// trusted: the TLS handshake is then verified against that certificate.
-func fetchCA(ctx context.Context, rawURL, sum string) ([]byte, error) {
-	sum = strings.ReplaceAll(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(sum)), "sha256:"), ":", "")
-	if len(sum) != 64 {
-		return nil, errors.New("--ca-sha256: 64 hexadecimal characters expected")
-	}
-	u, err := neturl.Parse(rawURL)
-	if err != nil || u.Scheme != "https" {
-		return nil, errors.New("--ca-sha256 needs an https:// URL")
-	}
-	host := u.Host
-	if u.Port() == "" {
-		host = net.JoinHostPort(u.Hostname(), "443")
-	}
-	d := tls.Dialer{Config: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, //nolint:gosec // the chain is checked against the pinned fingerprint below.
-		NextProtos: []string{dcproto.PinnedALPN, "http/1.1"}}}
-	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, err := d.DialContext(dctx, "tcp", host)
-	if err != nil {
-		return nil, fmt.Errorf("connexion à la console %s : %w", host, err)
-	}
-	defer conn.Close() //nolint:errcheck // read-only probe.
-	for _, c := range conn.(*tls.Conn).ConnectionState().PeerCertificates {
-		got := sha256.Sum256(c.Raw)
-		if hex.EncodeToString(got[:]) == sum {
-			return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}), nil
-		}
-	}
-	return nil, errors.New("aucun certificat présenté par la console ne correspond à l'empreinte --ca-sha256 : vérifiez l'URL et l'empreinte affichées dans la console")
 }
 
 // facts describes the host.

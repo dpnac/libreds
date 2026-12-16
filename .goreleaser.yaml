@@ -83,14 +83,35 @@ nfpms:
     vendor: DPNAC
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
-    description: "LibreDS agent - enrollment, inventory and policies"
+    description: "LibreDS agent - joins a Linux server to the domain and applies its access and sudo rules"
     license: AGPL-3.0-or-later
     section: admin
     formats: [deb, rpm]
-    dependencies:
-      - realmd
-      - sssd
-      - adcli
+    # Domain join (adcli), accounts and logins (SSSD), time (chrony), sudo.
+    overrides:
+      deb:
+        dependencies:
+          - adcli
+          - sssd-ad
+          - sssd-tools
+          - libnss-sss
+          - libpam-sss
+          - chrony
+          - sudo
+          - ca-certificates
+        suggests:
+          - krb5-user
+      rpm:
+        dependencies:
+          - adcli
+          - sssd-ad
+          - sssd-client
+          - sssd-tools
+          - authselect
+          - oddjob-mkhomedir
+          - chrony
+          - sudo
+          - ca-certificates
     contents:
       - src: packaging/libreds-agent.service
         dst: /lib/systemd/system/libreds-agent.service

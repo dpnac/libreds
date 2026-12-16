@@ -1,0 +1,239 @@
+package linuxagent
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/dpnac/libreds/internal/agentproto"
+)
+
+var testPolicy = agentproto.Policy{
+	Revision: "r1",
+	Domain: agentproto.Domain{Name: "example.test", Realm: "EXAMPLE.TEST", NetBIOS: "EXAMPLE",
+		Controllers: []agentproto.Controller{{Hostname: "dc1.example.test", Address: "192.0.2.10"}, {Hostname: "dc2.example.test", Address: "198.51.100.20"}}},
+	ShortNames:  true,
+	LoginGroups: []string{"domain admins", "équipe web"},
+	Sudo:        []agentproto.SudoGrant{{Group: "domain admins"}, {Group: "o'neil team", NoPassword: true}},
+}
+
+// fakeRunner records commands; fail makes a command fail.
+type fakeRunner struct {
+	calls [][]string
+	fail  func(name string, args []string) bool
+	// real lets some commands run for real.
+	real []string
+}
+
+func (f *fakeRunner) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, append([]string{name}, args...))
+	if f.fail != nil && f.fail(name, args) {
+		return nil, errors.New(name + " failed")
+	}
+	if slices.Contains(f.real, name) {
+		return ExecRunner(ctx, name, args...)
+	}
+	return nil, nil
+}
+
+func (f *fakeRunner) ran(cmd string) bool {
+	return slices.ContainsFunc(f.calls, func(c []string) bool { return strings.Join(c, " ") == cmd })
+}
+
+func newTestAgent(t *testing.T, r *fakeRunner) *Agent {
+	t.Helper()
+	root := t.TempDir()
+	return &Agent{
+		Root: root, StateDir: filepath.Join(root, "var/lib/libreds-agent"), Version: "test",
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: r.run,
+		Hostname: func() (string, error) { return "srv-web1.local", nil },
+	}
+}
+
+func TestSSSDConf(t *testing.T) {
+	c := SSSDConf(testPolicy, "srv-web1")
+	for _, want := range []string{
+		"[domain/example.test]", "ad_hostname = srv-web1.example.test", "ad_server = dc1.example.test, dc2.example.test",
+		"use_fully_qualified_names = false", "fallback_homedir = /home/%u",
+		"access_provider = simple", "simple_allow_groups = domain admins, équipe web", "ad_gpo_access_control = disabled",
+	} {
+		if !strings.Contains(c, want+"\n") {
+			t.Errorf("sssd.conf lacks %q:\n%s", want, c)
+		}
+	}
+	p := testPolicy
+	p.ShortNames, p.LoginGroups = false, []string{}
+	c = SSSDConf(p, "srv-web1")
+	if !strings.Contains(c, "use_fully_qualified_names = true\nfallback_homedir = /home/%d/%u\n") || !strings.Contains(c, "access_provider = deny\n") ||
+		strings.Contains(c, "simple_allow_groups") {
+		t.Errorf("sssd.conf:\n%s", c)
+	}
+}
+
+func TestSudoers(t *testing.T) {
+	want := header + "%domain\\ admins ALL=(ALL:ALL) ALL\n%o\\'neil\\ team ALL=(ALL:ALL) NOPASSWD: ALL\n"
+	if got := Sudoers(testPolicy); got != want {
+		t.Errorf("sudoers:\n%s\nwant:\n%s", got, want)
+	}
+	p := testPolicy
+	p.ShortNames = false
+	if got := Sudoers(p); !strings.Contains(got, "%domain\\ admins@example.test ALL=(ALL:ALL) ALL\n") {
+		t.Errorf("sudoers:\n%s", got)
+	}
+	p.Sudo = nil
+	if Sudoers(p) != "" {
+		t.Error("sudoers without grants")
+	}
+	// The real visudo accepts the file.
+	if _, err := exec.LookPath("visudo"); err == nil {
+		f := filepath.Join(t.TempDir(), "s")
+		if err := os.WriteFile(f, []byte(Sudoers(testPolicy)+Sudoers(func() agentproto.Policy { q := testPolicy; q.ShortNames = false; return q }())), 0o440); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("visudo", "-cf", f).CombinedOutput(); err != nil {
+			t.Errorf("visudo: %v %s", err, out)
+		}
+	}
+}
+
+func TestKrb5Conf(t *testing.T) {
+	c := Krb5Conf(testPolicy.Domain)
+	for _, want := range []string{"default_realm = EXAMPLE.TEST", "kdc = dc1.example.test", "kdc = dc2.example.test",
+		"admin_server = dc1.example.test", ".example.test = EXAMPLE.TEST", "rdns = false"} {
+		if !strings.Contains(c, want) {
+			t.Errorf("krb5.conf lacks %q", want)
+		}
+	}
+}
+
+func TestApply(t *testing.T) {
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	if err := os.MkdirAll(a.path("/etc/sssd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(krb5Conf), []byte("[libdefaults]\n# distribution file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.Apply(ctx, testPolicy, true); err != nil {
+		t.Fatal(err)
+	}
+	if orig, _ := os.ReadFile(a.path(krb5Conf + origSuffix)); !strings.Contains(string(orig), "distribution file") {
+		t.Error("original krb5.conf not kept")
+	}
+	if st, err := os.Stat(a.path(sssdConf)); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("sssd.conf: %v %v", st, err)
+	}
+	if st, err := os.Stat(a.path(sudoersFile)); err != nil || st.Mode().Perm() != 0o440 {
+		t.Errorf("sudoers: %v %v", st, err)
+	}
+	if !r.ran("systemctl restart sssd") || !slices.ContainsFunc(r.calls, func(c []string) bool { return c[0] == "visudo" }) {
+		t.Errorf("calls = %v", r.calls)
+	}
+	// Nothing changed: nothing restarted.
+	r.calls = nil
+	if err := a.Apply(ctx, testPolicy, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("calls = %v", r.calls)
+	}
+	// Drift: a local edit is overwritten and SSSD restarted.
+	if err := os.WriteFile(a.path(sssdConf), []byte("[sssd]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(ctx, testPolicy, false); err != nil {
+		t.Fatal(err)
+	}
+	if !r.ran("systemctl restart sssd") || r.ran("sss_cache -E") {
+		t.Errorf("calls = %v", r.calls)
+	}
+	// Names change form: the cache is cleared.
+	r.calls = nil
+	p := testPolicy
+	p.ShortNames = false
+	p.Sudo = nil
+	if err := a.Apply(ctx, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if !r.ran("sss_cache -E") || !r.ran("systemctl restart sssd") {
+		t.Errorf("calls = %v", r.calls)
+	}
+	if _, err := os.Stat(a.path(sudoersFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("sudoers kept without grants")
+	}
+	// visudo refuses: the file in place stays.
+	r.fail = func(name string, _ []string) bool { return name == "visudo" }
+	if err := a.Apply(ctx, testPolicy, false); err == nil || !strings.Contains(err.Error(), "visudo") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := os.Stat(a.path(sudoersFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("refused sudoers written")
+	}
+}
+
+func TestApplyDNSAndNTP(t *testing.T) {
+	ctx := context.Background()
+	// With systemd-resolved: a routing-only drop-in.
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	if err := a.applyDNS(ctx, testPolicy.Domain); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(a.path(resolvedDropIn))
+	if string(got) != header+"[Resolve]\nDNS=192.0.2.10 198.51.100.20\nDomains=~example.test\n" || !r.ran("systemctl restart systemd-resolved") {
+		t.Errorf("drop-in %q, calls %v", got, r.calls)
+	}
+	if st, _ := os.Stat(filepath.Dir(a.path(resolvedDropIn))); st.Mode().Perm() != 0o755 {
+		t.Errorf("drop-in dir mode %v", st.Mode())
+	}
+	// Without: resolv.conf, the original kept.
+	r = &fakeRunner{fail: func(name string, args []string) bool { return name == "systemctl" && args[0] == "is-active" }}
+	a = newTestAgent(t, r)
+	if err := os.MkdirAll(a.path("/etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(resolvConf), []byte("nameserver 203.0.113.53\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyDNS(ctx, testPolicy.Domain); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(a.path(resolvConf))
+	if string(got) != header+"search example.test\nnameserver 192.0.2.10\nnameserver 198.51.100.20\n" {
+		t.Errorf("resolv.conf %q", got)
+	}
+	if orig, _ := os.ReadFile(a.path(resolvConf + origSuffix)); string(orig) != "nameserver 203.0.113.53\n" {
+		t.Errorf("orig %q", orig)
+	}
+	// A symlinked resolv.conf belongs to another service.
+	a = newTestAgent(t, r)
+	_ = os.MkdirAll(a.path("/etc"), 0o755)
+	_ = os.Symlink("/run/somewhere/resolv.conf", a.path(resolvConf))
+	if err := a.applyDNS(ctx, testPolicy.Domain); err == nil || !strings.Contains(err.Error(), "--no-dns") {
+		t.Errorf("err = %v", err)
+	}
+
+	// NTP: chrony sources on the controllers.
+	r = &fakeRunner{}
+	a = newTestAgent(t, r)
+	if err := a.applyNTP(ctx, testPolicy.Domain); err != nil || a.state.ManageNTP {
+		t.Fatalf("without chrony: %v %v", err, a.state.ManageNTP)
+	}
+	_ = os.MkdirAll(a.path(chronyDir), 0o755)
+	if err := a.applyNTP(ctx, testPolicy.Domain); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = os.ReadFile(a.path(chronyFile))
+	if string(got) != header+"server 192.0.2.10 iburst prefer\nserver 198.51.100.20 iburst prefer\n" || !r.ran("systemctl restart chrony") {
+		t.Errorf("chrony %q, calls %v", got, r.calls)
+	}
+}

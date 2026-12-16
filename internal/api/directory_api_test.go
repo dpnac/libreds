@@ -67,7 +67,7 @@ func (e *testEnv) useTestDirectory() {
 				_ = d.DeleteGroup(ctx, g.GUID)
 			}
 		}
-		for _, n := range []string{"srvapi1", "srvapi2"} {
+		for _, n := range []string{"srvapi1", "srvapi2"} { // devices tests
 			_ = d.DeleteComputer(ctx, n)
 		}
 		ous, _ := d.OUs(ctx)

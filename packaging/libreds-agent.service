@@ -1,14 +1,18 @@
 [Unit]
-Description=LibreDS agent (enrollment, inventory, policies)
+Description=LibreDS agent (domain join, access and sudo rules)
 Documentation=https://libreds.dpnac.fr
 After=network-online.target sssd.service
 Wants=network-online.target
+# Join first: sudo libreds-agent join --url URL --token TOKEN
+ConditionPathExists=/var/lib/libreds-agent/state.json
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/libreds-agent run
 Restart=on-failure
 RestartSec=10
+# Writes sssd.conf, sudoers and krb5.conf, restarts sssd: root is required.
+User=root
 
 [Install]
 WantedBy=multi-user.target
