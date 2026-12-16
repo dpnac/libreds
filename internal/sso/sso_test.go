@@ -202,7 +202,12 @@ func TestSignInStages(t *testing.T) {
 	if err != nil || got.ID != sess.ID {
 		t.Fatalf("authenticate: %v", err)
 	}
-	if _, err := s.Authenticate(ctx, token[:len(token)-1]+"x"); !errors.Is(err, ErrSessionInvalid) {
+	// Change the last character (to one it is not).
+	last := "x"
+	if strings.HasSuffix(token, "x") {
+		last = "y"
+	}
+	if _, err := s.Authenticate(ctx, token[:len(token)-1]+last); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("tampered token: %v", err)
 	}
 	setup, err := s.EnrollBegin(ctx, got)
