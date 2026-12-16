@@ -184,3 +184,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   noms filtrés par `allowedConsoleNames`) et l'ajoute au job `console_certs` (`Console`) ; le compagnon
   écrit `tls/primary.crt|key`, la console le sert aux navigateurs (jamais aux clients `libreds-pinned`).
 - Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
+- SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
+  l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur
+  le primaire (`sso.Runner`, sockets Unix dans `/var/lib/libreds/hydra`, schéma `hydra`), proxy des chemins
+  publics (`/oauth2/`, `/.well-known/…`, `/userinfo`). LibreDS est la référence des clients (`sso_clients`,
+  réconciliés dans Hydra) et répond aux demandes de connexion, consentement et déconnexion. Sessions des
+  utilisateurs de l'annuaire : cookie `libreds_sso` (étapes `mfa`, `password`, `enroll`, `full`), routes
+  `access: user` (`/sign-in…`, `/account…`). Pages de la console hors session d'administrateur : `/connexion…`
+  et `/compte` (`isUserPage` dans `+layout.svelte`). Comptes de service : jeton Bearer sur l'API, portées =
+  permissions (`rbac.Known`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.

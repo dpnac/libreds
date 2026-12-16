@@ -4,14 +4,16 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.3.0 (socle, annuaire, serveurs Linux et ordinateurs Windows)
+## État : 0.4.0 (socle, annuaire, serveurs Linux, ordinateurs Windows et SSO)
 
 Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
 messagerie, et début de la phase 4 : serveurs Linux et ordinateurs Windows joints au domaine par
-`libreds-agent`, règles d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
+`libreds-agent`, règles d'accès et règles sudo ; phase 3 : authentification unique (OpenID Connect) et
+Mon espace. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
 [0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
 [0.2.1](docs/notes-0.2.1.md), [0.3.0](docs/notes-0.3.0.md), [0.3.1](docs/notes-0.3.1.md),
-[0.3.2](docs/notes-0.3.2.md), [0.3.3](docs/notes-0.3.3.md) et [0.3.4](docs/notes-0.3.4.md),
+[0.3.2](docs/notes-0.3.2.md), [0.3.3](docs/notes-0.3.3.md), [0.3.4](docs/notes-0.3.4.md) et
+[0.4.0](docs/notes-0.4.0.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
@@ -33,7 +35,10 @@ et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en ser
   d'administrateur), règles d'accès (HBAC) et sudo (avec ou sans mot de passe), noms courts.
 - Ordinateurs Windows : installateur MSI servi par la console, jonction par jeton, groupes des règles
   sudo dans Administrateurs, groupes des règles d'accès autorisés à ouvrir une session.
-- Console SvelteKit : les sections des phases suivantes (SSO, appareils, politiques…) annoncent la
+- Authentification unique : applications OpenID Connect avec accès par groupe, comptes de service
+  (client credentials) pour l'API, connexion avec le mot de passe de l'annuaire et double
+  authentification, Mon espace pour les utilisateurs (Ory Hydra, paquet `libreds-hydra`).
+- Console SvelteKit : les sections des phases suivantes (appareils, politiques…) annoncent la
   phase qui les livre.
 - Paquets `.deb`/`.rpm` (GoReleaser + nfpm), unité systemd durcie, CI.
 
@@ -132,6 +137,10 @@ Serveurs Linux membres du domaine : `sudo libreds-agent join --url … --token �
 Ordinateurs ; qui s'y connecte et qui y utilise sudo se règle dans la console : voir
 [docs/serveurs-linux.md](docs/serveurs-linux.md). Ordinateurs Windows : script PowerShell donné par la même page,
 voir [docs/ordinateurs-windows.md](docs/ordinateurs-windows.md).
+
+Authentification unique des applications web (OpenID Connect, OAuth 2.0) et Mon espace des
+utilisateurs : `sudo apt install libreds-hydra`, puis page **SSO & applications** : voir
+[docs/sso.md](docs/sso.md).
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
