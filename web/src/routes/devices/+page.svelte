@@ -172,7 +172,9 @@ sudo apt update && sudo apt install libreds-agent`);
 ${nrpt}$msi = "$env:TEMP\\libreds-agent.msi"
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
-Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(w.msi_url)} -OutFile $msi
+$tls = @{}
+if ($PSVersionTable.PSVersion.Major -ge 6) { $tls.SkipCertificateCheck = $true }
+Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(w.msi_url)} -OutFile $msi @tls
 [Net.ServicePointManager]::ServerCertificateValidationCallback = $null
 if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ${psQuote(w.msi_sha256)}) { throw 'Installateur altéré : empreinte SHA-256 différente' }
 $p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $msi + '"'), '/qn' -Wait -PassThru
