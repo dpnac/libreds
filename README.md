@@ -63,6 +63,10 @@ sont supprimés.
 La page Contrôleurs de domaine signale un Samba qui n'écoute pas sur l'adresse déclarée, et un autre
 programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cette adresse.
 
+Messagerie (IMAP, POP3, SMTP) : les mots de passe d'application LibreDS se branchent sur Dovecot et
+Postfix avec `libreds mail-auth` (PAM sous Dovecot 2.4, checkpassword sous Dovecot 2.3), sans jamais
+envoyer à Samba un mot de passe d'application : voir [docs/messagerie.md](docs/messagerie.md).
+
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
 À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP

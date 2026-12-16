@@ -23,6 +23,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/adminlink"
 	"github.com/dpnac/libreds/internal/api"
+	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
@@ -47,6 +48,7 @@ Commands:
   migrate        apply database migrations (with -backup-dir: pg_dump first)
   setup-token    print the one-time token for the first-administrator setup
   admin          administrator recovery: create, reset-password, reset-mfa
+  mail-auth      check a mail login for Dovecot (checkpassword) or PAM (pam_exec)
   version        print the version
 
 Run "libreds <command> -h" for the flags of a command.
@@ -75,6 +77,8 @@ func main() {
 		err = runSetupToken(ctx, args)
 	case "admin":
 		err = runAdmin(ctx, args)
+	case "mail-auth":
+		mailAuthMain(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -200,6 +204,8 @@ func runServe(ctx context.Context, args []string) error {
 	dirSvc := dirsvc.New(e.pool, func(ctx context.Context) (dirsvc.Connector, error) {
 		return dcSvc.Directory(ctx)
 	}, dc.ServiceAccount)
+	appPasswords := apppass.New(e.pool)
+	dirSvc.SetRevoker(appPasswords)
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 	queue.Handle(dc.TaskBootstrap, func(ctx context.Context, _ tasks.Task) error {
 		if err := dcSvc.Bootstrap(ctx); err != nil {
@@ -236,7 +242,7 @@ func runServe(ctx context.Context, args []string) error {
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
-		Replica: rep, Endpoints: epSvc,
+		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
 	})
 	if err != nil {
 		return err

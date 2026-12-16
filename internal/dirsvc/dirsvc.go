@@ -28,6 +28,8 @@ type Connector interface {
 	directory.Directory
 	directory.DNSProvider
 	LoginTaken(ctx context.Context, login string) (bool, error)
+	FindUser(ctx context.Context, name string) (directory.User, error)
+	CheckPassword(ctx context.Context, u directory.User, password string) (bool, error)
 	AddressTaken(ctx context.Context, addr string) (bool, error)
 	UsersOU() string
 	GroupsOU() string
@@ -42,7 +44,19 @@ type Service struct {
 	connect ConnectFunc
 	// hidden are accounts LibreDS uses itself: never listed nor changed.
 	hidden []string
+	// revoker removes credentials kept outside the directory (application
+	// passwords) when a user leaves or is deleted.
+	revoker CredentialRevoker
 }
+
+// CredentialRevoker removes the credentials LibreDS keeps for a user
+// outside the directory, and reports how many it removed.
+type CredentialRevoker interface {
+	RevokeUser(ctx context.Context, u directory.User) (int, error)
+}
+
+// SetRevoker sets what removes a leaving user's application passwords.
+func (s *Service) SetRevoker(r CredentialRevoker) { s.revoker = r }
 
 // New returns a Service. hidden lists the logins of the accounts LibreDS
 // uses itself (the directory service account).

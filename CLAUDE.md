@@ -141,3 +141,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 - Console : SvelteKit 3 (config dans `vite.config.ts`, imports `#lib/...` avec extension `.ts`),
   textes en français dans `web/src/lib/i18n.ts`, codes d'erreur API traduits côté console.
 - Commandes CLI de maintenance lancées en root : elles se relancent sous l'utilisateur `libreds`.
+- Mots de passe d'application (`internal/apppass`, migration `0012`) : format `lds_app_<id 8>_<secret 24>`,
+  jetons des clients d'authentification `lds_svc_…`, empreinte SHA-256 seulement. Un mot de passe `lds_app_`
+  n'est **jamais** envoyé à Samba (pas de verrouillage AD) ; le mot de passe de l'annuaire n'est vérifié
+  (bind LDAP) que si le client l'autorise. Vérification : `POST /api/v1/auth/check` (accès `authClient`,
+  Bearer), toujours 200 ; seuls les `invalid_credentials` comptent dans la limitation de débit.
+  Pont messagerie : `libreds mail-auth` (`cmd/libreds/mailauth.go`), PAM `pam_exec` (Dovecot 2.4) ou
+  checkpassword (Dovecot 2.3), doc `docs/messagerie.md` ; le runtime Go exige `vsz_limit = 2G` côté Dovecot.

@@ -104,6 +104,23 @@ func (d *Directory) conn(ctx context.Context) (*ldap.Conn, error) {
 }
 
 func (d *Directory) dial(ctx context.Context, s Server) (*ldap.Conn, error) {
+	c, err := d.dialTLS(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	user := d.cfg.BindUser
+	if !strings.Contains(user, "@") && !strings.Contains(user, "=") {
+		user += "@" + d.cfg.Domain
+	}
+	if err := c.Bind(user, d.cfg.BindPassword); err != nil {
+		c.Close()
+		return nil, fmt.Errorf("bind: %w", err)
+	}
+	return c, nil
+}
+
+// dialTLS opens an LDAPS connection to s, not yet bound.
+func (d *Directory) dialTLS(ctx context.Context, s Server) (*ldap.Conn, error) {
 	dialer := &net.Dialer{Timeout: d.cfg.Timeout}
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) < d.cfg.Timeout {
 		dialer.Deadline = dl
@@ -126,14 +143,6 @@ func (d *Directory) dial(ctx context.Context, s Server) (*ldap.Conn, error) {
 		return nil, fmt.Errorf("connect: %w", err)
 	}
 	c.SetTimeout(d.cfg.Timeout)
-	user := d.cfg.BindUser
-	if !strings.Contains(user, "@") && !strings.Contains(user, "=") {
-		user += "@" + d.cfg.Domain
-	}
-	if err := c.Bind(user, d.cfg.BindPassword); err != nil {
-		c.Close()
-		return nil, fmt.Errorf("bind: %w", err)
-	}
 	return c, nil
 }
 

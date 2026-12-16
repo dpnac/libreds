@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
@@ -71,10 +72,13 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	queue := tasks.New(pool, log)
 	dcSvc := dc.NewService(pool, box, queue)
 	ep := endpoints.New(pool, box, queue, log)
+	aps := apppass.New(pool)
+	dir := dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount)
+	dir.SetRevoker(aps)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
-		Dir: dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount),
+		Dir: dir, AppPasswords: aps,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +98,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 type client struct {
 	env *testEnv
 	hc  *http.Client
+	// hdr are headers sent with every request (name, value, …).
+	hdr []string
 }
 
 func (e *testEnv) client() *client {
@@ -130,6 +136,7 @@ func (c *client) do(method, path string, body any, hdr ...string) resp {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	hdr = append(append([]string{}, c.hdr...), hdr...)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
