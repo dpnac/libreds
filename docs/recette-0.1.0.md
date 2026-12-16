@@ -28,7 +28,8 @@ domaine de messagerie `entreprise.fr`.
 
 - [ ] Page Contrôleurs de domaine : « Créer le domaine » → état **actif** en quelques minutes.
 - [ ] Santé : Samba actif, rôles FSMO sur dc1, Samba à l'écoute sur l'adresse déclarée seulement
-      (`ss -lntp | grep samba`).
+      (`sudo ss -lntp | grep -E ':(53|88|389|445|636) '` : processus `ldap[master]`, `kdc[master]`,
+      `dns[master]`, `smbd`).
 - [ ] Sur dc1 : `kinit administrator@ENTREPRISE.LAN` puis `klist` ; `host -t SRV _ldap._tcp.entreprise.lan`
       répond.
 
