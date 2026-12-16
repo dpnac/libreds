@@ -31,6 +31,7 @@ type fakeRunner struct {
 	calls []string
 	envs  [][]string
 	fail  map[string]string // command prefix → error output
+	failN map[string]int    // command prefix → failures left
 	out   map[string]string // command prefix → output
 	realm string
 	caPEM []byte
@@ -42,6 +43,12 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 	line := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, line)
 	f.envs = append(f.envs, env)
+	for prefix, n := range f.failN {
+		if n > 0 && strings.HasPrefix(line, prefix) {
+			f.failN[prefix] = n - 1
+			return "connection refused", errors.New("exit status 5")
+		}
+	}
 	for prefix, out := range f.fail {
 		if strings.HasPrefix(line, prefix) {
 			return out, errors.New("exit status 1")
@@ -118,7 +125,7 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 	ldaps := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(ldaps.Close)
 	_, port, _ := net.SplitHostPort(ldaps.Listener.Addr().String())
-	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{}, out: map[string]string{},
+	f := &fakeRunner{t: t, paths: p, realm: realm, fail: map[string]string{}, failN: map[string]int{}, out: map[string]string{},
 		caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ldaps.Certificate().Raw})}
 	a := &Agent{
 		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -255,7 +262,10 @@ func TestJoinAndSysvol(t *testing.T) {
 	// Replica side of SYSVOL.
 	a.state = State{URL: "https://libreds.entreprise.lan"}
 	tp, _ := json.Marshal(dcproto.SysvolTargetPayload{PrimaryAddress: "10.0.0.10", Secret: "rsync-secret", IntervalSeconds: 300})
-	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolTarget, Payload: tp}); !res.OK {
+	// The primary opens its share a little later: the first copy waits.
+	f.failN["rsync -rlt"] = 2
+	res = a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolTarget, Payload: tp})
+	if !res.OK || strings.Count(strings.Join(f.calls, "\n"), "rsync -rlt") != 3 || !strings.Contains(res.Output, "essai 2/6") {
 		t.Fatalf("sysvol target = %+v", res)
 	}
 	if !f.has("rsync -rlt --delete-after") || !f.has("samba-tool ntacl sysvolreset") {

@@ -234,6 +234,31 @@ func (a *Agent) ensureResolved(ctx context.Context, l *log, domain string, serve
 	return true, nil
 }
 
+// repairResolvedDir opens the drop-in directory to systemd-resolved when
+// a 0.1.1 companion created it readable by root only (UMask=0077): the
+// drop-in was then ignored. It reports whether it changed anything.
+func (a *Agent) repairResolvedDir(ctx context.Context, l *log) (bool, error) {
+	dir := a.Paths.ResolvedConfD
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return false, nil //nolint:nilerr // no directory: nothing to repair.
+	}
+	if !exists(a.resolvedDropInPath()) || fi.Mode().Perm()&0o005 == 0o005 {
+		return false, nil
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // read by systemd-resolved.
+		return false, fmt.Errorf("chmod %s: %w", dir, err)
+	}
+	if err := os.Chmod(a.resolvedDropInPath(), 0o644); err != nil { //nolint:gosec // read by systemd-resolved.
+		return false, fmt.Errorf("chmod %s: %w", a.resolvedDropInPath(), err)
+	}
+	l.printf("%s : lisible par systemd-resolved (0755), qui ignorait le routage du domaine", dir)
+	if _, err := a.run(ctx, l, nil, "systemctl", "restart", "systemd-resolved"); err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
 // setResolvers makes the domain resolvable through servers: in resolv.conf,
 // or with systemd-resolved, in a drop-in that leaves the other names to
 // the host's usual servers. Another tool managing resolv.conf: it only
@@ -539,7 +564,21 @@ func (a *Agent) sysvolTarget(ctx context.Context, l *log, p dcproto.SysvolTarget
 		return err
 	}
 	l.printf("SYSVOL tiré de %s toutes les %d s", p.PrimaryAddress, max(p.IntervalSeconds, 60))
-	return a.pullSysvol(ctx, l)
+	// The primary receives its sysvol_source job at the same time: give it
+	// a minute or so to open the share.
+	const attempts = 6
+	for i := 1; ; i++ {
+		err := a.pullSysvol(ctx, l)
+		if err == nil || i == attempts {
+			return err
+		}
+		l.printf("SYSVOL : le principal n'est pas encore prêt (essai %d/%d), nouvel essai dans %s", i, attempts, a.sysvolRetry)
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("SYSVOL : %w", ctx.Err())
+		case <-time.After(a.sysvolRetry):
+		}
+	}
 }
 
 func (a *Agent) rsyncPasswordFile() string { return filepath.Join(a.Paths.StateDir, "rsync.password") }

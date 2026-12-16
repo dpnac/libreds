@@ -199,12 +199,18 @@ func parseShowrepl(out string) ([]dcproto.ReplLink, error) {
 			partner = srv
 		}
 		l := dcproto.ReplLink{Partner: partner, NamingContext: r.NC, Failures: r.Failures, OK: r.Failures == 0}
-		if t, err := time.Parse("Mon Jan _2 15:04:05 2006 MST", r.LastSuccess); err == nil {
+		// samba-tool prints the host's local time ("CET"): read it in the
+		// local zone, where Go knows the abbreviation's offset (time.Parse
+		// would take an unknown abbreviation as UTC).
+		if t, err := time.ParseInLocation("Mon Jan _2 15:04:05 2006 MST", r.LastSuccess, time.Local); err == nil {
+			t = t.UTC()
 			l.LastSuccess = &t
 		}
-		if !l.OK || l.LastSuccess == nil {
-			l.OK = false
+		switch {
+		case !l.OK:
 			l.Error = r.Message
+		case l.LastSuccess == nil:
+			l.Pending = true // "NTTIME(0)": not replicated yet
 		}
 		links = append(links, l)
 	}

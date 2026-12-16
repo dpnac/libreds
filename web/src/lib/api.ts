@@ -125,6 +125,7 @@ export interface ReplLink {
 	last_success?: string;
 	failures: number;
 	error?: string;
+	pending?: boolean;
 }
 
 export interface ControllerHealth {

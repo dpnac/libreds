@@ -62,7 +62,7 @@ type EnrollRequest struct {
 // migration resetting samba_bound, so that the console waits for an
 // upgraded companion instead of marking the controller bound after an
 // older one ran the job.
-const BindRevision = 1
+const BindRevision = 2
 
 // Facts describe the controller host.
 type Facts struct {
@@ -176,6 +176,9 @@ type ReplLink struct {
 	LastSuccess   *time.Time `json:"last_success,omitempty"`
 	Failures      int        `json:"failures"`
 	Error         string     `json:"error,omitempty"`
+	// Pending: no failure, but no replication yet either (a link just
+	// created, before its first periodic pull).
+	Pending bool `json:"pending,omitempty"`
 }
 
 // SysvolStatus is the state of the SYSVOL synchronisation.
