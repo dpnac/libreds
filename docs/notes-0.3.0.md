@@ -68,7 +68,9 @@ sur les ordinateurs choisis) avant d'inscrire des postes utilisés par tous.
   introuvable.
 - Route de l'installateur, empreinte dans la réponse du jeton, script PowerShell affiché par la
   console.
-- **À dérouler sur un vrai Windows avant la mise en service** (non testé sur Windows à ce stade) :
-  script complet sur Windows 11 Professionnel et Windows Server 2022 contre un contrôleur LibreDS,
-  redémarrage, connexion d'un compte du domaine autorisé puis refusé, membre des Administrateurs
-  ajouté puis retiré, `nltest /sc_verify`, mise à jour du MSI, désinstallation.
+- Sur un vrai Windows (après la 0.3.2) : script complet sur Windows 11 Professionnel 25H2 contre un
+  contrôleur LibreDS (inscription, règle NRPT, horloge recalée sur les contrôleurs, jonction,
+  redémarrage), état « À jour » dans la console, autorité interne reconnue par le navigateur.
+- **Reste à dérouler** : Windows Server 2022, connexion d'un compte du domaine autorisé puis refusé,
+  membre des Administrateurs ajouté puis retiré, `nltest /sc_verify`, mise à jour du MSI,
+  désinstallation.

@@ -86,6 +86,10 @@ type Agent struct {
 
 func (a *Agent) statePath() string { return filepath.Join(a.StateDir, "state.json") }
 
+// ErrRestartRequired means the domain join completes at the next start
+// (Windows). The console matches the start of its text.
+var ErrRestartRequired = errors.New("redémarrage requis pour terminer la jonction au domaine") //nolint:misspell // French.
+
 // ErrNotEnrolled means the agent has no state yet.
 var ErrNotEnrolled = errors.New("cet ordinateur n'est pas inscrit : lancez « libreds-agent join --url URL --token JETON »")
 
@@ -367,8 +371,16 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 		}
 	}
 	if err := a.System.Apply(ctx, &a.state, resp.Policy, false); err != nil {
+		switch {
+		case errors.Is(err, ErrRestartRequired):
+			// Expected until the restart that completes the join: said once.
+			if a.lastError != err.Error() {
+				a.Log.Info("règles appliquées après le redémarrage de l'ordinateur", "révision", resp.Policy.Revision) //nolint:misspell // French.
+			}
+		default:
+			a.Log.Error("politique non appliquée", "révision", resp.Policy.Revision, "err", err)
+		}
 		a.lastError = err.Error()
-		a.Log.Error("politique non appliquée", "révision", resp.Policy.Revision, "err", err)
 		return resp.Interval, nil
 	}
 	if changed || a.applied != resp.Policy.Revision {

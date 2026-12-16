@@ -54,9 +54,8 @@ const managedCAs = "trusted-ca"
 // nrptComment marks the NRPT rule of the agent.
 const nrptComment = "LibreDS"
 
-// ErrRestartRequired means the domain join completes at the next start
-// (the console matches the start of its text).
-var ErrRestartRequired = errors.New("redémarrage requis pour terminer la jonction au domaine") //nolint:misspell // French.
+// ErrRestartRequired means the domain join completes at the next start.
+var ErrRestartRequired = agent.ErrRestartRequired
 
 // Runner runs a command and returns its combined output.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)

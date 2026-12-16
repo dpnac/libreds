@@ -122,6 +122,17 @@ s'y connecter. Pour le réinscrire : le sortir du domaine avec un compte adminis
 `C:\ProgramData\LibreDS\agent\state.json`, puis relancer le script avec un nouveau jeton.
 Désinstaller « LibreDS Agent » (Paramètres → Applications) retire le service.
 
+## Mettre à jour l'agent
+
+Réinstaller le MSI servi par la console : le service est arrêté, remplacé puis redémarré, l'inscription
+est conservée.
+
+```powershell
+curl.exe -k -f -sS -o "$env:TEMP\libreds-agent.msi" https://libreds.entreprise.lan/api/v1/agent/windows.msi
+(Get-FileHash "$env:TEMP\libreds-agent.msi" -Algorithm SHA256).Hash   # à comparer à SHA256SUMS
+msiexec /i "$env:TEMP\libreds-agent.msi" /qn
+```
+
 ## Limites
 
 - Installateur x64 seulement, non signé.
