@@ -271,6 +271,9 @@ func (a *Agent) bindAddress(ctx context.Context, l *log, p dcproto.BindPayload) 
 			return err
 		}
 	}
+	if _, err := a.repairResolvedDir(ctx, l); err != nil {
+		return err
+	}
 	if p.Hostname != "" && p.DNSDomain != "" {
 		// Samba reaches itself by name: on the declared address too.
 		if _, err := a.ensureHosts(l, map[string]string{strings.ToLower(p.Hostname + "." + p.DNSDomain): p.Address}, p.Hostname); err != nil {

@@ -62,7 +62,7 @@ type EnrollRequest struct {
 // migration resetting samba_bound, so that the console waits for an
 // upgraded companion instead of marking the controller bound after an
 // older one ran the job.
-const BindRevision = 1
+const BindRevision = 2
 
 // Facts describe the controller host.
 type Facts struct {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/dpnac/libreds/internal/dcproto"
@@ -96,5 +97,53 @@ func TestAdminLogonKeepsChoices(t *testing.T) {
 	}
 	if got := read(t, b.Paths.PamWinbindConf); got != "[global]\n# libreds-dc: only the members of Domain Admins open a session on the controllers.\nrequire_membership_of = ENTREPRISE\\Domain Admins\n" {
 		t.Errorf("pam_winbind.conf =\n%s", got)
+	}
+}
+
+// TestBindAddressOpensResolvedDir: a 0.1.1 companion created the drop-in
+// directory 0700 (UMask=0077), so systemd-resolved ignored the drop-in.
+func TestBindAddressOpensResolvedDir(t *testing.T) {
+	a, f := testAgent(t, "dc2", "ENTREPRISE.LAN")
+	useResolved(t, a, "nameserver 198.51.100.53\n")
+	must(t, os.MkdirAll(a.Paths.ResolvedConfD, 0o700))
+	must(t, os.Chmod(a.Paths.ResolvedConfD, 0o700))
+	must(t, os.WriteFile(a.resolvedDropInPath(), []byte("# libreds-dc\n[Resolve]\nDNS=127.0.0.1 10.0.0.10\nDomains=~entreprise.lan\n"), 0o600))
+	payload := boundController(t, a, f, "[global]\n\tworkgroup = ENTREPRISE\n\tinterfaces = lo 127.0.0.1/8\n\tbind interfaces only = yes\n\tdns forwarder = 192.0.2.1\n")
+	if res := a.runJob(context.Background(), dcproto.Job{ID: 1, Kind: dcproto.JobBindAddress, Payload: payload}); !res.OK {
+		t.Fatalf("bind = %+v", res)
+	}
+	for path, want := range map[string]os.FileMode{a.Paths.ResolvedConfD: 0o755, a.resolvedDropInPath(): 0o644} {
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: %v %v, want %o", path, fi.Mode(), err, want)
+		}
+	}
+	if !f.has("systemctl restart systemd-resolved") {
+		t.Errorf("systemd-resolved not restarted: %v", f.calls)
+	}
+	// The servers chosen at the join stay.
+	if got := read(t, a.resolvedDropInPath()); !strings.Contains(got, "DNS=127.0.0.1 10.0.0.10\n") {
+		t.Errorf("drop-in =\n%s", got)
+	}
+	f.calls = nil
+	if res := a.runJob(context.Background(), dcproto.Job{ID: 2, Kind: dcproto.JobBindAddress, Payload: payload}); !res.OK || f.has("systemctl restart systemd-resolved") {
+		t.Fatalf("second bind = %+v, calls %v", res, f.calls)
+	}
+}
+
+// TestWriteFileUnderUmask: the directories the companion creates are
+// readable by the other daemons despite UMask=0077.
+func TestWriteFileUnderUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	root := t.TempDir()
+	path := filepath.Join(root, "etc/systemd/resolved.conf.d/libreds-dc.conf")
+	must(t, writeFile(path, []byte("x\n"), 0o644))
+	for _, dir := range []string{filepath.Join(root, "etc"), filepath.Join(root, "etc/systemd"), filepath.Dir(path)} {
+		if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: %v %v", dir, fi.Mode(), err)
+		}
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
+		t.Errorf("file mode %v", fi.Mode())
 	}
 }

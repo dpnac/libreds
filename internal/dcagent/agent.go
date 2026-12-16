@@ -55,8 +55,11 @@ type Agent struct {
 	addresses func() []string
 	prefixes  func() []netip.Prefix
 	ldapsPort string
-	client    *http.Client
-	state     State
+	// sysvolRetry spaces the attempts of a replica's first SYSVOL copy,
+	// sent while the primary may still be opening its share.
+	sysvolRetry time.Duration
+	client      *http.Client
+	state       State
 
 	mu     sync.Mutex
 	sysvol *dcproto.SysvolStatus
@@ -64,7 +67,7 @@ type Agent struct {
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636"}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }

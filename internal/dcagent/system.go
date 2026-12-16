@@ -129,9 +129,8 @@ func (a *Agent) run(ctx context.Context, l *log, env []string, name string, args
 
 // writeFile writes atomically with the given mode.
 func writeFile(path string, data []byte, mode os.FileMode) error {
-	// Parents are system directories (/etc/chrony/conf.d…): 0755 is right.
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // G301, see above.
-		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	if err := mkdirPublic(filepath.Dir(path)); err != nil {
+		return err
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, mode); err != nil { //nolint:gosec // paths come from Paths, not input.
@@ -142,6 +141,31 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
+
+// mkdirPublic creates the missing directories of dir with mode 0755 despite
+// the service's UMask=0077: they are system directories read by other
+// daemons (/etc/systemd/resolved.conf.d is read by systemd-resolved, which
+// does not run as root).
+func mkdirPublic(dir string) error {
+	if fi, err := os.Stat(dir); err == nil {
+		if !fi.IsDir() {
+			return fmt.Errorf("create %s: not a directory", dir)
+		}
+		return nil
+	}
+	if parent := filepath.Dir(dir); parent != dir {
+		if err := mkdirPublic(parent); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) { //nolint:gosec // G301, see above.
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302, see above.
+		return fmt.Errorf("chmod %s: %w", dir, err)
 	}
 	return nil
 }
