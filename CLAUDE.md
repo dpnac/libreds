@@ -156,3 +156,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Pont d'authentification : `libreds auth-check` (`cmd/libreds/authcheck.go`), PAM `pam_exec` (Dovecot 2.4,
   autres services PAM) ou checkpassword (Dovecot 2.3) ; service → usage par la clé `services`
   (défaut : messagerie) ; doc `docs/messagerie.md` ; le runtime Go exige `vsz_limit = 2G` côté Dovecot.
+- Serveurs Linux (`internal/devices`, `internal/linuxagent`, `internal/agentproto`, migration `0015`) :
+  jeton `lds_enr_…` → `POST /api/v1/agent/enroll` crée le compte d'ordinateur (`samba.CreateComputer`, mot de
+  passe à usage unique) ; l'agent joint avec `adcli join --login-type=computer --stdin-password` (jamais le
+  mot de passe en argument), puis `POST /agent/sync` (secret `lds_dev_…`) chaque minute renvoie la politique
+  (`agentproto.Policy` : domaine et contrôleurs, noms courts, groupes de connexion, sudo) avec une révision ;
+  l'agent réécrit ce qui diffère (fichiers commençant par `# Managed by libreds-agent`, original gardé en
+  `.libreds-orig`, sudoers validé par `visudo -cf`). Règles HBAC/sudo par groupes (noms limités à lettres,
+  chiffres, espaces, `. _ - '`) ; aucune règle d'accès → `access_provider = deny`. Doc `docs/serveurs-linux.md`.
+  Test réel : `LIBREDS_TEST_ADCLI=1` (adcli contre le DC de test, `dc1.<domaine>` dans `/etc/hosts`).

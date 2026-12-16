@@ -35,25 +35,32 @@ func TestAgentJoin(t *testing.T) {
 	}
 	realADCLI := os.Getenv("LIBREDS_TEST_ADCLI") == "1"
 	var calls []string
-	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	var otpInput string
+	runInput := func(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
 		calls = append(calls, name+" "+strings.Join(args, " "))
-		switch {
-		case name == "adcli" && realADCLI:
+		otpInput = string(input)
+		if name == "adcli" && realADCLI {
 			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Stdin = strings.NewReader(string(input))
 			cmd.Env = append(os.Environ(), "KRB5_CONFIG="+filepath.Join(root, "etc/krb5.conf"), "LDAPSASL_NOCANON=on")
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Logf("adcli: %s", out)
 			}
 			return out, err //nolint:wrapcheck // test runner.
-		case name == "visudo":
+		}
+		return nil, nil
+	}
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		calls = append(calls, name+" "+strings.Join(args, " "))
+		if name == "visudo" {
 			return linuxagent.ExecRunner(ctx, name, args...)
 		}
 		return nil, nil
 	}
 	a := &linuxagent.Agent{
 		Root: root, StateDir: filepath.Join(root, "var/lib/libreds-agent"), Version: "test",
-		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: run,
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Run: run, RunInput: runInput,
 		Hostname: func() (string, error) { return "srvapi2", nil },
 	}
 	if _, err := exec.LookPath("visudo"); err != nil {
@@ -76,8 +83,11 @@ func TestAgentJoin(t *testing.T) {
 		t.Error("one-time password kept after the join")
 	}
 	adcli := calls[slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "adcli join") })]
-	if !strings.Contains(adcli, "--computer-name=SRVAPI2") || !strings.Contains(adcli, "--one-time-password=") {
+	if !strings.Contains(adcli, "--computer-name=SRVAPI2") || !strings.Contains(adcli, "--login-type=computer --stdin-password") || len(otpInput) < 20 {
 		t.Errorf("adcli = %s", adcli)
+	}
+	if strings.Contains(adcli, otpInput) {
+		t.Error("one-time password on the command line")
 	}
 	if realADCLI {
 		if _, err := os.Stat(filepath.Join(root, "etc/krb5.keytab")); err != nil {

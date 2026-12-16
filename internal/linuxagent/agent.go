@@ -51,9 +51,21 @@ type State struct {
 // Runner runs a command and returns its combined output.
 type Runner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
+// InputRunner runs a command with data on its standard input.
+type InputRunner func(ctx context.Context, input []byte, name string, args ...string) ([]byte, error)
+
 // ExecRunner runs commands for real.
 func ExecRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // G204: fixed system tools.
+	return ExecInputRunner(ctx, nil, name, args...)
+}
+
+// ExecInputRunner runs commands for real, with input on stdin.
+func ExecInputRunner(ctx context.Context, input []byte, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: fixed system tools.
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return out, fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(lastLines(string(out), 5)))
 	}
@@ -76,6 +88,9 @@ type Agent struct {
 	Version  string
 	Log      *slog.Logger
 	Run      Runner
+	// RunInput runs adcli with the one-time password on its standard
+	// input, never on its command line (visible to every local user).
+	RunInput InputRunner
 	// Hostname returns the short host name (os.Hostname by default).
 	Hostname func() (string, error)
 
@@ -89,7 +104,7 @@ type Agent struct {
 
 // New returns an agent with the production paths.
 func New(version string, log *slog.Logger) *Agent {
-	return &Agent{StateDir: "/var/lib/libreds-agent", Version: version, Log: log, Run: ExecRunner, Hostname: os.Hostname}
+	return &Agent{StateDir: "/var/lib/libreds-agent", Version: version, Log: log, Run: ExecRunner, RunInput: ExecInputRunner, Hostname: os.Hostname}
 }
 
 func (a *Agent) path(p string) string { return filepath.Join(a.Root, p) }
@@ -344,12 +359,14 @@ func (a *Agent) joinDomain(ctx context.Context, d agentproto.Domain) error {
 	f := a.Facts()
 	var last error
 	for _, c := range d.Controllers {
-		_, err := a.Run(ctx, "adcli", "join",
+		_, err := a.RunInput(ctx, []byte(a.state.OneTimePassword), "adcli", "join",
 			"--domain="+d.Name, "--domain-realm="+d.Realm, "--domain-controller="+c.Hostname,
 			"--computer-name="+a.state.Computer, "--host-fqdn="+host+"."+d.Name,
 			"--host-keytab="+a.path("/etc/krb5.keytab"),
 			"--os-name="+f.OSID, "--os-version="+f.OSVersion,
-			"--one-time-password="+a.state.OneTimePassword)
+			// Signs in as the computer account, with the one-time
+			// password, which adcli then replaces.
+			"--login-type=computer", "--stdin-password")
 		if err == nil {
 			a.Log.Info("serveur joint au domaine", "domaine", d.Name, "contrôleur", c.Hostname)
 			return nil

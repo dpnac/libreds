@@ -4,12 +4,13 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.1.2 (socle et annuaire)
+## État : 0.2.0 (socle, annuaire, serveurs Linux)
 
-Version stable : phases 1 et 2 de la feuille de route, points d'entrée publics et mots de passe
-d'application pour la messagerie. Voir les notes de version [0.1.0](docs/notes-0.1.0.md) et
-[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), et le [plan de recette](docs/recette-0.1.0.md) à dérouler
-avant la mise en service.
+Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
+messagerie, et début de la phase 4 : serveurs Linux joints au domaine par `libreds-agent`, règles
+d'accès et règles sudo. Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
+[0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
+et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
   `/api/openapi.yaml`), console web embarquée, workers.
@@ -25,6 +26,8 @@ avant la mise en service.
   réplication (compagnon `libreds-dc`).
 - Annuaire : utilisateurs, groupes, unités d'organisation, DNS, départ en un clic, modèles.
 - Points d'entrée publics (Let's Encrypt DNS-01) et mots de passe d'application (IMAP, POP3, SMTP).
+- Serveurs Linux : jonction au domaine par jeton (`libreds-agent join`, sans mot de passe
+  d'administrateur), règles d'accès (HBAC) et sudo (avec ou sans mot de passe), noms courts.
 - Console SvelteKit : les sections des phases suivantes (SSO, appareils, politiques…) annoncent la
   phase qui les livre.
 - Paquets `.deb`/`.rpm` (GoReleaser + nfpm), unité systemd durcie, CI.
@@ -111,6 +114,10 @@ programme (le résolveur DNS d'un VPN, par exemple) qui occupe le port 53 de cet
 Messagerie (IMAP, POP3, SMTP) : les mots de passe d'application LibreDS se branchent sur Dovecot et
 Postfix avec `libreds auth-check` (PAM sous Dovecot 2.4, checkpassword sous Dovecot 2.3), sans jamais
 envoyer à Samba un mot de passe d'application : voir [docs/messagerie.md](docs/messagerie.md).
+
+Serveurs Linux membres du domaine : `sudo libreds-agent join --url … --token …` avec un jeton de la page
+Serveurs Linux ; qui s'y connecte et qui y utilise sudo se règle dans la console : voir
+[docs/serveurs-linux.md](docs/serveurs-linux.md).
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 

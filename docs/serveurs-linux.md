@@ -1,0 +1,112 @@
+# Serveurs Linux joints au domaine (libreds-agent)
+
+Le paquet `libreds-agent` joint un serveur Debian ou Ubuntu au domaine Active Directory avec un **jeton**
+créé dans la console : aucun mot de passe d'administrateur du domaine n'est saisi sur le serveur. L'agent
+reste ensuite actif et applique les règles définies dans LibreDS :
+
+- **Règles d'accès (HBAC)** : groupes de l'annuaire autorisés à ouvrir une session (SSH, console) ;
+- **Règles sudo** : groupes autorisés à lancer toute commande en root, avec leur mot de passe ou sans
+  (case « Sans mot de passe ») ;
+- **Noms courts** (page Serveurs Linux, activé par défaut) : `p.martin` plutôt que
+  `p.martin@entreprise.lan`, dossier `/home/p.martin`.
+
+Une modification dans la console arrive sur les serveurs en une minute au plus ; une modification locale
+des fichiers gérés est corrigée à la synchronisation suivante.
+
+## Prérequis
+
+- Conçu pour Debian 12 ou 13 et Ubuntu 22.04 ou 24.04 ; les distributions RPM ont un paquet, non encore
+  testé.
+- Nom d'hôte de 15 caractères au plus (lettres, chiffres, tirets) : il devient le nom du compte
+  d'ordinateur. Deux serveurs ne peuvent pas porter le même nom.
+- Accès réseau du serveur :
+
+  | Vers | Ports |
+  |---|---|
+  | Console LibreDS | 443/tcp (ou le port de `http.public_url`) |
+  | Contrôleurs de domaine | 53 (DNS), 88 (Kerberos), 123/udp (NTP), 389 (LDAP), 464 (mot de passe Kerberos), 3268 (catalogue global) |
+
+## Joindre un serveur
+
+1. Console → **Appareils → Serveurs Linux → Ajouter un serveur** : nom du jeton, validité (1 h à 30 jours),
+   nombre de serveurs qu'il peut inscrire, unité d'organisation des comptes d'ordinateur (par défaut
+   `CN=Computers`). Le jeton n'est affiché qu'une fois, avec les commandes à copier.
+2. Sur le serveur, installer l'agent depuis le dépôt LibreDS (mêmes commandes que pour `libreds-dc`,
+   paquet `libreds-agent`).
+3. Lancer la commande affichée :
+
+   ```sh
+   sudo libreds-agent join --url https://libreds.example.org --token lds_enr_…
+   ```
+
+   Avec une console à certificat interne, la commande contient `--ca-sha256` : l'agent n'accepte que la
+   CA dont l'empreinte est donnée. Le jeton peut aussi être passé par la variable
+   `LIBREDS_AGENT_TOKEN`.
+
+L'agent :
+
+1. inscrit le serveur auprès de LibreDS, qui crée son compte d'ordinateur avec un mot de passe à usage
+   unique et lui remet un secret propre (`/var/lib/libreds-agent/state.json`, lisible par root seul) ;
+2. confie les noms du domaine aux contrôleurs : avec systemd-resolved, seules les requêtes du domaine
+   leur sont envoyées (`/etc/systemd/resolved.conf.d/libreds.conf`, `Domains=~domaine`) ; sinon
+   `/etc/resolv.conf` est réécrit (les contrôleurs relaient les autres noms). `--no-dns` laisse la
+   résolution telle quelle, si le domaine est déjà résolu par les contrôleurs ;
+3. synchronise l'horloge sur les contrôleurs (`/etc/chrony/conf.d/libreds.conf`) : Kerberos refuse un
+   écart de plus de cinq minutes. `--no-ntp` laisse l'horloge telle quelle ;
+4. écrit `/etc/krb5.conf`, puis joint le domaine avec `adcli` en se connectant **comme compte
+   d'ordinateur** avec le mot de passe à usage unique (lu sur l'entrée standard, jamais en argument) ;
+   adcli le remplace aussitôt par un mot de passe aléatoire que seul le serveur connaît
+   (`/etc/krb5.keytab`) ;
+5. écrit `/etc/sssd/sssd.conf`, `/etc/sudoers.d/libreds` (vérifié par `visudo` avant d'être mis en
+   place), active la création des dossiers personnels (`pam-auth-update --enable mkhomedir`) ;
+6. démarre le service `libreds-agent`, qui se synchronise chaque minute.
+
+Les fichiers trouvés avant le premier passage de l'agent sont gardés avec le suffixe `.libreds-orig`.
+Chaque fichier géré commence par `# Managed by libreds-agent`.
+
+Si la jonction échoue (horloge, réseau), corriger la cause puis relancer `sudo libreds-agent join` :
+l'agent reprend sans nouveau jeton. L'erreur est aussi affichée dans la console.
+
+## Règles
+
+Après l'installation, deux règles existent :
+
+- règle d'accès « Administrateurs du domaine » : `Domain Admins` sur tous les serveurs ;
+- règle sudo « Administrateurs du domaine » : `Domain Admins` sur tous les serveurs, **avec** mot de passe.
+
+Pour que les administrateurs utilisent sudo sans mot de passe, cocher « Sans mot de passe » sur cette
+règle (ou en créer une limitée à certains serveurs). Un serveur auquel aucune règle d'accès ne
+s'applique n'accepte **aucun** compte du domaine (`access_provider = deny`) ; les comptes locaux, dont
+root, ne sont pas concernés.
+
+Les groupes sont désignés par leur nom dans l'annuaire (lettres, chiffres, espaces et `. _ - '`) ; un
+membre d'un groupe imbriqué est pris en compte (SSSD résout l'imbrication). Une règle sudo donne
+toutes les commandes (`ALL`) ; il faut aussi une règle d'accès pour ouvrir la session.
+
+## Vérifier sur un serveur
+
+```sh
+sudo libreds-agent status          # domaine, ordinateur, révision des règles
+systemctl status libreds-agent sssd
+id p.martin                        # compte et groupes vus par SSSD
+sudo -l -U p.martin                # droits sudo
+journalctl -u libreds-agent -n 50
+```
+
+La page **Serveurs Linux** indique pour chaque serveur : « À jour » (règles actuelles appliquées),
+« En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes) ou
+« Erreur » avec le message de l'agent.
+
+## Retirer un serveur
+
+**Supprimer** dans la console supprime son compte d'ordinateur : plus aucun compte du domaine ne peut s'y
+connecter et l'agent est refusé. Pour le réinscrire (réinstallation) : supprimer
+`/var/lib/libreds-agent/state.json` sur le serveur puis relancer `libreds-agent join` avec un nouveau
+jeton.
+
+## Limites de la 0.2.0
+
+- Les règles sudo sont écrites par l'agent dans `/etc/sudoers.d/libreds` ; leur stockage en objets
+  `sudoRole` dans l'annuaire (lus par SSSD) viendra avec les groupes de commandes.
+- Les règles visent des groupes ; pas encore d'utilisateurs isolés ni de groupes de serveurs.
+- Serveurs Linux seulement : les postes Windows viendront avec l'agent Windows.
