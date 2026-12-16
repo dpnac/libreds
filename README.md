@@ -37,10 +37,29 @@ par les correctifs de sécurité Debian) et ce couple n'est pas testé : à évi
 Pour un serveur de messagerie Debian 12, le pont `libreds auth-check` (binaire statique) convient :
 il a été testé avec Dovecot 2.3 (checkpassword et PAM), la version de bookworm.
 
+Dépôt APT (canal `stable` ; `test` pour les versions candidates) :
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://libreds.dpnac.fr/key.asc | sudo tee /etc/apt/keyrings/libreds.asc > /dev/null
+sudo tee /etc/apt/sources.list.d/libreds.sources > /dev/null <<'EOF'
+Types: deb
+URIs: https://libreds.dpnac.fr/apt
+Suites: trixie
+Components: stable
+Signed-By: /etc/apt/keyrings/libreds.asc
+EOF
+sudo apt update
+```
+
 ```sh
 sudo apt install libreds        # crée l'utilisateur, la base locale, migre et démarre le service
 sudo libreds setup-token        # jeton à usage unique pour créer le premier administrateur
 ```
+
+`libreds-dc` (compagnon du contrôleur, avec Samba) est installé avec `libreds` (paquet recommandé) :
+la machine devient le contrôleur principal à la fin de l'assistant. Sur une machine qui ne doit être
+que console : `sudo apt install --no-install-recommends libreds`.
 
 La console est servie en HTTPS sur le port 443 (`https://<serveur>`), avec un certificat émis par
 l'autorité interne de LibreDS (`/var/lib/libreds/tls/ca.crt`, à importer dans les navigateurs pour
