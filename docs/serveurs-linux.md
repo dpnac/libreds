@@ -79,7 +79,7 @@ règle (ou en créer une limitée à certains serveurs). Un serveur auquel aucun
 s'applique n'accepte **aucun** compte du domaine (`access_provider = deny`) ; les comptes locaux, dont
 root, ne sont pas concernés.
 
-Les groupes sont désignés par leur nom dans l'annuaire (lettres, chiffres, espaces et `. _ - '`) ; un
+Les groupes sont désignés par leur nom dans l'annuaire (lettres, chiffres, espaces et `. _ -`) ; un
 membre d'un groupe imbriqué est pris en compte (SSSD résout l'imbrication). Une règle sudo donne
 toutes les commandes (`ALL`) ; il faut aussi une règle d'accès pour ouvrir la session.
 

@@ -267,14 +267,14 @@ func SSSDConf(p agentproto.Policy, host string) string {
 // ------------------------------------------------------------ sudo
 
 // sudoGroup escapes a group name for sudoers (names hold letters,
-// digits, spaces and ._-' only: see the console's validation).
+// digits, spaces and ._- only: see the console's validation).
 func sudoGroup(name string, p agentproto.Policy) string {
 	if !p.ShortNames {
 		name += "@" + p.Domain.Name
 	}
 	var b strings.Builder
 	for _, r := range name {
-		if r == ' ' || r == '\'' {
+		if r == ' ' {
 			b.WriteByte('\\')
 		}
 		b.WriteRune(r)

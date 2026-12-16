@@ -163,5 +163,5 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   (`agentproto.Policy` : domaine et contrôleurs, noms courts, groupes de connexion, sudo) avec une révision ;
   l'agent réécrit ce qui diffère (fichiers commençant par `# Managed by libreds-agent`, original gardé en
   `.libreds-orig`, sudoers validé par `visudo -cf`). Règles HBAC/sudo par groupes (noms limités à lettres,
-  chiffres, espaces, `. _ - '`) ; aucune règle d'accès → `access_provider = deny`. Doc `docs/serveurs-linux.md`.
+  chiffres, espaces, `. _ -`) ; aucune règle d'accès → `access_provider = deny`. Doc `docs/serveurs-linux.md`.
   Test réel : `LIBREDS_TEST_ADCLI=1` (adcli contre le DC de test, `dc1.<domaine>` dans `/etc/hosts`).

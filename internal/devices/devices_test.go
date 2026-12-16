@@ -62,7 +62,7 @@ func TestTokens(t *testing.T) {
 
 func TestSafeGroupName(t *testing.T) {
 	for n, want := range map[string]bool{
-		"Domain Admins": true, "Équipe Web": true, "adm_serveurs-2": true, "O'Neil": true,
+		"Domain Admins": true, "Équipe Web": true, "adm_serveurs-2": true, "O'Neil": false,
 		"": false, "-x": false, "a,b": false, "a%b": false, "a\\b": false, "a\nb": false, "a=b": false, "a#b": false, "a!b": false,
 	} {
 		if got := safeGroupName(n); got != want {

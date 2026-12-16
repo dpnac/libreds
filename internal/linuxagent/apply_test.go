@@ -21,7 +21,7 @@ var testPolicy = agentproto.Policy{
 		Controllers: []agentproto.Controller{{Hostname: "dc1.example.test", Address: "192.0.2.10"}, {Hostname: "dc2.example.test", Address: "198.51.100.20"}}},
 	ShortNames:  true,
 	LoginGroups: []string{"domain admins", "équipe web"},
-	Sudo:        []agentproto.SudoGrant{{Group: "domain admins"}, {Group: "o'neil team", NoPassword: true}},
+	Sudo:        []agentproto.SudoGrant{{Group: "domain admins"}, {Group: "equipe web", NoPassword: true}},
 }
 
 // fakeRunner records commands; fail makes a command fail.
@@ -78,7 +78,7 @@ func TestSSSDConf(t *testing.T) {
 }
 
 func TestSudoers(t *testing.T) {
-	want := header + "%domain\\ admins ALL=(ALL:ALL) ALL\n%o\\'neil\\ team ALL=(ALL:ALL) NOPASSWD: ALL\n"
+	want := header + "%domain\\ admins ALL=(ALL:ALL) ALL\n%equipe\\ web ALL=(ALL:ALL) NOPASSWD: ALL\n"
 	if got := Sudoers(testPolicy); got != want {
 		t.Errorf("sudoers:\n%s\nwant:\n%s", got, want)
 	}

@@ -134,7 +134,7 @@ const fieldCodes: Record<string, string> = {
 	too_long: 'trop long',
 	too_many: 'trop d’éléments',
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone',
-	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - \' seulement)'
+	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)'
 };
 
 // Field-level validation details, in French; empty when there are none.

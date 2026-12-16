@@ -99,7 +99,7 @@ func (s *Service) Rules(ctx context.Context, k RuleKind) ([]Rule, error) {
 // accepted so that neither file can be broken by a name.
 func safeGroupName(n string) bool {
 	return n != "" && !strings.HasPrefix(n, "-") && !strings.ContainsFunc(n, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-'", r)
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(" ._-", r)
 	})
 }
 
