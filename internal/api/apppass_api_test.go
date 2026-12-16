@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/dpnac/libreds/internal/dirsvc"
 )
 
 // TestAppPasswordsAPI runs the whole flow against the Samba test DC: an
@@ -112,6 +114,18 @@ func TestAppPasswordsAPI(t *testing.T) {
 	if res := check(login, dirPass, "imap", ""); res["reason"] != "rate_limited" {
 		t.Fatalf("after failures: %v", res)
 	}
+	// Wrong attempts block neither the person's application passwords nor
+	// the directory password from another address.
+	if res := check(login, phonePw, "imap", ""); res["ok"] != true {
+		t.Fatalf("application password blocked by directory failures: %v", res)
+	}
+	if res := check(login, dirPass, "imap", "198.51.100.7"); res["ok"] != true {
+		t.Fatalf("directory password blocked from another address: %v", res)
+	}
+	// A mistyped application password never reaches the directory.
+	if res := check(login, " Lds_app_"+phonePw[len("lds_app_"):], "imap", "198.51.100.7"); res["reason"] != "invalid_credentials" {
+		t.Fatalf("mistyped prefix: %v", res)
+	}
 	env.server.checkUserFail = newLimiter(6, 5)
 
 	// Departure revokes the remaining application passwords.
@@ -153,5 +167,16 @@ func TestAppPasswordsAPI(t *testing.T) {
 	admin.must(200, "POST", "/users/"+id+"/offboard", map[string]any{"disable": false, "remove_groups": false, "revoke_app_passwords": true})
 	helpdesk.must(201, "POST", "/users/"+id+"/app-passwords", map[string]any{"name": "Scanner", "usages": []string{"smtp"}})
 	helpdesk.expectErr(403, "forbidden", "GET", "/auth-clients", nil)
+	// Not for an administrator's account: only someone who manages
+	// administrators may create one.
+	admin.must(200, "PATCH", "/users/"+id, map[string]any{"description": dirsvc.LinkedAdminDescription})
+	helpdesk.expectErr(403, "privilege_escalation", "POST", "/users/"+id+"/app-passwords", map[string]any{"name": "Discret", "usages": []string{"imap"}})
+	admin.must(201, "POST", "/users/"+id+"/app-passwords", map[string]any{"name": "Discret", "usages": []string{"imap"}})
+	admin.must(200, "PATCH", "/users/"+id, map[string]any{"description": ""})
+	// A reset after a compromise can revoke them too.
+	admin.must(200, "POST", "/users/"+id+"/password", map[string]any{"revoke_app_passwords": true})
+	if ps, _ := admin.must(200, "GET", "/users/"+id+"/app-passwords", nil)["app_passwords"].([]any); len(ps) != 0 {
+		t.Fatalf("%d application passwords after reset with revocation", len(ps))
+	}
 	helpdesk.expectErr(403, "forbidden", "POST", "/auth-clients", map[string]any{"name": "Autre", "usages": []string{"imap"}})
 }

@@ -145,6 +145,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   jetons des clients d'authentification `lds_svc_…`, empreinte SHA-256 seulement. Un mot de passe `lds_app_`
   n'est **jamais** envoyé à Samba (pas de verrouillage AD) ; le mot de passe de l'annuaire n'est vérifié
   (bind LDAP) que si le client l'autorise. Vérification : `POST /api/v1/auth/check` (accès `authClient`,
-  Bearer), toujours 200 ; seuls les `invalid_credentials` comptent dans la limitation de débit.
+  Bearer), toujours 200 ; seuls les `invalid_credentials` du mot de passe de l'annuaire comptent dans la
+  limitation de débit (par compte + adresse, par adresse), jamais les mots de passe d'application.
+  Création pour un compte privilégié (compte lié, groupes d'administration) : `admins.write`.
+  `mail-auth` renvoie à Dovecot le nom canonique du compte (`username = mail|login|upn`).
   Pont messagerie : `libreds mail-auth` (`cmd/libreds/mailauth.go`), PAM `pam_exec` (Dovecot 2.4) ou
   checkpassword (Dovecot 2.3), doc `docs/messagerie.md` ; le runtime Go exige `vsz_limit = 2G` côté Dovecot.

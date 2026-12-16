@@ -45,9 +45,11 @@ func (d *Directory) CheckPassword(ctx context.Context, u directory.User, passwor
 	if password == "" {
 		return false, nil // an empty password would be an anonymous bind
 	}
-	bindAs := u.UPN
+	// Bind with the DN found by FindUser: a UPN could also match another
+	// account's implicit login@realm name.
+	bindAs := u.DN
 	if bindAs == "" {
-		bindAs = u.Login + "@" + d.cfg.Domain
+		return false, errors.New("check password: account without DN")
 	}
 	var errs []error
 	for _, s := range d.cfg.Servers {

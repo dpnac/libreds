@@ -320,18 +320,17 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := d.DeleteUser(ctx, id); err != nil {
-		return fmt.Errorf("delete user: %w", err)
-	}
-	if err := s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u}); err != nil {
-		return err
-	}
+	// Revoke first: a deleted account restored later (AD recycle bin, same
+	// objectGUID) must not get its application passwords back.
 	if s.revoker != nil {
 		if _, err := s.revoker.RevokeUser(ctx, u); err != nil {
 			return fmt.Errorf("revoke application passwords: %w", err)
 		}
 	}
-	return nil
+	if err := d.DeleteUser(ctx, id); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	return s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u})
 }
 
 // FindUser returns the account a person signs in with (login, UPN or

@@ -240,7 +240,7 @@ func TestCheck(t *testing.T) {
 	// A malformed or revoked application password is never tried against
 	// the directory: it would count against the domain lockout policy.
 	before := dir.checks
-	for _, pw := range []string{"lds_app_garbage", agentTok + "x"} {
+	for _, pw := range []string{"lds_app_garbage", agentTok + "x", "Lds_app_" + agentTok[len(PasswordPrefix):], " LDS_APP_x"} {
 		if r, _ := s.Check(ctx, dir, withDir, CheckRequest{"c.martin", pw, "imap", "203.0.113.10"}); r.OK {
 			t.Fatalf("%q accepted", pw)
 		}
@@ -266,5 +266,17 @@ func TestCheck(t *testing.T) {
 	dir.users[0].Enabled = false
 	if r, _ := s.Check(ctx, dir, imapOnly, CheckRequest{"c.martin", phoneTok, "imap", ""}); r.Reason != ReasonAccountDisabled {
 		t.Fatalf("disabled account: %+v", r)
+	}
+	// The state of an account is only told to whoever knows its password.
+	if r, _ := s.Check(ctx, dir, withDir, CheckRequest{"c.martin", "faux", "imap", ""}); r.Reason != ReasonInvalidCredentials {
+		t.Fatalf("disabled account, wrong directory password: %+v", r)
+	}
+	if r, _ := s.Check(ctx, dir, withDir, CheckRequest{"c.martin", "Mot2Passe-Fictif-2026", "imap", ""}); r.Reason != ReasonAccountDisabled {
+		t.Fatalf("disabled account, right directory password: %+v", r)
+	}
+	// An application password with spaces around it is still accepted.
+	dir.users[0].Enabled = true
+	if r, _ := s.Check(ctx, dir, imapOnly, CheckRequest{"c.martin", " " + phoneTok + " ", "imap", ""}); !r.OK {
+		t.Fatalf("app password with spaces: %+v", r)
 	}
 }

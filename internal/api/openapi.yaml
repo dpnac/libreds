@@ -1176,7 +1176,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { password: { type: string, description: "Generated when empty" }, must_change_password: { type: boolean, default: true } } }
+            schema: { type: object, properties: { password: { type: string, description: "Generated when empty" }, must_change_password: { type: boolean, default: true }, revoke_app_passwords: { type: boolean, default: false, description: "Also revoke the user's application passwords" } } }
       responses:
         "200":
           description: The new password, shown once

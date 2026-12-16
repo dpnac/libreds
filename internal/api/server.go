@@ -83,10 +83,11 @@ type Server struct {
 	origins  map[string]bool
 	authRate *limiter
 	apppass  *apppass.Store
-	// Failed credential checks, per account and per auth client.
-	checkUserFail   *limiter
-	checkClientFail *limiter
-	console         *console
+	// Failed directory-password checks, per account and address, and per
+	// address (auth clients give the address of the person signing in).
+	checkUserFail *limiter
+	checkAddrFail *limiter
+	console       *console
 	// relay forwards the API to the primary (replica mode).
 	relay atomic.Pointer[http.Handler]
 	// relays: replicas whose console relays the API here.
@@ -102,8 +103,12 @@ func New(o Options) (*Server, error) {
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
 
-		checkUserFail:   newLimiter(6, 5),
-		checkClientFail: newLimiter(120, 60),
+		// Directory password failures behind /auth/check: 5, then one a
+		// minute per account and address (Dovecot's own delay after a
+		// failure, up to 15 s, stays well below the former 6 a minute);
+		// 30 a minute per address against password spraying.
+		checkUserFail: newLimiter(1, 5),
+		checkAddrFail: newLimiter(30, 30),
 	}
 	for _, p := range o.Config.HTTP.TrustedProxies {
 		pfx, err := parsePrefix(p)

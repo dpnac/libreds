@@ -14,13 +14,19 @@ import (
 	"testing"
 )
 
+// The account of the tests: signs in with the login, the address or an
+// alias address; the mail server knows it by its address (default).
 const (
+	acctLogin = "c.martin"
+	acctMail  = "claire.martin@entreprise.fr"
+	acctAlias = "contact@entreprise.fr"
 	testToken = "lds_svc_AbCdEf12_0123456789abcdefghijKLMN"
 	goodApp   = "lds_app_Xy12Ab34_abcdefghijklmnopqrstuvwx"
 )
 
-// fakeConsole answers /api/v1/auth/check like LibreDS: c.martin with
-// goodApp for imap and smtp only.
+// fakeConsole answers /api/v1/auth/check like LibreDS: the test account
+// (any of its names) with goodApp for imap and smtp only; the password
+// "slow-down" gets rate_limited.
 func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
 	t.Helper()
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,12 +46,16 @@ func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
 		if seen != nil {
 			*seen = append(*seen, c)
 		}
-		res := mailCheckResult{Reason: "invalid_credentials"}
-		if c.Username == "c.martin" && c.Password == goodApp {
-			res = mailCheckResult{OK: true, Method: "app_password"}
-			if c.Usage == "pop3" {
-				res = mailCheckResult{Reason: "usage_not_allowed"}
-			}
+		res := map[string]any{"ok": false, "reason": "invalid_credentials"}
+		known := c.Username == acctLogin || c.Username == acctMail || c.Username == acctAlias
+		switch {
+		case c.Password == "slow-down":
+			res["reason"] = "rate_limited"
+		case known && c.Password == goodApp && c.Usage == "pop3":
+			res["reason"] = "usage_not_allowed"
+		case known && c.Password == goodApp:
+			res = map[string]any{"ok": true, "method": "app_password",
+				"user": map[string]string{"id": "00000000-0000-0000-0000-000000000001", "login": acctLogin, "upn": acctLogin + "@entreprise.lan", "mail": acctMail}}
 		}
 		_ = json.NewEncoder(w).Encode(res)
 	}))
@@ -53,7 +63,7 @@ func fakeConsole(t *testing.T, seen *[]mailCheck) *httptest.Server {
 
 // writeMailAuthConfig writes a configuration that trusts srv's
 // certificate, and returns its path.
-func writeMailAuthConfig(t *testing.T, srv *httptest.Server, token string, tokenMode os.FileMode) string {
+func writeMailAuthConfig(t *testing.T, srv *httptest.Server, token string, tokenMode os.FileMode, extra ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	ca := filepath.Join(dir, "ca.pem")
@@ -68,7 +78,7 @@ func writeMailAuthConfig(t *testing.T, srv *httptest.Server, token string, token
 		t.Fatal(err)
 	}
 	conf := filepath.Join(dir, "mail-auth.conf")
-	body := "# test\nurl = " + srv.URL + "/\ntoken_file = " + tok + "\nca_file = " + ca + "\ntimeout = 3s\n"
+	body := "# test\nurl = " + srv.URL + "/\ntoken_file = " + tok + "\nca_file = " + ca + "\ntimeout = 3s\n" + strings.Join(extra, "\n") + "\n"
 	if err := os.WriteFile(conf, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -124,27 +134,35 @@ func TestMailAuthPAM(t *testing.T) {
 	srv := fakeConsole(t, &seen)
 	defer srv.Close()
 	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
-	pamEnv := func(svc string) func(string) string {
-		return envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": "c.martin", "PAM_SERVICE": svc, "PAM_RHOST": "192.0.2.10"})
+	byLogin := writeMailAuthConfig(t, srv, testToken, 0o640, "username = login")
+	pamUser := func(user, svc string) func(string) string {
+		return envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": user, "PAM_SERVICE": svc, "PAM_RHOST": "192.0.2.10"})
 	}
+	pamEnv := func(svc string) func(string) string { return pamUser(acctMail, svc) }
 	cases := []struct {
 		name  string
+		conf  string
 		args  []string
 		env   func(string) string
 		stdin string
 		want  int
 	}{
-		{"accepted", nil, pamEnv("libreds-imap"), goodApp + "\x00", 0},
-		{"usage from flag", []string{"-usage", "smtp"}, pamEnv("dovecot"), goodApp + "\x00", 0},
-		{"wrong password", nil, pamEnv("imap"), "nope\x00", exitDenied},
-		{"usage refused", nil, pamEnv("pop3"), goodApp + "\x00", exitDenied},
-		{"unknown service", nil, pamEnv("dovecot"), goodApp + "\x00", exitDenied},
-		{"account stack", nil, envOf(map[string]string{"PAM_TYPE": "account", "PAM_USER": "c.martin", "PAM_SERVICE": "imap"}), "", exitDenied},
+		{"accepted", conf, nil, pamEnv("libreds-imap"), goodApp + "\x00", 0},
+		{"usage from flag", conf, []string{"-usage", "smtp"}, pamEnv("dovecot"), goodApp + "\x00", 0},
+		{"wrong password", conf, nil, pamEnv("imap"), "nope\x00", exitDenied},
+		{"usage refused", conf, nil, pamEnv("pop3"), goodApp + "\x00", exitDenied},
+		{"unknown service", conf, nil, pamEnv("dovecot"), goodApp + "\x00", exitDenied},
+		{"account stack", conf, nil, envOf(map[string]string{"PAM_TYPE": "account", "PAM_USER": acctMail, "PAM_SERVICE": "imap"}), "", exitDenied},
+		// PAM cannot rename the user: an alias would open another mailbox.
+		{"alias refused", conf, nil, pamUser(acctAlias, "imap"), goodApp + "\x00", exitDenied},
+		{"login refused when known by address", conf, nil, pamUser(acctLogin, "imap"), goodApp + "\x00", exitDenied},
+		{"login accepted when known by login", byLogin, nil, pamUser(acctLogin, "imap"), goodApp + "\x00", 0},
+		{"rate limited is temporary", conf, nil, pamEnv("imap"), "slow-down\x00", exitTemporary},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var stderr bytes.Buffer
-			args := append([]string{"-config", conf}, tc.args...)
+			args := append([]string{"-config", tc.conf}, tc.args...)
 			code, reply, _ := runMailAuth(context.Background(), args, tc.env, strings.NewReader(tc.stdin), nil, &stderr)
 			if code != tc.want || reply != nil {
 				t.Fatalf("code %d reply %v, want %d; stderr: %s", code, reply, tc.want, stderr.String())
@@ -172,9 +190,12 @@ func TestMailAuthCheckpassword(t *testing.T) {
 		}
 		return code, reply, user
 	}
-	code, reply, user := run([]string{"/usr/lib/dovecot/checkpassword-reply"}, env, "c.martin\x00"+goodApp+"\x001700000000\x00")
-	if code != 0 || len(reply) != 1 || user != "c.martin" {
-		t.Fatalf("accepted: %d %v %q", code, reply, user)
+	// Whatever name is used to sign in, Dovecot gets the account's own.
+	for _, name := range []string{acctLogin, acctMail, acctAlias} {
+		code, reply, user := run([]string{"/usr/lib/dovecot/checkpassword-reply"}, env, name+"\x00"+goodApp+"\x001700000000\x00")
+		if code != 0 || len(reply) != 1 || user != acctMail {
+			t.Fatalf("accepted as %s: %d %v %q", name, code, reply, user)
+		}
 	}
 	if code, _, _ := run([]string{"reply"}, env, "c.martin\x00wrong\x00\x00"); code != exitDenied {
 		t.Fatalf("wrong password: %d", code)
@@ -191,7 +212,7 @@ func TestMailAuthCheckpassword(t *testing.T) {
 func TestMailAuthTemporaryFailures(t *testing.T) {
 	srv := fakeConsole(t, nil)
 	defer srv.Close()
-	pam := envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": "c.martin", "PAM_SERVICE": "imap"})
+	pam := envOf(map[string]string{"PAM_TYPE": "auth", "PAM_USER": acctMail, "PAM_SERVICE": "imap"})
 	try := func(conf string) int {
 		code, _, _ := runMailAuth(context.Background(), []string{"-config", conf}, pam, strings.NewReader(goodApp), nil, &bytes.Buffer{})
 		return code
@@ -206,6 +227,30 @@ func TestMailAuthTemporaryFailures(t *testing.T) {
 		t.Errorf("missing configuration: %d", code)
 	}
 	conf := writeMailAuthConfig(t, srv, testToken, 0o640)
+	// A configuration other users can change could send the passwords
+	// anywhere.
+	if err := os.Chmod(conf, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if code := try(conf); code != exitTemporary {
+		t.Errorf("world-writable configuration: %d", code)
+	}
+	if err := os.Chmod(conf, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A redirection is not followed (the password would go with it).
+	followed := false
+	mux := http.NewServeMux()
+	mux.Handle("/api/v1/auth/check", http.RedirectHandler("/elsewhere", http.StatusTemporaryRedirect))
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		followed = true
+		_, _ = w.Write([]byte(`{"ok":true,"user":{"mail":"` + acctMail + `"}}`))
+	})
+	moved := httptest.NewTLSServer(mux)
+	defer moved.Close()
+	if code := try(writeMailAuthConfig(t, moved, testToken, 0o640)); code != exitTemporary || followed {
+		t.Errorf("redirect: code %d, followed %v", code, followed)
+	}
 	srv.Close()
 	if code := try(conf); code != exitTemporary {
 		t.Errorf("console down: %d", code)
@@ -245,7 +290,8 @@ func TestMailAuthExecReply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("child: %v: %s", err, out)
 	}
-	if !strings.Contains(string(out), "user=c.martin") {
+	// USER=dovecot from the environment is replaced, not duplicated.
+	if strings.TrimSpace(string(out)) != "user="+acctMail {
 		t.Fatalf("reply program output: %q", out)
 	}
 }

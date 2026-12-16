@@ -4,7 +4,11 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, step-ca, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : phase 1 (socle)
+## État : 0.1.0 (socle et annuaire)
+
+Version stable : phases 1 et 2 de la feuille de route, points d'entrée publics et mots de passe
+d'application pour la messagerie. Voir les [notes de version](docs/notes-0.1.0.md) et le
+[plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
   `/api/openapi.yaml`), console web embarquée, workers.
@@ -16,11 +20,22 @@ et la feuille de route.
   révocables par cookie `HttpOnly`/`SameSite=Strict`, rotation du jeton à chaque étape.
 - RBAC : rôles intégrés (administrateur global, helpdesk, DNS, appareils, lecture seule), protection
   contre l'escalade de privilèges et contre la suppression du dernier administrateur global.
-- Console SvelteKit : installation initiale, connexion + TOTP, rôles d'administration, journal d'audit,
-  supervision, Mon espace ; les autres sections annoncent la phase qui les livre.
+- Contrôleurs Samba AD : domaine créé par LibreDS, réplica joint depuis sa console, SYSVOL, santé et
+  réplication (compagnon `libreds-dc`).
+- Annuaire : utilisateurs, groupes, unités d'organisation, DNS, départ en un clic, modèles.
+- Points d'entrée publics (Let's Encrypt DNS-01) et mots de passe d'application (IMAP, POP3, SMTP).
+- Console SvelteKit : les sections des phases suivantes (SSO, appareils, politiques…) annoncent la
+  phase qui les livre.
 - Paquets `.deb`/`.rpm` (GoReleaser + nfpm), unité systemd durcie, CI.
 
 ## Installation (Debian 13)
+
+Debian 13 (trixie) est la seule cible prise en charge : le dépôt APT ne publie que pour elle et les
+tests portent sur elle. Les binaires (Go, statiques) et les commandes `samba-tool` utilisées
+fonctionneraient sur Debian 12, mais Samba 4.17 de bookworm n'est plus maintenu par Samba (seulement
+par les correctifs de sécurité Debian) et ce couple n'est pas testé : à éviter pour les contrôleurs.
+Pour un serveur de messagerie Debian 12, le pont `libreds mail-auth` (binaire statique) convient :
+il a été testé avec Dovecot 2.3 (checkpassword et PAM), la version de bookworm.
 
 ```sh
 sudo apt install libreds        # crée l'utilisateur, la base locale, migre et démarre le service
@@ -69,8 +84,9 @@ envoyer à Samba un mot de passe d'application : voir [docs/messagerie.md](docs/
 
 Récupération d'accès : `sudo libreds admin create|reset-password|reset-mfa -username NOM`.
 
-À sauvegarder : la base `libreds` **et** `/var/lib/libreds/master.key` (sans elle, les secrets TOTP
-sont illisibles).
+À sauvegarder : la base `libreds` **et** `/var/lib/libreds/` (clé maîtresse `master.key`, autorité
+interne) : sans la clé, les secrets TOTP sont illisibles. Sauvegarde quotidienne et restauration
+testée : [docs/sauvegarde.md](docs/sauvegarde.md).
 
 ## Ressources machine
 

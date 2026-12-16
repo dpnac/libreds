@@ -115,9 +115,8 @@ func (s *Store) Check(ctx context.Context, dir Directory, client Client, req Che
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("find user: %w", err)
 	}
-	if !accountUsable(u, s.now) {
-		return deny(ReasonAccountDisabled), nil
-	}
+	// The password first: the state of an account is only told to whoever
+	// knows its password (Samba refuses the bind of a disabled account).
 	ok, err := dir.CheckPassword(ctx, u, req.Password)
 	if err != nil {
 		return CheckResult{}, fmt.Errorf("check directory password: %w", err)
@@ -125,11 +124,14 @@ func (s *Store) Check(ctx context.Context, dir Directory, client Client, req Che
 	if !ok {
 		return deny(ReasonInvalidCredentials), nil
 	}
+	if !accountUsable(u, s.now) {
+		return deny(ReasonAccountDisabled), nil
+	}
 	return CheckResult{OK: true, Method: MethodDirectoryPassword, User: checked(u)}, nil
 }
 
 func (s *Store) checkAppPassword(ctx context.Context, dir Directory, usage, name string, req CheckRequest) (CheckResult, error) {
-	id, secret, ok := parseToken(PasswordPrefix, req.Password)
+	id, secret, ok := parseToken(PasswordPrefix, strings.TrimSpace(req.Password))
 	if !ok {
 		return deny(ReasonInvalidCredentials), nil
 	}
