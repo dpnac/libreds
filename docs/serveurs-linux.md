@@ -43,6 +43,11 @@ des fichiers gérés est corrigée à la synchronisation suivante.
    CA dont l'empreinte est donnée. Le jeton peut aussi être passé par la variable
    `LIBREDS_AGENT_TOKEN`.
 
+   Si le nom de la console est dans le domaine AD (par exemple `libreds.entreprise.lan`), seuls les
+   contrôleurs le connaissent, et le serveur ne les interroge qu'une fois joint : la commande contient
+   alors `--dns ADRESSE_DU_CONTRÔLEUR`. L'agent ne s'en sert que si le DNS du système ne trouve pas
+   le nom de la console (message `no such host`), et ne change rien d'autre à la résolution.
+
 L'agent :
 
 1. inscrit le serveur auprès de LibreDS, qui crée son compte d'ordinateur avec un mot de passe à usage

@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 const usage = `usage:
-  libreds-agent join --url URL --token JETON [--ca-sha256 EMPREINTE | --ca-file FICHIER] [--no-dns] [--no-ntp]
+  libreds-agent join --url URL --token JETON [--ca-sha256 EMPREINTE | --ca-file FICHIER] [--dns ADRESSE] [--no-dns] [--no-ntp]
   libreds-agent run        synchronise avec la console (service libreds-agent)
   libreds-agent status     état de l'inscription
   libreds-agent version
@@ -60,6 +60,7 @@ func join(args []string) error {
 	fs.StringVar(&o.CAFile, "ca-file", "", "certificat de la CA de la console (PEM)")
 	fs.BoolVar(&o.NoDNS, "no-dns", false, "ne pas confier la résolution du domaine à ses contrôleurs")
 	fs.BoolVar(&o.NoNTP, "no-ntp", false, "ne pas synchroniser l'horloge sur les contrôleurs")
+	fs.StringVar(&o.DNS, "dns", "", "adresse d'un contrôleur pour résoudre le nom de la console, si le DNS du système ne le connaît pas")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag errors are explicit.
 	}

@@ -19,6 +19,10 @@ mot de passe d'administrateur du domaine sur l'ordinateur, et les mêmes règles
   règles d'accès autorisés à ouvrir une session et dans Utilisateurs du Bureau à distance. L'agent ne
   retire que ce qu'il a ajouté ; un contrôleur injoignable ne retire aucun droit.
 - État « À redémarrer » dans la console tant que la jonction attend le redémarrage.
+- Console nommée dans le domaine AD (connue des seuls contrôleurs) : les commandes de jonction
+  contiennent `--dns ADRESSE` (Linux et Windows) et le script Windows ajoute une règle NRPT pour le nom
+  de la console ; l'agent ne s'en sert que si le DNS du système ne trouve pas la console. Corrige
+  l'échec `lookup … no such host` de `libreds-agent join` en 0.2.x.
 
 **Console**
 - Les règles d'accès et sudo parlent d'ordinateurs (« Tous les ordinateurs », « Ordinateurs choisis »).
@@ -26,7 +30,8 @@ mot de passe d'administrateur du domaine sur l'ordinateur, et les mêmes règles
 
 **API**
 - `GET /agent/windows.msi` (public) ; la création d'un jeton renvoie `windows.msi_url` et
-  `windows.msi_sha256` ; les faits d'un ordinateur portent `platform` (`linux`, `windows`).
+  `windows.msi_sha256`, et `dns` (adresse du contrôleur principal) si le nom de la console est dans le
+  domaine AD ; les faits d'un ordinateur portent `platform` (`linux`, `windows`).
 
 **Interne**
 - Le cœur de l'agent (inscription, synchronisation, état) est commun (`internal/agent`) ; Linux

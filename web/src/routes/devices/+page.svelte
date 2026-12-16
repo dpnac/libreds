@@ -82,7 +82,7 @@
 	let tError = $state('');
 	let ous = $state<DirOU[]>([]);
 	type WindowsInstaller = { msi_url: string; msi_sha256: string };
-	let created = $state<{ name: string; value: string; url: string; ca_sha256?: string; windows?: WindowsInstaller } | null>(null);
+	let created = $state<{ name: string; value: string; url: string; ca_sha256?: string; dns?: string; windows?: WindowsInstaller } | null>(null);
 	let copied = $state('');
 	let platform = $state<'linux' | 'windows'>('linux');
 
@@ -103,13 +103,13 @@
 		e.preventDefault();
 		tError = '';
 		try {
-			const r = await api<{ token: DeviceToken; value: string; url: string; ca_sha256?: string; windows?: WindowsInstaller }>('POST', '/devices/tokens', {
+			const r = await api<{ token: DeviceToken; value: string; url: string; ca_sha256?: string; dns?: string; windows?: WindowsInstaller }>('POST', '/devices/tokens', {
 				name: tName.trim(),
 				expires_in_hours: tHours,
 				uses: tUses,
 				ou: tOU
 			});
-			created = { name: r.token.name, value: r.value, url: r.url || location.origin, ca_sha256: r.ca_sha256, windows: r.windows };
+			created = { name: r.token.name, value: r.value, url: r.url || location.origin, ca_sha256: r.ca_sha256, dns: r.dns, windows: r.windows };
 			copied = '';
 			tOpen = false;
 			await load();
@@ -146,7 +146,9 @@ sudo apt update && sudo apt install libreds-agent`);
 	const joinCommand = $derived.by(() => {
 		if (!created) return '';
 		const pin = created.ca_sha256 && created.url.startsWith('https://') ? ` \\\n  --ca-sha256 ${created.ca_sha256}` : '';
-		return `sudo libreds-agent join --url ${created.url} \\\n  --token ${created.value}${pin}`;
+		// A console named in the AD domain is resolved by the controllers only.
+		const dns = created.dns ? ` \\\n  --dns ${created.dns}` : '';
+		return `sudo libreds-agent join --url ${created.url} \\\n  --token ${created.value}${pin}${dns}`;
 	});
 	// Windows: PowerShell as administrator. The installer is checked by its
 	// SHA-256 (the console's certificate may not be trusted by Windows yet);
@@ -156,8 +158,17 @@ sudo apt update && sudo apt install libreds-agent`);
 		if (!created?.windows) return '';
 		const w = created.windows;
 		const pin = created.ca_sha256 && created.url.startsWith('https://') ? ` --ca-sha256 ${created.ca_sha256}` : '';
+		// The agent replaces this rule with the domain's once joined.
+		const nrpt = created.dns
+			? `if (-not (Get-DnsClientNrptRule | Where-Object { $_.Comment -eq 'LibreDS' })) {
+  Add-DnsClientNrptRule -Namespace ${psQuote(new URL(created.url).hostname)} -NameServers ${psQuote(created.dns)} -Comment 'LibreDS' | Out-Null
+  Clear-DnsClientCache
+}
+`
+			: '';
+		const dns = created.dns ? ` --dns ${created.dns}` : '';
 		return `$ErrorActionPreference = 'Stop'
-$msi = "$env:TEMP\\libreds-agent.msi"
+${nrpt}$msi = "$env:TEMP\\libreds-agent.msi"
 [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
 [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
 Invoke-WebRequest -UseBasicParsing -Uri ${psQuote(w.msi_url)} -OutFile $msi
@@ -167,7 +178,7 @@ $p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $msi + '"'), '/qn' -Wa
 if ($p.ExitCode -ne 0) { throw "msiexec : code $($p.ExitCode)" }
 $env:LIBREDS_AGENT_TOKEN = ${psQuote(created.value)}
 $ErrorActionPreference = 'Continue'
-& "$env:ProgramFiles\\LibreDS\\libreds-agent.exe" join --url ${psQuote(created.url)}${pin}
+& "$env:ProgramFiles\\LibreDS\\libreds-agent.exe" join --url ${psQuote(created.url)}${pin}${dns}
 $rc = $LASTEXITCODE
 Remove-Item Env:LIBREDS_AGENT_TOKEN
 if ($rc -ne 0) { throw "Jonction non terminée (code $rc) : corrigez la cause puis relancez la commande join" }

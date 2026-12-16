@@ -731,3 +731,6 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 
 // Directory opens the directory connector (for tests and tools).
 func (s *Service) Directory(ctx context.Context) (Directory, error) { return s.connect(ctx) }
+
+// Domain describes the domain and its active controllers, primary first.
+func (s *Service) Domain(ctx context.Context) (agentproto.Domain, error) { return s.domain(ctx) }

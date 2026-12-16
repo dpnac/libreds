@@ -34,11 +34,13 @@ Domain Admins (ajouté par Windows lors de la jonction) restent en place.
 
 Le script :
 
-1. télécharge l'installateur (`libreds-agent.msi`) depuis la console et vérifie son empreinte
+1. si le nom de la console est dans le domaine AD, ajoute une règle NRPT qui le fait résoudre par le
+   contrôleur principal (l'agent la remplace par celle du domaine une fois joint) ;
+2. télécharge l'installateur (`libreds-agent.msi`) depuis la console et vérifie son empreinte
    SHA-256, donnée par la console avec le jeton (le certificat de la console peut ne pas encore être
    reconnu par Windows : c'est l'empreinte qui fait foi) ;
-2. l'installe dans `C:\Program Files\LibreDS` avec le service **LibreDS Agent** (`libreds-agent`) ;
-3. lance `libreds-agent.exe join`, avec le jeton passé par une variable d'environnement (jamais sur la
+3. l'installe dans `C:\Program Files\LibreDS` avec le service **LibreDS Agent** (`libreds-agent`) ;
+4. lance `libreds-agent.exe join`, avec le jeton passé par une variable d'environnement (jamais sur la
    ligne de commande). L'agent :
    - inscrit l'ordinateur ; LibreDS crée son compte d'ordinateur avec un mot de passe à usage unique ;
    - confie les noms du domaine aux contrôleurs par une règle NRPT (comme le domaine de routage de

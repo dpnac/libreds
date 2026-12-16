@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/dpnac/libreds/internal/agentproto"
@@ -73,6 +74,9 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 	if s.caSHA256 != "" {
 		body["ca_sha256"] = s.caSHA256
 	}
+	if addr := s.consoleDNS(r.Context()); addr != "" {
+		body["dns"] = addr
+	}
 	if sum, _, err := s.agentMSI.sum(); err == nil {
 		body["windows"] = map[string]string{
 			"msi_url": strings.TrimSuffix(s.cfg.HTTP.PublicURL, "/") + apiPrefix + "/agent/windows.msi", "msi_sha256": sum,
@@ -80,6 +84,26 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 	}
 	writeJSON(w, http.StatusCreated, body)
 	return nil
+}
+
+// consoleDNS returns the primary controller's address when the console's
+// public name is in the AD domain: only the controllers resolve it, and a
+// computer uses them as DNS servers only once joined, so the join commands
+// pass it to the agent (--dns).
+func (s *Server) consoleDNS(ctx context.Context) string {
+	u, err := url.Parse(s.cfg.HTTP.PublicURL)
+	if err != nil {
+		return ""
+	}
+	d, err := s.devices.Domain(ctx)
+	if err != nil || d.Name == "" || len(d.Controllers) == 0 {
+		return ""
+	}
+	host, dom := strings.ToLower(strings.TrimSuffix(u.Hostname(), ".")), strings.ToLower(d.Name)
+	if host != dom && !strings.HasSuffix(host, "."+dom) {
+		return ""
+	}
+	return d.Controllers[0].Address
 }
 
 func (s *Server) deleteDeviceToken(w http.ResponseWriter, r *http.Request) error {

@@ -40,6 +40,9 @@ type State struct {
 	// controllers (unless join ran with --no-dns, --no-ntp).
 	ManageDNS bool `json:"manage_dns"`
 	ManageNTP bool `json:"manage_ntp"`
+	// ConsoleDNS resolves the console's name when the system cannot
+	// (join --dns: a controller, before the agent sends the domain to them).
+	ConsoleDNS string `json:"console_dns,omitempty"`
 	// Policy is the last policy received.
 	Policy agentproto.Policy `json:"policy"`
 	// JoinedAt is when the domain join succeeded (Windows: a restart
@@ -138,6 +141,13 @@ func (a *Agent) initClient() error {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
+	if a.state.ConsoleDNS != "" {
+		dial, err := dcproto.FallbackDial(a.state.ConsoleDNS)
+		if err != nil {
+			return err //nolint:wrapcheck // explicit.
+		}
+		tr.DialContext = dial
+	}
 	a.client = &http.Client{Transport: tr, Timeout: 60 * time.Second}
 	return nil
 }
@@ -196,6 +206,9 @@ type JoinOptions struct {
 	NoDNS bool
 	// NoNTP leaves time synchronisation alone.
 	NoNTP bool
+	// DNS is a DNS server (a controller's address) that resolves the
+	// console's name when the system does not yet.
+	DNS string
 }
 
 func (a *Agent) mkStateDir() error {
@@ -251,12 +264,19 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 	if err := a.mkStateDir(); err != nil {
 		return err
 	}
+	var dial dcproto.DialFunc
+	if o.DNS != "" {
+		var err error
+		if dial, err = dcproto.FallbackDial(o.DNS); err != nil {
+			return err //nolint:wrapcheck // explicit.
+		}
+	}
 	caFile := o.CAFile
 	if o.CASHA256 != "" {
 		if caFile != "" {
 			return errors.New("--ca-file et --ca-sha256 ne peuvent pas être combinés")
 		}
-		pemCA, err := dcproto.FetchCA(ctx, url, o.CASHA256)
+		pemCA, err := dcproto.FetchCAWith(ctx, url, o.CASHA256, dial)
 		if err != nil {
 			return err //nolint:wrapcheck // already explicit.
 		}
@@ -265,7 +285,7 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 			return err
 		}
 	}
-	a.state = State{URL: url, CAFile: caFile}
+	a.state = State{URL: url, CAFile: caFile, ConsoleDNS: o.DNS}
 	if err := a.initClient(); err != nil {
 		return err
 	}

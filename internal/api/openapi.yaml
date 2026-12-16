@@ -1131,6 +1131,12 @@ paths:
                   value: { type: string, description: "lds_enr_<id>_<secret>" }
                   url: { type: string, description: Public URL of the console }
                   ca_sha256: { type: string, description: SHA-256 of the internal CA (automatic TLS) }
+                  dns:
+                    type: string
+                    description: >-
+                      Primary controller's address, when the console's name is in the AD domain:
+                      the join commands pass it to the agent (--dns) to resolve the console before
+                      the computer uses the controllers as DNS servers.
                   windows:
                     type: object
                     description: Windows agent installer served by the console (absent when not installed)

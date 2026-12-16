@@ -42,9 +42,16 @@ func TestDevicesAPI(t *testing.T) {
 	// Windows installer: absent, then served with its SHA-256.
 	env.server.agentMSI = newAgentFile(t.TempDir(), "libreds-agent-windows-amd64.msi")
 	env.client().expectErr(404, "not_found", "GET", "/agent/windows.msi", nil)
-	if tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Sans MSI"}); tr["windows"] != nil {
+	if tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Sans MSI"}); tr["windows"] != nil || tr["dns"] != nil {
 		t.Fatalf("token = %v", tr)
 	}
+	// A console named in the AD domain: the commands get a controller as DNS server.
+	publicURL := env.server.cfg.HTTP.PublicURL
+	env.server.cfg.HTTP.PublicURL = "https://libreds." + strings.ToUpper(os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN"))
+	if tr := admin.must(201, "POST", "/devices/tokens", map[string]any{"name": "Console dans le domaine"}); tr["dns"] != os.Getenv("LIBREDS_TEST_SAMBA_ADDRESS") {
+		t.Fatalf("token = %v", tr)
+	}
+	env.server.cfg.HTTP.PublicURL = publicURL
 	msi := []byte("MSI fictif")
 	if err := os.WriteFile(env.server.agentMSI.path, msi, 0o644); err != nil {
 		t.Fatal(err)
