@@ -212,7 +212,7 @@ func TestCheck(t *testing.T) {
 		{"usage not allowed", imapOnly, CheckRequest{"c.martin", agentTok, "smtp", "203.0.113.10"}, false, ReasonUsageNotAllowed},
 		{"client may not check pop3", imapOnly, CheckRequest{"c.martin", phoneTok, "pop3", ""}, false, ReasonClientNotAllowed},
 		{"unknown usage", imapOnly, CheckRequest{"c.martin", phoneTok, "ftp", ""}, false, ReasonUnknownUsage},
-		{"wrong secret", imapOnly, CheckRequest{"c.martin", agentTok[:len(agentTok)-1] + "0", "imap", "203.0.113.10"}, false, ReasonInvalidCredentials},
+		{"wrong secret", imapOnly, CheckRequest{"c.martin", tamper(agentTok), "imap", "203.0.113.10"}, false, ReasonInvalidCredentials},
 		{"malformed app password", withDir, CheckRequest{"c.martin", "lds_app_garbage", "imap", ""}, false, ReasonInvalidCredentials},
 		{"directory password refused by default", imapOnly, CheckRequest{"c.martin", "Mot2Passe-Fictif-2026", "imap", ""}, false, ReasonDirectoryPassword},
 		{"directory password allowed", withDir, CheckRequest{"c.martin", "Mot2Passe-Fictif-2026", "imap", ""}, true, MethodDirectoryPassword},
@@ -281,4 +281,13 @@ func TestCheck(t *testing.T) {
 	if r, _ := s.Check(ctx, dir, imapOnly, CheckRequest{"c.martin", " " + phoneTok + " ", "imap", ""}); !r.OK {
 		t.Fatalf("app password with spaces: %+v", r)
 	}
+}
+
+// tamper changes the last character of a secret (never to the same one).
+func tamper(s string) string {
+	c := "0"
+	if strings.HasSuffix(s, c) {
+		c = "1"
+	}
+	return s[:len(s)-1] + c
 }

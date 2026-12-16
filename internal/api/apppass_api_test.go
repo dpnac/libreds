@@ -56,7 +56,7 @@ func TestAppPasswordsAPI(t *testing.T) {
 	// Without or with a wrong token: refused.
 	mailServer.expectErr(401, "unauthorized", "POST", "/auth/check", map[string]any{"username": login, "password": agentPw, "usage": "imap"})
 	if res := mailServer.do("POST", "/auth/check", map[string]any{"username": login, "password": agentPw, "usage": "imap"},
-		"Authorization", "Bearer "+token[:len(token)-1]+"x"); res.status != 401 {
+		"Authorization", "Bearer "+tamperLast(token)); res.status != 401 {
 		t.Fatalf("wrong token: %d", res.status)
 	}
 	// An admin session is not an auth client either.
@@ -179,4 +179,13 @@ func TestAppPasswordsAPI(t *testing.T) {
 		t.Fatalf("%d application passwords after reset with revocation", len(ps))
 	}
 	helpdesk.expectErr(403, "forbidden", "POST", "/auth-clients", map[string]any{"name": "Autre", "usages": []string{"imap"}})
+}
+
+// tamperLast changes the last character of a secret (never to the same one).
+func tamperLast(s string) string {
+	c := "x"
+	if strings.HasSuffix(s, c) {
+		c = "y"
+	}
+	return s[:len(s)-1] + c
 }
