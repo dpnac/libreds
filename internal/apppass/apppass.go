@@ -183,7 +183,12 @@ func isBase62(s string) bool {
 // LooksLikePassword reports whether v has the application password prefix
 // (a malformed one included): such a value is never checked against the
 // directory.
-func LooksLikePassword(v string) bool { return strings.HasPrefix(v, PasswordPrefix) }
+// The test ignores case and surrounding spaces: a mistyped application
+// password ("Lds_app_…" after a phone's auto-capitalisation) must still
+// never be sent to the directory as a directory password.
+func LooksLikePassword(v string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), PasswordPrefix)
+}
 
 // ------------------------------------------------------------ validation
 
@@ -392,6 +397,11 @@ func (s *Store) Revoke(ctx context.Context, userID, id string) error {
 func (s *Store) RevokeUser(ctx context.Context, user directory.User) (int, error) {
 	n := 0
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Same lock as Create: a creation running during a departure
+		// cannot survive it.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('app_passwords:' || $1))`, user.GUID); err != nil {
+			return fmt.Errorf("lock: %w", err)
+		}
 		rows, err := tx.Query(ctx, `DELETE FROM app_passwords WHERE user_id::text = $1 RETURNING `+passwordCols, strings.ToLower(user.GUID))
 		if err != nil {
 			return fmt.Errorf("revoke app passwords: %w", err)

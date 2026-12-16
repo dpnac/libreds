@@ -129,6 +129,9 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) error
 	var in struct {
 		Password           string `json:"password"`
 		MustChangePassword *bool  `json:"must_change_password"`
+		// After a compromise: application passwords created by whoever had
+		// the account would otherwise keep working.
+		RevokeAppPasswords bool `json:"revoke_app_passwords"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -137,6 +140,15 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) error
 	pw, err := s.dir.ResetPassword(r.Context(), r.PathValue("id"), in.Password, mustChange)
 	if err != nil {
 		return dirError(err)
+	}
+	if in.RevokeAppPasswords && s.apppass != nil {
+		u, err := s.dir.User(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return dirError(err)
+		}
+		if _, err := s.apppass.RevokeUser(r.Context(), u); err != nil {
+			return err
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"password": pw})
 	return nil

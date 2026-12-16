@@ -11,15 +11,23 @@ révocable à tout moment sans toucher au mot de passe de l'annuaire.
 - Un mot de passe d'application a toujours la forme `lds_app_<identifiant>_<secret>`
   (`lds_app_` + 8 + `_` + 24 caractères). LibreDS ne stocke que l'empreinte du secret, affiché une
   seule fois à la création.
-- Tout mot de passe qui commence par `lds_app_` est vérifié **uniquement** dans LibreDS : il n'est
-  jamais envoyé à Samba. Un mot de passe d'application faux, révoqué ou expiré ne compte donc pas
-  dans le verrouillage du compte AD.
+- Tout mot de passe qui commence par `lds_app_` (majuscules et espaces autour ignorés, pour une
+  saisie corrigée par un téléphone) est vérifié **uniquement** dans LibreDS : il n'est jamais envoyé
+  à Samba. Un mot de passe d'application faux, révoqué ou expiré ne compte donc pas dans le
+  verrouillage du compte AD.
 - Tout autre mot de passe est le mot de passe de l'annuaire : il n'est accepté que si le client
   d'authentification l'autorise (désactivé par défaut), et il est alors vérifié par Samba.
 - Le compte doit être actif et non expiré dans l'annuaire, et le mot de passe d'application doit
-  appartenir à l'utilisateur qui se connecte (identifiant, UPN ou adresse e-mail).
-- Les erreurs de mot de passe sont limitées par compte et par client d'authentification.
-- Le départ en un clic et la suppression d'un compte révoquent ses mots de passe d'application.
+  appartenir à l'utilisateur qui se connecte (identifiant, UPN, adresse e-mail ou alias).
+- Les erreurs sur le mot de passe de l'annuaire sont limitées par compte et adresse, et par adresse :
+  quelqu'un ailleurs ne peut ni bloquer une personne, ni bloquer tout le serveur. Les mots de passe
+  d'application ne sont pas limités (impossibles à deviner) : des tentatives au hasard ne bloquent
+  jamais une boîte.
+- Le départ en un clic et la suppression d'un compte révoquent ses mots de passe d'application ; la
+  réinitialisation du mot de passe propose de les révoquer aussi (après une compromission).
+- Un mot de passe d'application pour un compte d'administration (compte lié d'un administrateur de
+  la console, membre de Domain Admins, Administrators…) exige le droit `admins.write` : le helpdesk
+  ne peut pas en créer.
 
 ## Côté LibreDS
 
@@ -63,11 +71,25 @@ token_file = /etc/libreds/mail-auth.token
 # CA interne de LibreDS (/var/lib/libreds/tls/ca.crt de la console), si l'URL n'a pas de
 # certificat public
 ca_file = /etc/libreds/ca.crt
+# Nom des comptes pour Dovecot (ses boîtes) : mail (défaut), login ou upn
+username = mail
 # Délai maximal d'une vérification (défaut 5s)
 timeout = 5s
 ```
 
-Le jeton ne doit être lisible que par root et Dovecot ; `mail-auth` refuse un fichier lisible par tous :
+**Nom de connexion.** Une personne peut se connecter avec son identifiant, son UPN, son adresse ou un
+alias ; LibreDS vérifie le compte, puis Dovecot reçoit le nom choisi par `username` :
+
+- avec checkpassword (Dovecot 2.3), `mail-auth` renomme la connexion : une boîte n'est jamais ouverte
+  sous le nom d'un alias (qui pourrait être l'ancienne adresse d'un collègue) ;
+- avec PAM (Dovecot 2.4), qui ne peut pas renommer, seul ce nom est accepté (l'adresse e-mail avec
+  `username = mail`) : les autres sont refusés, avec la raison dans le journal.
+
+Gardez le `userdb` de Dovecot sur le même nom (`%{user}` / `%u`).
+
+Le jeton ne doit être lisible que par root et Dovecot. `mail-auth` refuse un jeton lisible par tous, et
+une configuration, un jeton ou une CA modifiables par d'autres utilisateurs (qui pourraient envoyer les
+mots de passe ailleurs) ; il ne suit pas les redirections HTTP :
 
 ```sh
 sudo install -m 640 -g dovecot /dev/null /etc/libreds/mail-auth.token
@@ -190,7 +212,7 @@ raison donnée par LibreDS est journalisée, par exemple
 `libreds mail-auth: refused user="c.martin" usage=imap reason=usage_not_allowed` : dans le journal de
 Dovecot avec checkpassword, dans le journal système avec PAM (`journalctl -t libreds-mail-auth`,
 `pam_exec` ne transmet pas la sortie du programme). La console journalise aussi chaque vérification.
-Un échec temporaire (« temp_fail » avec checkpassword) signale une console injoignable, un jeton révoqué
+Un échec temporaire (« temp_fail » avec checkpassword) signale trop d'erreurs récentes (`rate_limited`), une console injoignable, un jeton révoqué
 ou une configuration invalide, avec sa cause dans le même journal. Tous les mots de passe refusés sans
 aucune ligne `libreds-mail-auth` : le programme ne démarre pas, vérifiez `vsz_limit` (plus haut) et le
 chemin du programme dans les fichiers PAM.

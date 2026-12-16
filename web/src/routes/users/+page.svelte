@@ -182,7 +182,12 @@
 	const resetPassword = (u: DirUser) =>
 		window.confirm(`Générer un mot de passe temporaire pour ${u.login} ? Il devra le changer à la prochaine connexion.`) &&
 		act(async () => {
-			const r = await api<{ password: string }>('POST', `/users/${u.id}/password`, {});
+			// After a compromise, application passwords created by whoever had
+			// the account would keep working: offer to revoke them.
+			const n = selectedId === u.id ? appPasswords.length : 0;
+			const revoke = n > 0 && window.confirm(`Révoquer aussi ses ${n} mot${n > 1 ? 's' : ''} de passe d’application ? (conseillé si le compte a pu être utilisé par un tiers)`);
+			const r = await api<{ password: string }>('POST', `/users/${u.id}/password`, { revoke_app_passwords: revoke });
+			if (revoke) await loadAppPasswords(u.id);
 			secret = { title: 'Mot de passe temporaire', login: u.login, password: r.password };
 			copied = false;
 		});
@@ -673,7 +678,10 @@
 				{#if apSecret.mail}<dt>E-mail</dt><dd>{apSecret.mail}</dd>{/if}
 				<dt>Usages</dt><dd>{apSecret.usages.map(appUsageLabel).join(' · ')}</dd>
 			</dl>
-			<p style="margin: 0">À saisir comme mot de passe dans le client de messagerie ou l’agent, avec l’identifiant ou l’e-mail. Il ne sera plus affiché :</p>
+			<p style="margin: 0">
+				À saisir comme mot de passe dans le client de messagerie ou l’agent, avec le nom de connexion de la messagerie (en général l’adresse
+				e-mail). Il ne sera plus affiché :
+			</p>
 			<code class="otp apw-secret">{apSecret.password}</code>
 			<div class="row"><button type="button" class="btn" onclick={() => copy(apSecret!.password)}>{copied ? 'Copié' : 'Copier'}</button></div>
 		</div>

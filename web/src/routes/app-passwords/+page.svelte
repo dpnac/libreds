@@ -119,7 +119,7 @@
 		copied = what;
 	}
 	const confSnippet = $derived(
-		`# /etc/libreds/mail-auth.conf\nurl = ${typeof location === 'undefined' ? 'https://console' : location.origin}\ntoken_file = /etc/libreds/mail-auth.token`
+		`# /etc/libreds/mail-auth.conf\nurl = ${typeof location === 'undefined' ? 'https://console' : location.origin}\ntoken_file = /etc/libreds/mail-auth.token\n# nom des comptes pour Dovecot : mail, login ou upn\nusername = mail`
 	);
 </script>
 

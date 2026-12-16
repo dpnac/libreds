@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
+	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/rbac"
 )
 
 func appPassError(err error) error {
@@ -62,6 +66,11 @@ func (s *Server) createAppPassword(w http.ResponseWriter, r *http.Request) error
 	if u.Builtin {
 		return errorf(http.StatusConflict, "protected", "built-in directory object")
 	}
+	// A quiet, long-lived credential for an administrator: only someone who
+	// may manage administrators can create it (not the helpdesk).
+	if privilegedAccount(u) && !principalFrom(r.Context()).perms.Has(rbac.AdminsWrite) {
+		return errorf(http.StatusForbidden, "privilege_escalation", "privileged account")
+	}
 	p, secret, err := s.apppass.Create(r.Context(), u, in)
 	if err != nil {
 		return appPassError(err)
@@ -71,12 +80,10 @@ func (s *Server) createAppPassword(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
+// revokeAppPassword works without the directory: the password of an
+// account deleted outside LibreDS must still be revocable.
 func (s *Server) revokeAppPassword(w http.ResponseWriter, r *http.Request) error {
-	u, err := s.dir.User(r.Context(), r.PathValue("id"))
-	if err != nil {
-		return dirError(err)
-	}
-	if err := s.apppass.Revoke(r.Context(), u.GUID, r.PathValue("pid")); err != nil {
+	if err := s.apppass.Revoke(r.Context(), r.PathValue("id"), r.PathValue("pid")); err != nil {
 		return appPassError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -181,11 +188,17 @@ func (s *Server) checkCredentials(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	c := authClientFrom(r.Context())
-	user := strings.ToLower(strings.TrimSpace(req.Username))
-	// Wrong credentials are limited per account (guessing one password)
-	// and per client (spraying many accounts); successes are not counted.
-	userKey, clientKey := "check:"+c.ID+":"+user, "check:"+c.ID
-	if s.checkUserFail.blocked(userKey) || s.checkClientFail.blocked(clientKey) {
+	// Application passwords are never limited: their secret (143 bits)
+	// cannot be guessed, and limiting them would let anyone block every
+	// mail login with wrong attempts. Directory passwords are limited per
+	// account and address (guessing one password from one place) and per
+	// address (spraying many accounts), so that an attacker elsewhere
+	// cannot lock a person or the whole server out.
+	limited := !apppass.LooksLikePassword(req.Password)
+	ip := strings.TrimSpace(req.RemoteIP)
+	userKey := "check:" + c.ID + ":" + ip + ":" + strings.ToLower(strings.TrimSpace(req.Username))
+	addrKey := "check:" + c.ID + ":" + ip
+	if limited && (s.checkUserFail.blocked(userKey) || s.checkAddrFail.blocked(addrKey)) {
 		s.logCheck(c, req, apppass.CheckResult{Reason: "rate_limited"})
 		writeJSON(w, http.StatusOK, apppass.CheckResult{Reason: "rate_limited"})
 		return nil
@@ -196,9 +209,9 @@ func (s *Server) checkCredentials(w http.ResponseWriter, r *http.Request) error 
 	}
 	// Only wrong credentials count: a policy refusal (usage, network,
 	// expiry) comes with a valid secret and is not a guess.
-	if !res.OK && res.Reason == apppass.ReasonInvalidCredentials {
+	if limited && !res.OK && res.Reason == apppass.ReasonInvalidCredentials {
 		s.checkUserFail.allow(userKey)
-		s.checkClientFail.allow(clientKey)
+		s.checkAddrFail.allow(addrKey)
 	}
 	s.logCheck(c, req, res)
 	writeJSON(w, http.StatusOK, res)
@@ -216,4 +229,26 @@ func (s *Server) logCheck(c apppass.Client, req apppass.CheckRequest, res apppas
 		attrs = append(attrs, "reason", res.Reason)
 	}
 	s.log.Info("credential check", attrs...)
+}
+
+// privilegedGroups are the AD groups whose members administer the domain
+// or its controllers (first RDN of the group DN).
+var privilegedGroups = []string{
+	"domain admins", "enterprise admins", "schema admins", "administrators", "account operators",
+	"backup operators", "server operators", "print operators", "group policy creator owners", "dnsadmins",
+}
+
+// privilegedAccount tells whether u is a console administrator's linked
+// account or a direct member of an administration group.
+func privilegedAccount(u directory.User) bool {
+	if u.Description == dirsvc.LinkedAdminDescription {
+		return true
+	}
+	for _, dn := range u.MemberOf {
+		first, _, _ := strings.Cut(dn, ",")
+		if name, ok := strings.CutPrefix(strings.ToLower(first), "cn="); ok && slices.Contains(privilegedGroups, name) {
+			return true
+		}
+	}
+	return false
 }

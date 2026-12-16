@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -59,10 +60,17 @@ type mailAuthConfig struct {
 	TokenFile string        // file holding the auth client token
 	CAFile    string        // internal CA to trust (optional)
 	Timeout   time.Duration // per check
+	// Username is the name the mail server knows the account by (its
+	// mailboxes): mail (default), login or upn. People may sign in with
+	// any of the three; see canonicalUser.
+	Username string
 }
 
 func loadMailAuthConfig(path string) (mailAuthConfig, error) {
-	cfg := mailAuthConfig{Timeout: 5 * time.Second}
+	cfg := mailAuthConfig{Timeout: 5 * time.Second, Username: "mail"}
+	if err := checkPrivate(path, false); err != nil {
+		return cfg, err
+	}
 	f, err := os.Open(path) //nolint:gosec // path chosen by the administrator.
 	if err != nil {
 		return cfg, fmt.Errorf("configuration: %w", err)
@@ -86,6 +94,11 @@ func loadMailAuthConfig(path string) (mailAuthConfig, error) {
 			cfg.TokenFile = value
 		case "ca_file":
 			cfg.CAFile = value
+		case "username":
+			if value != "mail" && value != "login" && value != "upn" {
+				return cfg, fmt.Errorf("%s:%d: username: mail, login or upn expected", path, n)
+			}
+			cfg.Username = value
 		case "timeout":
 			d, err := time.ParseDuration(value)
 			if err != nil || d <= 0 || d > time.Minute {
@@ -106,6 +119,11 @@ func loadMailAuthConfig(path string) (mailAuthConfig, error) {
 	if cfg.TokenFile == "" {
 		return cfg, fmt.Errorf("%s: token_file is required", path)
 	}
+	if cfg.CAFile != "" {
+		if err := checkPrivate(cfg.CAFile, false); err != nil {
+			return cfg, err
+		}
+	}
 	return cfg, nil
 }
 
@@ -116,12 +134,8 @@ func isLoopbackHost(h string) bool {
 // readToken reads the auth client token, refusing a file other users can
 // read.
 func readToken(path string) (string, error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return "", fmt.Errorf("token: %w", err)
-	}
-	if st.Mode().Perm()&0o007 != 0 {
-		return "", fmt.Errorf("%s: readable by other users (chmod 640)", path)
+	if err := checkPrivate(path, true); err != nil {
+		return "", err
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // path chosen by the administrator.
 	if err != nil {
@@ -132,6 +146,26 @@ func readToken(path string) (string, error) {
 		return "", fmt.Errorf("%s: auth client token (lds_svc_…) expected", path)
 	}
 	return token, nil
+}
+
+// checkPrivate refuses a file that other users could change (whoever
+// edits the configuration chooses where every password is sent) and, for
+// a secret, read.
+func checkPrivate(path string, secret bool) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("configuration: %w", err)
+	}
+	perm := st.Mode().Perm()
+	switch {
+	case !st.Mode().IsRegular():
+		return fmt.Errorf("%s: regular file expected", path)
+	case perm&0o022 != 0:
+		return fmt.Errorf("%s: writable by other users (chmod go-w)", path)
+	case secret && perm&0o007 != 0:
+		return fmt.Errorf("%s: readable by other users (chmod 640)", path)
+	}
+	return nil
 }
 
 // mailUsage maps a Dovecot or PAM service name to a LibreDS usage.
@@ -158,6 +192,27 @@ type mailCheckResult struct {
 	OK     bool   `json:"ok"`
 	Method string `json:"method"`
 	Reason string `json:"reason"`
+	User   *struct {
+		Login string `json:"login"`
+		UPN   string `json:"upn"`
+		Mail  string `json:"mail"`
+	} `json:"user"`
+}
+
+// canonicalUser is the name of the account for the mail server: a person
+// may sign in with an alias (another address, the login), but the mailbox
+// opened must be the account's own, never the one the alias names.
+func canonicalUser(cfg mailAuthConfig, res mailCheckResult) string {
+	if res.User == nil {
+		return ""
+	}
+	switch cfg.Username {
+	case "login":
+		return res.User.Login
+	case "upn":
+		return res.User.UPN
+	}
+	return res.User.Mail
 }
 
 // errTemporary marks a failure that is not a refusal (network, server,
@@ -182,7 +237,12 @@ func newMailAuthClient(cfg mailAuthConfig) (*http.Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = tlsCfg
-	return &http.Client{Transport: tr, Timeout: cfg.Timeout}, nil
+	return &http.Client{
+		Transport: tr,
+		Timeout:   cfg.Timeout,
+		// A redirection would send the password somewhere else.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
 }
 
 // checkMail asks the console. A refusal is a result with OK false; an
@@ -324,12 +384,27 @@ func runMailAuth(ctx context.Context, args []string, getenv func(string) string,
 	if !res.OK {
 		// The reason helps the administrator; never the password.
 		fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q usage=%s reason=%s\n", in.check.Username, in.check.Usage, res.Reason)
+		if res.Reason == "rate_limited" {
+			// Not a wrong password: the client should try again later.
+			return exitTemporary, nil, ""
+		}
+		return exitDenied, nil, ""
+	}
+	user := canonicalUser(cfg, res)
+	if user == "" {
+		fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q: the account has no %s (configuration: username)\n", in.check.Username, cfg.Username)
 		return exitDenied, nil, ""
 	}
 	if in.pam {
-		return 0, nil, in.check.Username
+		// PAM cannot rename the user: only the name the mail server knows
+		// the account by is accepted.
+		if !strings.EqualFold(user, strings.TrimSpace(in.check.Username)) {
+			fmt.Fprintf(stderr, "libreds mail-auth: refused user=%q: sign in as %q (configuration: username = %s)\n", in.check.Username, user, cfg.Username)
+			return exitDenied, nil, ""
+		}
+		return 0, nil, user
 	}
-	return 0, in.replyCmd, in.check.Username
+	return 0, in.replyCmd, user
 }
 
 // mailAuthMain is the mail-auth command: it never returns on a
@@ -364,7 +439,10 @@ func mailAuthMain(ctx context.Context, args []string) {
 		fmt.Fprintln(os.Stderr, "libreds mail-auth: reply program:", err)
 		os.Exit(exitTemporary)
 	}
-	env := append(os.Environ(), "USER="+user)
+	// USER is the account's name for Dovecot (replacing any USER already
+	// set: the reply program reads the first one).
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "USER=") })
+	env = append(env, "USER="+user)
 	if err := syscall.Exec(prog, reply, env); err != nil { //nolint:gosec // program given by Dovecot.
 		fmt.Fprintln(os.Stderr, "libreds mail-auth: exec reply program:", err)
 		os.Exit(exitTemporary)

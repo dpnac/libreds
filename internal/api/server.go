@@ -83,10 +83,11 @@ type Server struct {
 	origins  map[string]bool
 	authRate *limiter
 	apppass  *apppass.Store
-	// Failed credential checks, per account and per auth client.
-	checkUserFail   *limiter
-	checkClientFail *limiter
-	console         *console
+	// Failed directory-password checks, per account and address, and per
+	// address (auth clients give the address of the person signing in).
+	checkUserFail *limiter
+	checkAddrFail *limiter
+	console       *console
 	// relay forwards the API to the primary (replica mode).
 	relay atomic.Pointer[http.Handler]
 	// relays: replicas whose console relays the API here.
@@ -102,8 +103,8 @@ func New(o Options) (*Server, error) {
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
 
-		checkUserFail:   newLimiter(6, 5),
-		checkClientFail: newLimiter(120, 60),
+		checkUserFail: newLimiter(6, 5),
+		checkAddrFail: newLimiter(120, 60),
 	}
 	for _, p := range o.Config.HTTP.TrustedProxies {
 		pfx, err := parsePrefix(p)
