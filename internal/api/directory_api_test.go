@@ -56,6 +56,7 @@ func (e *testEnv) useTestDirectory() {
 			}, nil
 		})
 	e.server.devices.Box = box
+	e.server.devices.SSH = e.server.ssh
 	// Leftovers of an interrupted run.
 	cleanup := func() {
 		us, _ := d.Users(ctx)

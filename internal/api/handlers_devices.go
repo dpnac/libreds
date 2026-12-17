@@ -313,6 +313,6 @@ func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) error {
 		return deviceError(err)
 	}
 	writeJSON(w, http.StatusOK, agentproto.SyncResponse{Policy: res.Policy, Interval: agentproto.SyncInterval,
-		LAPS: res.LAPS, LAPSAck: res.LAPSAck})
+		LAPS: res.LAPS, LAPSAck: res.LAPSAck, SSHHostCertificate: res.SSHHostCertificate})
 	return nil
 }

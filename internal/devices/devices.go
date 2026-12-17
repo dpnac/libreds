@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/sshca"
 )
 
 // Directory is what the service needs from the directory connector.
@@ -107,6 +108,18 @@ type Service struct {
 	IntegratedAuthHosts func(ctx context.Context) ([]string, error)
 	// Box seals the local administrator passwords (LAPS). Set before use.
 	Box *secretbox.Box
+	// SSH is the SSH certificate authority; nil: none.
+	SSH SSHAuthority
+}
+
+// SSHAuthority is what the devices need of the SSH certificate authority.
+type SSHAuthority interface {
+	// UserCAKeys returns the keys sshd trusts for user certificates, nil
+	// when the authority is off.
+	UserCAKeys(ctx context.Context) ([]string, error)
+	// HostCertificate returns a new host certificate when current is not
+	// good any more, "" otherwise.
+	HostCertificate(ctx context.Context, deviceID, deviceName string, names []string, hostKey, current string) (string, error)
 }
 
 // New returns a Service.
@@ -574,9 +587,10 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Device, error
 
 // SyncResult is the answer to an agent's sync.
 type SyncResult struct {
-	Policy  agentproto.Policy
-	LAPS    *agentproto.LAPSRequest
-	LAPSAck string
+	Policy             agentproto.Policy
+	LAPS               *agentproto.LAPSRequest
+	LAPSAck            string
+	SSHHostCertificate string
 }
 
 // Sync records what a device reports and returns its policy.
@@ -608,6 +622,21 @@ applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 W
 	res := SyncResult{Policy: in.policy(d.ID)}
 	if res.LAPS, res.LAPSAck, err = s.syncLAPS(ctx, lapsSubject{deviceLAPS, d.ID, d.Name}, in.settings.lapsEnabled(facts) && lapsSupported(facts), req.LAPS, in.settings); err != nil {
 		return SyncResult{}, err
+	}
+	if h := req.SSHHost; h != nil && h.PublicKey != "" && res.Policy.SSH != nil && s.SSH != nil {
+		names := []string{d.Name}
+		if d.DNSHostName != "" {
+			names = append(names, d.DNSHostName)
+		}
+		cert, err := s.SSH.HostCertificate(ctx, d.ID, d.Name, names, h.PublicKey, h.Certificate)
+		switch {
+		case errors.Is(err, sshca.ErrBadKey):
+			// A host key the authority does not sign (DSA): no certificate.
+		case err != nil:
+			return SyncResult{}, fmt.Errorf("SSH host certificate: %w", err)
+		default:
+			res.SSHHostCertificate = cert
+		}
 	}
 	return res, nil
 }
@@ -713,6 +742,7 @@ type ruleRow struct {
 }
 
 type policyInputs struct {
+	ssh      []string // user CA keys
 	cas      []string
 	auth     []string
 	domain   agentproto.Domain
@@ -735,6 +765,11 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 	if s.IntegratedAuthHosts != nil {
 		if in.auth, err = s.IntegratedAuthHosts(ctx); err != nil {
 			return in, fmt.Errorf("integrated authentication hosts: %w", err)
+		}
+	}
+	if s.SSH != nil {
+		if in.ssh, err = s.SSH.UserCAKeys(ctx); err != nil {
+			return in, fmt.Errorf("SSH authority: %w", err)
 		}
 	}
 	if in.settings, err = readSettings(ctx, q); err != nil {
@@ -816,6 +851,9 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 	}
 	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas,
 		IntegratedAuthHosts: in.auth}
+	if len(in.ssh) > 0 {
+		p.SSH = &agentproto.SSHPolicy{UserCAKeys: in.ssh}
+	}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)
 	p.Revision = hex.EncodeToString(sum[:8])

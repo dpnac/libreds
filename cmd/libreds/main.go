@@ -39,6 +39,7 @@ import (
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/selftls"
+	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
@@ -218,6 +219,8 @@ func runServe(ctx context.Context, args []string) error {
 	}, dcSvc.AgentDomain)
 	// Local administrator passwords (LAPS) are sealed with the master key.
 	devSvc.Box = box
+	sshSvc := sshca.New(e.pool, box)
+	devSvc.SSH = sshSvc
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 
 	// Single sign-on: Hydra runs on the primary only, next to the console.
@@ -345,7 +348,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 	})
 	if err != nil {
 		return err

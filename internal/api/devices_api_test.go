@@ -178,6 +178,7 @@ func TestDevicesAPI(t *testing.T) {
 	}
 
 	testLAPS(t, env, admin, agent, devID, facts)
+	testSSHHost(t, env, admin, agent, devID, facts)
 
 	// Removal: the computer account goes, the secret stops working, rules
 	// forget the device.

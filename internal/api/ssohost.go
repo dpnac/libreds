@@ -98,13 +98,15 @@ func ssoAllowed(r *http.Request, admin *http.ServeMux) bool {
 		return true
 	case underPath(p, apiPrefix+"/branding") && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		return true
+	case p == apiPrefix+"/ssh/ca", underPath(p, apiPrefix+"/ssh/device"):
+		return true
 	case strings.HasPrefix(p, "/api/"):
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			return false
 		}
 		_, pattern := admin.Handler(r)
 		return pattern != ""
-	case underPath(p, "/connexion"), p == "/compte", p == "/compte/",
+	case underPath(p, "/connexion"), underPath(p, "/compte"),
 		strings.HasPrefix(p, "/_app/"), p == "/favicon.svg":
 		return true
 	}

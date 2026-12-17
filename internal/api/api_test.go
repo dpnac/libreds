@@ -27,6 +27,7 @@ import (
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
 )
@@ -80,6 +81,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	ep := endpoints.New(pool, box, queue, log)
 	devSvc := devices.New(pool, func(ctx context.Context) (devices.Directory, error) { return dcSvc.Directory(ctx) }, dcSvc.AgentDomain)
 	devSvc.Box = box
+	sshSvc := sshca.New(pool, box)
+	devSvc.SSH = sshSvc
 	aps := apppass.New(pool)
 	dir := dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount)
 	dir.SetRevoker(aps)
@@ -88,6 +91,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
 		Devices: devSvc,
+		SSH:     sshSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

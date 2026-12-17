@@ -47,6 +47,11 @@ tags:
       Application passwords (lds_app_…): secondary, revocable passwords for applications that cannot
       do MFA or SSO (IMAP/SMTP clients, scanners, agents). They are kept in LibreDS only and checked
       for mail servers through POST /auth/check by registered auth clients (lds_svc_… tokens).
+  - name: ssh
+    description: >
+      Built-in SSH certificate authority: short user certificates (Mon espace
+      or libreds-cli ssh login) and host certificates for the servers joined by
+      libreds-agent. Keys and passwords keep working beside them.
   - name: devices
     description: >
       Linux servers joined to the domain by libreds-agent, and the
@@ -1590,6 +1595,12 @@ paths:
                     account: { type: string }
                     password: { type: string, description: The new password; empty when error says why it was not changed }
                     set_at: { type: string, format: date-time }
+                ssh_host:
+                  type: object
+                  description: The server's SSH host key and its current certificate, sent while the policy has ssh
+                  properties:
+                    public_key: { type: string }
+                    certificate: { type: string }
                     error: { type: string }
       responses:
         "200":
@@ -1607,6 +1618,7 @@ paths:
                     properties:
                       nonce: { type: string }
                   laps_ack: { type: string, description: Nonce of the stored report; the agent forgets that password }
+                  ssh_host_certificate: { type: string, description: Host certificate to install, when the current one must change }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -3083,6 +3095,119 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /ssh/settings:
+    get:
+      tags: [ssh]
+      operationId: getSSHSettings
+      summary: Settings and public keys of the SSH certificate authority
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [ssh]
+      operationId: updateSSHSettings
+      summary: Enable the SSH certificate authority or change the certificate lifetime
+      description: The CA keys are created the first time it is enabled and kept afterwards.
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                user_validity_hours: { type: integer, minimum: 1, maximum: 24 }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHSettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /ssh/ca:
+    get:
+      tags: [ssh]
+      operationId: getSSHCA
+      summary: Public keys of the SSH authorities (public)
+      security: []
+      responses:
+        "200":
+          description: CA keys and the known_hosts line for the domain's servers
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHCA" }
+        "409": { $ref: "#/components/responses/Error" }
+  /ssh/device:
+    post:
+      tags: [ssh]
+      operationId: startSSHDevice
+      summary: Start a libreds-cli sign-in (public, rate limited)
+      description: >
+        The command sends its public key and shows user_code; the user approves it in Mon espace
+        (/compte/ssh?code=…), then the command polls /ssh/device/token with device_code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [public_key]
+              properties:
+                public_key: { type: string, description: OpenSSH public key (authorized_keys format) }
+                client_name: { type: string, description: Computer name shown on the approval page }
+      responses:
+        "200":
+          description: Codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_code: { type: string, description: Secret for polling (lds_ssh_…) }
+                  user_code: { type: string, example: BCDF-GHJK }
+                  expires_in: { type: integer }
+                  interval: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /ssh/device/token:
+    post:
+      tags: [ssh]
+      operationId: pollSSHDevice
+      summary: Get the certificate of an approved sign-in (given once)
+      description: >
+        400 authorization_pending while waiting, access_denied when refused,
+        expired_token when the code is unknown, expired or already used.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_code]
+              properties:
+                device_code: { type: string }
+      responses:
+        "200":
+          description: Certificate
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHUserCertificate" }
+        "400": { $ref: "#/components/responses/Error" }
   /branding:
     get:
       tags: [branding]
@@ -3544,6 +3669,109 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /account/ssh:
+    get:
+      tags: [account]
+      operationId: getAccountSSH
+      summary: SSH access of the user (authority keys and principals)
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  ca: { $ref: "#/components/schemas/SSHCA" }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/ssh/certificate:
+    post:
+      tags: [account]
+      operationId: createAccountSSHCertificate
+      summary: Sign one of the user's public keys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [public_key]
+              properties:
+                public_key: { type: string }
+      responses:
+        "201":
+          description: Certificate (save it as <key>-cert.pub)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHUserCertificate" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /account/ssh/device/{code}:
+    get:
+      tags: [account]
+      operationId: getAccountSSHDevice
+      summary: A pending libreds-cli sign-in, before approval
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHDeviceRequest" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /account/ssh/device/{code}/approve:
+    post:
+      tags: [account]
+      operationId: approveAccountSSHDevice
+      summary: Approve a libreds-cli sign-in (signs its key for the user)
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Approved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  principals: { type: array, items: { type: string } }
+                  valid_before: { type: string, format: date-time }
+                  fingerprint: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /account/ssh/device/{code}/deny:
+    post:
+      tags: [account]
+      operationId: denyAccountSSHDevice
+      summary: Refuse a libreds-cli sign-in
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Refused }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /account/app-passwords:
     get:
       tags: [account]
@@ -3941,6 +4169,42 @@ components:
         used: { type: integer }
         created_at: { type: string, format: date-time }
         created_by: { type: string }
+    SSHSettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        user_validity_hours: { type: integer, minimum: 1, maximum: 24 }
+        user_ca: { type: string, description: Public key of the user CA (servers trust it) }
+        host_ca: { type: string, description: Public key of the host CA (clients trust it) }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    SSHCA:
+      type: object
+      properties:
+        user_ca: { type: string }
+        host_ca: { type: string }
+        known_hosts: { type: string, description: "@cert-authority line for ~/.ssh/known_hosts" }
+        domain: { type: string }
+        user_validity_hours: { type: integer }
+        principals: { type: array, items: { type: string }, description: Names the user's certificates hold (Mon espace only) }
+    SSHUserCertificate:
+      type: object
+      properties:
+        certificate: { type: string, description: "OpenSSH certificate (…-cert.pub)" }
+        principals: { type: array, items: { type: string } }
+        valid_before: { type: string, format: date-time }
+        serial: { type: string }
+        fingerprint: { type: string, description: Fingerprint of the certified key }
+    SSHDeviceRequest:
+      type: object
+      properties:
+        user_code: { type: string }
+        client_name: { type: string }
+        client_ip: { type: string }
+        key_type: { type: string }
+        fingerprint: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     DeviceSettings:
       type: object
       properties:
@@ -3995,6 +4259,11 @@ components:
             properties:
               group: { type: string }
               no_password: { type: boolean }
+        ssh:
+          type: object
+          description: SSH certificate authority (Linux servers); absent when disabled
+          properties:
+            user_ca_keys: { type: array, items: { type: string }, description: CA keys sshd trusts for user certificates }
         trusted_cas:
           type: array
           description: >-

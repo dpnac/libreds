@@ -66,6 +66,10 @@ func TestSSOHost(t *testing.T) {
 	br.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
 	br.must(200, "GET", "/branding", nil)
 	br.expectErr(404, "not_found", "PUT", "/branding", map[string]any{"display_name": "x"})
+	// The SSH authority's public routes (libreds-cli), not its settings.
+	br.expectErr(409, "ssh_disabled", "GET", "/ssh/ca", nil)
+	br.expectErr(400, "expired_token", "POST", "/ssh/device/token", map[string]string{"device_code": "lds_ssh_x"})
+	br.expectErr(404, "not_found", "GET", "/ssh/settings", nil)
 	// Not the administration API, nor its sign-in or the setup.
 	br.expectErr(404, "not_found", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 	br.expectErr(404, "not_found", "GET", "/setup", nil)
@@ -80,7 +84,7 @@ func TestSSOHost(t *testing.T) {
 	bot.expectErr(404, "not_found", "POST", "/auth/check", map[string]string{"username": "x", "password": "y"})
 	// Pages: sign-in, Mon espace and their assets; the root goes to Mon espace.
 	for path, want := range map[string]int{
-		"/connexion": 200, "/connexion/consentement": 200, "/compte": 200, "/favicon.svg": 200,
+		"/connexion": 200, "/connexion/consentement": 200, "/compte": 200, "/compte/ssh": 200, "/favicon.svg": 200,
 		"/users": 404, "/sso": 404, "/api/openapi.yaml": 404, "/setup": 404,
 	} {
 		if st, _ := br.get(path); st != want {

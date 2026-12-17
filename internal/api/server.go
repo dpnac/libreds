@@ -34,6 +34,7 @@ import (
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
+	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
@@ -70,6 +71,8 @@ type Options struct {
 	AppPasswords *apppass.Store
 	// Devices manages the servers joined by libreds-agent and their rules.
 	Devices *devices.Service
+	// SSH is the SSH certificate authority.
+	SSH *sshca.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
 	// AgentDir holds the agent installers the console serves
@@ -105,6 +108,7 @@ type Server struct {
 	authRate *limiter
 	apppass  *apppass.Store
 	devices  *devices.Service
+	ssh      *sshca.Service
 	agentMSI *agentFile
 	sso      *sso.Service
 	ssoProxy http.Handler
@@ -130,6 +134,7 @@ func New(o Options) (*Server, error) {
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
 		devices:  o.Devices,
+		ssh:      o.SSH,
 		agentMSI: newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		sso:      o.SSO,
 		ssoProxy: o.SSOProxy,
@@ -351,6 +356,12 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/users/{id}/sso/mfa", access: full, perm: rbac.UsersMFA, handler: s.resetUserMFA},
 
 		// Look of the sign-in pages, Mon espace and the console.
+		{method: "GET", path: "/ssh/settings", access: full, perm: rbac.DevicesRead, handler: s.sshSettings},
+		{method: "PUT", path: "/ssh/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateSSHSettings},
+		{method: "GET", path: "/ssh/ca", access: public, handler: s.publicSSHCA},
+		{method: "POST", path: "/ssh/device", access: public, limited: true, handler: s.sshDeviceStart},
+		{method: "POST", path: "/ssh/device/token", access: public, handler: s.sshDeviceToken},
+
 		{method: "GET", path: "/branding", access: public, handler: s.getBranding},
 		{method: "GET", path: "/branding/logo", access: public, handler: s.brandingImage(branding.ImageLogo)},
 		{method: "GET", path: "/branding/background", access: public, handler: s.brandingImage(branding.ImageBackground)},
@@ -378,6 +389,11 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/account/sessions/{id}", access: user, userStages: userFull, handler: s.accountRevokeSession},
 		{method: "POST", path: "/account/sessions/revoke-others", access: user, userStages: userFull, handler: s.accountRevokeOthers},
 		{method: "POST", path: "/account/recovery-codes", access: user, userStages: userFull, handler: s.accountRecoveryCodes},
+		{method: "GET", path: "/account/ssh", access: user, userStages: userFull, handler: s.accountSSH},
+		{method: "POST", path: "/account/ssh/certificate", access: user, userStages: userFull, limited: true, handler: s.accountSSHCertificate},
+		{method: "GET", path: "/account/ssh/device/{code}", access: user, userStages: userFull, limited: true, handler: s.accountSSHDevice},
+		{method: "POST", path: "/account/ssh/device/{code}/approve", access: user, userStages: userFull, limited: true, handler: s.accountSSHDeviceApprove},
+		{method: "POST", path: "/account/ssh/device/{code}/deny", access: user, userStages: userFull, limited: true, handler: s.accountSSHDeviceDeny},
 		{method: "GET", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountAppPasswords},
 		{method: "POST", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountCreateAppPassword},
 		{method: "DELETE", path: "/account/app-passwords/{id}", access: user, userStages: userFull, handler: s.accountRevokeAppPassword},

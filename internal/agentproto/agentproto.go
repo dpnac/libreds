@@ -88,6 +88,22 @@ type Policy struct {
 	// Chrome and Chromium allow lists. The agent removes the names it
 	// added once they leave the list.
 	IntegratedAuthHosts []string `json:"integrated_auth_hosts,omitempty"`
+	// SSH is set when the console's SSH certificate authority is enabled
+	// (Linux agents 0.6.0 and later).
+	SSH *SSHPolicy `json:"ssh,omitempty"`
+}
+
+// SSHPolicy configures sshd for the SSH certificate authority.
+type SSHPolicy struct {
+	// UserCAKeys sign the user certificates sshd accepts
+	// (TrustedUserCAKeys), for directory accounts only.
+	UserCAKeys []string `json:"user_ca_keys"`
+}
+
+// SSHHost reports the server's SSH host key and the certificate it has.
+type SSHHost struct {
+	PublicKey   string `json:"public_key"`            // authorized_keys format
+	Certificate string `json:"certificate,omitempty"` // current host certificate, if any
 }
 
 // EnrollResponse gives what the agent needs to join the domain.
@@ -113,6 +129,9 @@ type SyncRequest struct {
 	// LAPS reports a change of the local administrator password, sent
 	// until the console acknowledges it (SyncResponse.LAPSAck).
 	LAPS *LAPSReport `json:"laps,omitempty"`
+	// SSHHost is sent while the policy has SSH: the console answers with a
+	// host certificate when a new one is needed.
+	SSHHost *SSHHost `json:"ssh_host,omitempty"`
 }
 
 // SyncResponse carries the current policy.
@@ -125,6 +144,9 @@ type SyncResponse struct {
 	// LAPSAck is the nonce of the report the console stored: the agent
 	// forgets that password.
 	LAPSAck string `json:"laps_ack,omitempty"`
+	// SSHHostCertificate is a new host certificate (authorized_keys
+	// format) for SSHHost.PublicKey; empty when the current one is good.
+	SSHHostCertificate string `json:"ssh_host_certificate,omitempty"`
 }
 
 // LAPSRequest asks the agent to give the local administrator account
