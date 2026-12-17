@@ -17,6 +17,9 @@ et la vérifie (`freeradius -XC`) avant de l'appliquer.
 | MS-CHAP / MS-CHAPv2 | VPN | Samba (`ntlm_auth`) |
 | EAP-TLS | certificats machines | prévu dans une prochaine version |
 
+En 802.1X, MSCHAPv2 n'est accepté qu'**à l'intérieur du tunnel PEAP** (0.7.2) : un appareil qui le propose
+directement est refusé.
+
 Le mot de passe n'est jamais stocké par LibreDS ni par FreeRADIUS : le contrôleur le vérifie auprès de
 Samba. Un compte désactivé, expiré, verrouillé ou dont le mot de passe a expiré est refusé.
 

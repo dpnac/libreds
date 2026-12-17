@@ -1,6 +1,6 @@
 module github.com/dpnac/libreds
 
-go 1.26.0
+go 1.26.12
 
 // Samba's auto-generated LDAPS certificates use a random serial number that
 // is negative about half of the time; Go rejects those unless asked not to.

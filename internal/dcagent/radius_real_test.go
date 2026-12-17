@@ -165,9 +165,14 @@ func TestRADIUSReal(t *testing.T) {
 
 	// PEAP-MSCHAPv2 checking the self-signed certificate (the password as
 	// its NT hash: wpa_supplicant has no escapes and reads it as Latin-1).
+	eapol := func(conf string) string {
+		cfg := filepath.Join(root, "eapol.conf")
+		must(t, os.WriteFile(cfg, []byte(conf), 0o600))
+		out, _ := exec.CommandContext(ctx, "eapol_test", "-c", cfg, "-a", "127.0.0.1", "-p", "18812", "-s", secret, "-N", "31:s:02-00-00-00-00-0b").CombinedOutput()
+		return string(out)
+	}
 	eap := func(user, pw string) string {
-		cfg := filepath.Join(root, "peap.conf")
-		must(t, os.WriteFile(cfg, []byte(fmt.Sprintf(`network={
+		return eapol(fmt.Sprintf(`network={
 	ssid="test"
 	key_mgmt=WPA-EAP
 	eap=PEAP
@@ -178,9 +183,7 @@ func TestRADIUSReal(t *testing.T) {
 	domain_suffix_match="radius.entreprise.lan"
 	phase2="auth=MSCHAPV2"
 }
-`, user, ntHash(pw), filepath.Join(dir, "libreds", "ca.pem"))), 0o600))
-		out, _ := exec.CommandContext(ctx, "eapol_test", "-c", cfg, "-a", "127.0.0.1", "-p", "18812", "-s", secret, "-N", "31:s:02-00-00-00-00-0b").CombinedOutput()
-		return string(out)
+`, user, ntHash(pw), filepath.Join(dir, "libreds", "ca.pem")))
 	}
 	if out := eap(login, password); !strings.Contains(out, "SUCCESS") || !strings.Contains(out, "Attribute 81 (Tunnel-Private-Group-Id)") {
 		t.Fatalf("PEAP:\n%s\n%s", lastLines(out, 40), dump())
@@ -191,6 +194,25 @@ func TestRADIUSReal(t *testing.T) {
 	// Right password, no rule: refused inside the tunnel.
 	if out := eap(admin, os.Getenv("LIBREDS_TEST_SAMBA_PASSWORD")); strings.Contains(out, "\nSUCCESS") || !strings.Contains(out, "Access-Reject") {
 		t.Fatalf("PEAP without a rule:\n%s\n%s", lastLines(out, 20), dump())
+	}
+
+	// EAP-MSCHAPv2 outside a PEAP tunnel would skip the policies: refused,
+	// even for an account a policy allows.
+	for _, user := range []string{admin, login} {
+		pw := password
+		if user == admin {
+			pw = os.Getenv("LIBREDS_TEST_SAMBA_PASSWORD")
+		}
+		if out := eapol(fmt.Sprintf(`network={
+	ssid="test"
+	key_mgmt=WPA-EAP
+	eap=MSCHAPV2
+	identity="%s"
+	password=hash:%x
+}
+`, user, ntHash(pw))); strings.Contains(out, "\nSUCCESS") || !strings.Contains(out, "Access-Reject") {
+			t.Fatalf("bare EAP-MSCHAPv2 for %s:\n%s\n%s", user, lastLines(out, 20), dump())
+		}
 	}
 
 	// The decisions, for the console.

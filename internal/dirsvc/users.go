@@ -231,6 +231,11 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 	if in.Enabled != nil && before.Enabled != after.Enabled {
 		action = map[bool]string{true: "users.enable", false: "users.disable"}[after.Enabled]
 	}
+	if before.Enabled && !after.Enabled {
+		if err := s.revokeSessions(ctx, after); err != nil {
+			return directory.User{}, err
+		}
+	}
 	return after, s.record(ctx, audit.Entry{
 		Action: action, TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login, Before: before, After: after,
 	})
@@ -262,10 +267,26 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 		password = pw
 		break
 	}
+	// Whoever had the old password must not keep a session opened with it.
+	if err := s.revokeSessions(ctx, u); err != nil {
+		return "", err
+	}
 	return password, s.record(ctx, audit.Entry{
 		Action: "users.password", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login,
 		Details: map[string]any{"generated": generated, "must_change_password": mustChange},
 	})
+}
+
+// revokeSessions ends the single sign-on sessions and application tokens
+// of an account disabled, deleted or whose password an administrator reset.
+func (s *Service) revokeSessions(ctx context.Context, u directory.User) error {
+	if s.sessions == nil {
+		return nil
+	}
+	if _, err := s.sessions.RevokeUser(ctx, u); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	return nil
 }
 
 // Unlock clears a lockout.
@@ -326,6 +347,9 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 		if _, err := s.revoker.RevokeUser(ctx, u); err != nil {
 			return fmt.Errorf("revoke application passwords: %w", err)
 		}
+	}
+	if err := s.revokeSessions(ctx, u); err != nil {
+		return err
 	}
 	if err := d.DeleteUser(ctx, id); err != nil {
 		return fmt.Errorf("delete user: %w", err)

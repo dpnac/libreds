@@ -137,6 +137,9 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	mustChange := in.MustChangePassword == nil || *in.MustChangePassword
+	if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
+		return err
+	}
 	pw, err := s.dir.ResetPassword(r.Context(), r.PathValue("id"), in.Password, mustChange)
 	if err != nil {
 		return dirError(err)
@@ -155,6 +158,9 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) error
 }
 
 func (s *Server) unlockUser(w http.ResponseWriter, r *http.Request) error {
+	if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
+		return err
+	}
 	u, err := s.dir.Unlock(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return dirError(err)

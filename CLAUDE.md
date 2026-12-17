@@ -202,6 +202,11 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   à la console par `updates.Compare` (`version_state` de `GET /controllers` : `current` | `outdated` | `ahead`).
   Compagnon : une console injoignable (`*url.Error`) n'est signalée qu'après `policyGrace` (3 min).
 - Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
+- Garde-fous d'autorisation (0.7.2) : portées d'un compte de service ⊆ permissions de l'appelant (`canGrantScopes`,
+  `canManageClient`) ; réinitialisation / déverrouillage / MFA d'un compte intégré ou privilégié (`guardPrivileged` :
+  compte lié, groupes de `privilegedGroups`, imbriqués compris) réservés à `admins.write`. `dirsvc` ferme les sessions
+  SSO (`revokeSessions`) à la désactivation, la suppression et la réinitialisation ; `sso.SessionUser` refuse un compte
+  inutilisable. Go fixé par `go` dans `go.mod` (CI et release via `go-version-file`) ; vérifier avec `govulncheck`.
 - SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
   l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur
   le primaire (`sso.Runner`, sockets Unix dans `/var/lib/libreds/hydra`, schéma `hydra`), proxy des chemins
@@ -269,7 +274,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   écrit `mods|sites-available/libreds` (liens Debian `eap`, `default`, `inner-tunnel` retirés et notés dans
   `State.RADIUSRemoved`), `freeradius -XC` puis retour arrière si erreur. FreeRADIUS appelle `libreds-dc
   radius-helper` (socket `/run/libreds-dc/radius.sock`, 0660 `freerad`) ; mots de passe vérifiés par `ntlm_auth`
-  (PAP converti en réponse NTLM), première politique correspondante → attributs VLAN ; événements bufferisés
+  (PAP converti en réponse NTLM ; MSCHAPv2 seulement dans PEAP : instance `libreds_inner_eap`), première politique correspondante → attributs VLAN ; événements bufferisés
   (1000) et acquittés. Le compagnon tourne en `UMask=0077` : dossiers lus par `freerad` réparés par `radiusDirs`
   (`libreds` 0750 root:freerad, dossier du socket 0755, socket rechowné après l'installation). Test réel : `LIBREDS_TEST_FREERADIUS=1` + `LIBREDS_TEST_SAMBA_CONF` (radclient, eapol_test).
   Doc `docs/radius.md`.

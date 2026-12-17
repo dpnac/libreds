@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/sso"
 )
 
@@ -127,6 +129,31 @@ func (s *Server) previewSSOToken(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// canGrantScopes refuses giving a service account a permission the caller
+// lacks: its scopes are permissions on the API.
+func canGrantScopes(p *principal, scopes []string) error {
+	known := rbac.Known()
+	for _, sc := range scopes {
+		for _, f := range strings.Fields(sc) {
+			perm := rbac.Permission(f)
+			if slices.Contains(known, perm) && !p.perms.Has(perm) {
+				return errorf(http.StatusForbidden, "privilege_escalation", "scope %s grants a permission you do not have", f)
+			}
+		}
+	}
+	return nil
+}
+
+// canManageClient refuses changing a service account that holds
+// permissions the caller lacks (its secret would give them).
+func (s *Server) canManageClient(r *http.Request, id string) error {
+	c, err := s.sso.Client(r.Context(), id)
+	if err != nil {
+		return ssoError(err)
+	}
+	return canGrantScopes(principalFrom(r.Context()), c.Scopes)
+}
+
 func (s *Server) createSSOClient(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
 		return err
@@ -134,6 +161,11 @@ func (s *Server) createSSOClient(w http.ResponseWriter, r *http.Request) error {
 	var in sso.ClientInput
 	if err := decodeJSON(r, &in); err != nil {
 		return err
+	}
+	if in.Scopes != nil {
+		if err := canGrantScopes(principalFrom(r.Context()), *in.Scopes); err != nil {
+			return err
+		}
 	}
 	c, secret, err := s.sso.CreateClient(r.Context(), in)
 	if err != nil {
@@ -154,6 +186,14 @@ func (s *Server) updateSSOClient(w http.ResponseWriter, r *http.Request) error {
 	if in.Kind != "" {
 		return fieldErrors{"kind": "read_only"}.err()
 	}
+	if err := s.canManageClient(r, r.PathValue("id")); err != nil {
+		return err
+	}
+	if in.Scopes != nil {
+		if err := canGrantScopes(principalFrom(r.Context()), *in.Scopes); err != nil {
+			return err
+		}
+	}
 	c, err := s.sso.UpdateClient(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		return ssoError(err)
@@ -166,6 +206,9 @@ func (s *Server) rotateSSOClient(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
 		return err
 	}
+	if err := s.canManageClient(r, r.PathValue("id")); err != nil {
+		return err
+	}
 	secret, err := s.sso.RotateSecret(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return ssoError(err)
@@ -176,6 +219,9 @@ func (s *Server) rotateSSOClient(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) deleteSSOClient(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	if err := s.canManageClient(r, r.PathValue("id")); err != nil {
 		return err
 	}
 	if err := s.sso.DeleteClient(r.Context(), r.PathValue("id")); err != nil {
@@ -234,6 +280,9 @@ func (s *Server) revokeUserSessions(w http.ResponseWriter, r *http.Request) erro
 
 func (s *Server) resetUserMFA(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
 		return err
 	}
 	u, err := s.dir.User(r.Context(), r.PathValue("id"))

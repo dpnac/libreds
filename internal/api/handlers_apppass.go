@@ -238,6 +238,33 @@ var privilegedGroups = []string{
 	"backup operators", "server operators", "print operators", "group policy creator owners", "dnsadmins",
 }
 
+// guardPrivileged keeps the built-in accounts and the administrators
+// (linked accounts, members of an administration group, nested groups
+// included) to whoever may manage administrators: a helpdesk resetting
+// Administrator's password would own the domain.
+func (s *Server) guardPrivileged(r *http.Request, id string) error {
+	if principalFrom(r.Context()).perms.Has(rbac.AdminsWrite) {
+		return nil
+	}
+	u, err := s.dir.User(r.Context(), id)
+	if err != nil {
+		return dirError(err)
+	}
+	if u.Builtin || privilegedAccount(u) {
+		return errorf(http.StatusForbidden, "privilege_escalation", "privileged account")
+	}
+	groups, err := s.dir.UserGroups(r.Context(), u)
+	if err != nil {
+		return dirError(err)
+	}
+	for _, g := range groups {
+		if slices.Contains(privilegedGroups, strings.ToLower(g.Name)) {
+			return errorf(http.StatusForbidden, "privilege_escalation", "privileged account")
+		}
+	}
+	return nil
+}
+
 // privilegedAccount tells whether u is a console administrator's linked
 // account or a direct member of an administration group.
 func privilegedAccount(u directory.User) bool {

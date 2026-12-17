@@ -888,6 +888,14 @@ func RenderRADIUS(c radiusConfig) (string, string, error) {
 		virtual_server = "libreds-inner"
 		require_client_cert = no
 	}
+}
+# Inside the PEAP tunnel only: MSCHAPv2 offered outside a tunnel would skip
+# the policies (post-auth of libreds-inner) and expose the exchange.
+eap libreds_inner_eap {
+	default_eap_type = mschapv2
+	timer_expire = 60
+	ignore_unknown_eap_types = no
+	max_sessions = ${max_requests}
 	mschapv2 {
 	}
 }
@@ -1006,7 +1014,7 @@ server libreds-inner {
 	authorize {
 		filter_username
 		libreds_mschap
-		eap {
+		libreds_inner_eap {
 			ok = return
 		}
 	}
@@ -1014,7 +1022,7 @@ server libreds-inner {
 		Auth-Type MS-CHAP {
 			libreds_mschap
 		}
-		eap
+		libreds_inner_eap
 	}
 	post-auth {
 		libreds_authz_peap

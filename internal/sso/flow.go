@@ -168,6 +168,11 @@ func (s *Service) SessionUser(ctx context.Context, sess UserSession) (directory.
 	if err != nil {
 		return directory.User{}, fmt.Errorf("load user: %w", err)
 	}
+	// Disabled or expired since the session opened (possibly outside
+	// LibreDS): the session is worth nothing, not even Mon espace.
+	if !usable(u, s.now()) {
+		return directory.User{}, ErrSessionInvalid
+	}
 	return u, nil
 }
 
