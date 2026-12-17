@@ -485,3 +485,23 @@ func TestRADIUSCertificateRenewal(t *testing.T) {
 		t.Fatalf("names = %v", third.DNSNames)
 	}
 }
+
+// TestRADIUSDirs: directories left private by UMask=0077 (0.7.0) are made
+// reachable again for freerad.
+func TestRADIUSDirs(t *testing.T) {
+	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	certs := filepath.Join(a.Paths.FreeRADIUS, "libreds")
+	sockDir := filepath.Dir(a.Paths.RADIUSSocket)
+	for _, d := range []string{certs, sockDir} {
+		must(t, os.MkdirAll(d, 0o700))
+		must(t, os.Chmod(d, 0o700))
+	}
+	must(t, a.radiusDirs(-1))
+	for _, d := range []string{certs, sockDir} {
+		fi, err := os.Stat(d)
+		must(t, err)
+		if fi.Mode().Perm() != 0o755 {
+			t.Errorf("%s: mode %v", d, fi.Mode().Perm())
+		}
+	}
+}

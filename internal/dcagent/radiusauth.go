@@ -57,7 +57,7 @@ const radiusConns = 32
 // ServeRADIUS answers the helpers until ctx ends.
 func (a *Agent) ServeRADIUS(ctx context.Context) error {
 	path := a.Paths.RADIUSSocket
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // the helper (freerad) must reach the socket.
+	if err := mkdirPublic(filepath.Dir(path)); err != nil { // the helper (freerad) must reach the socket.
 		return fmt.Errorf("RADIUS socket: %w", err)
 	}
 	_ = os.Remove(path)

@@ -270,7 +270,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `State.RADIUSRemoved`), `freeradius -XC` puis retour arrière si erreur. FreeRADIUS appelle `libreds-dc
   radius-helper` (socket `/run/libreds-dc/radius.sock`, 0660 `freerad`) ; mots de passe vérifiés par `ntlm_auth`
   (PAP converti en réponse NTLM), première politique correspondante → attributs VLAN ; événements bufferisés
-  (1000) et acquittés. Test réel : `LIBREDS_TEST_FREERADIUS=1` + `LIBREDS_TEST_SAMBA_CONF` (radclient, eapol_test).
+  (1000) et acquittés. Le compagnon tourne en `UMask=0077` : dossiers lus par `freerad` réparés par `radiusDirs`
+  (`libreds` 0750 root:freerad, dossier du socket 0755, socket rechowné après l'installation). Test réel : `LIBREDS_TEST_FREERADIUS=1` + `LIBREDS_TEST_SAMBA_CONF` (radclient, eapol_test).
   Doc `docs/radius.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi

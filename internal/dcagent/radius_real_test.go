@@ -1,3 +1,5 @@
+//go:build linux
+
 package dcagent
 
 import (
@@ -11,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -60,14 +63,16 @@ func TestRADIUSReal(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = samba("user", "delete", login) })
 
-	// Debian's configuration, run as root here.
+	// Debian's configuration; FreeRADIUS runs as freerad, as in production,
+	// so the test directories must be reachable.
+	for d := root; d != filepath.Dir(d) && strings.HasPrefix(d, os.TempDir()) && d != os.TempDir(); d = filepath.Dir(d) {
+		must(t, os.Chmod(d, 0o755)) //nolint:gosec // freerad must reach the test files.
+	}
 	dir := filepath.Join(root, "freeradius")
 	run("cp", "-a", "/etc/freeradius/3.0", dir)
-	conf, err := os.ReadFile(filepath.Join(dir, "radiusd.conf"))
-	must(t, err)
-	conf = bytes.ReplaceAll(conf, []byte("\tuser = freerad"), []byte("#\tuser = freerad"))
-	conf = bytes.ReplaceAll(conf, []byte("\tgroup = freerad"), []byte("#\tgroup = freerad"))
-	must(t, os.WriteFile(filepath.Join(dir, "radiusd.conf"), conf, 0o640))
+	// The companion runs with UMask=0077 (packaging/libreds-dc.service).
+	oldMask := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(oldMask) })
 
 	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
 	a.runner = ExecRunner{}
@@ -124,11 +129,10 @@ func TestRADIUSReal(t *testing.T) {
 		Rules:   []dcproto.RADIUSRule{{Name: "Wi-Fi", Members: []string{login}, VLAN: "42"}},
 	}
 	netbios := strings.ToUpper(strings.Split(os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN"), ".")[0])
-	if err := a.applyRADIUS(ctx, p, netbios); err != nil {
-		mu.Lock()
-		t.Fatalf("apply: %v\n%s", err, logs.String())
-	}
 	dump := func() string { mu.Lock(); defer mu.Unlock(); return logs.String() }
+	if err := a.applyRADIUS(ctx, p, netbios); err != nil {
+		t.Fatalf("apply: %v\n%s", err, dump())
+	}
 
 	radclient := func(attrs string) string {
 		cmd := exec.CommandContext(ctx, "radclient", "-x", "-r", "1", "-t", "5", "127.0.0.1:18812", "auth", secret)

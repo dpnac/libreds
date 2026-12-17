@@ -252,6 +252,9 @@ func (a *Agent) enableRADIUS(ctx context.Context, p *dcproto.RADIUS, netbios str
 		return err
 	}
 	ch := &radiusChange{gid: freeradGID()}
+	if err := a.radiusDirs(ch.gid); err != nil {
+		return err
+	}
 	dir := a.Paths.FreeRADIUS
 	for _, f := range []struct {
 		path string
@@ -467,6 +470,39 @@ func (a *Agent) radiusHelperPath() string {
 	return "/usr/bin/libreds-dc"
 }
 
+// radiusDirs makes what FreeRADIUS reads as user freerad reachable: the
+// companion runs with UMask=0077 (directories it creates are private), and
+// the freerad group only exists once freeradius is installed, after the
+// socket was created.
+func (a *Agent) radiusDirs(gid int) error {
+	certs := filepath.Join(a.Paths.FreeRADIUS, "libreds")
+	sockDir := filepath.Dir(a.Paths.RADIUSSocket)
+	for _, d := range []string{certs, sockDir} {
+		if err := mkdirPublic(d); err != nil {
+			return fmt.Errorf("RADIUS : %w", err)
+		}
+	}
+	certsMode := os.FileMode(0o755)
+	if gid >= 0 {
+		certsMode = 0o750
+		if err := os.Chown(certs, 0, gid); err != nil {
+			return fmt.Errorf("RADIUS : %w", err)
+		}
+	}
+	if err := os.Chmod(certs, certsMode); err != nil {
+		return fmt.Errorf("RADIUS : %w", err)
+	}
+	if err := os.Chmod(sockDir, 0o755); err != nil { //nolint:gosec // the helper (freerad) must reach the socket.
+		return fmt.Errorf("RADIUS : %w", err)
+	}
+	if gid >= 0 {
+		if err := os.Chown(a.Paths.RADIUSSocket, 0, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("RADIUS : %w", err)
+		}
+	}
+	return nil
+}
+
 // freeradGID is the group FreeRADIUS runs as (-1: none, in tests).
 func freeradGID() int {
 	g, err := user.LookupGroup("freerad")
@@ -491,19 +527,14 @@ type radiusChange struct {
 func (c *radiusChange) write(path string, data []byte, mode os.FileMode) error {
 	old, err := os.ReadFile(path) //nolint:gosec // paths from Paths.
 	if err == nil && bytes.Equal(old, data) {
-		return nil
+		return c.own(path, mode)
 	}
 	existed := err == nil
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // FreeRADIUS directories are readable.
-		return fmt.Errorf("RADIUS : %w", err)
-	}
 	if err := writeFile(path, data, mode); err != nil {
 		return err
 	}
-	if c.gid >= 0 {
-		if err := os.Chown(path, 0, c.gid); err != nil {
-			return fmt.Errorf("RADIUS : %w", err)
-		}
+	if err := c.own(path, mode); err != nil {
+		return err
 	}
 	c.changed = true
 	c.undo = append(c.undo, func() {
@@ -513,6 +544,19 @@ func (c *radiusChange) write(path string, data []byte, mode os.FileMode) error {
 			_ = os.Remove(path)
 		}
 	})
+	return nil
+}
+
+// own gives path to root:freerad with mode (FreeRADIUS reads it as freerad).
+func (c *radiusChange) own(path string, mode os.FileMode) error {
+	if c.gid >= 0 {
+		if err := os.Chown(path, 0, c.gid); err != nil {
+			return fmt.Errorf("RADIUS : %w", err)
+		}
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		return fmt.Errorf("RADIUS : %w", err)
+	}
 	return nil
 }
 
