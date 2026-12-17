@@ -244,14 +244,26 @@ func (s *Server) dcHeartbeat(w http.ResponseWriter, r *http.Request) error {
 }
 
 // dcPolicy returns what the companion applies on its controller: the sudo
-// rules for all servers, with the NetBIOS name winbind prefixes to groups.
+// rules for all servers, with the NetBIOS name winbind prefixes to groups,
+// and the LAPS exchange for root's password.
 func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 	o, err := org.Get(r.Context(), s.pool)
 	if err != nil {
 		return fmt.Errorf("load organization: %w", err)
 	}
+	// Companions before 0.5.2 send no body.
+	var req dcproto.PolicyRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			return err
+		}
+	}
 	p := dcproto.Policy{NetBIOS: o.NetBIOSName, Sudo: []dcproto.SudoGrant{}}
 	if s.devices != nil {
+		c := controllerFrom(r.Context())
+		if p.LAPS, p.LAPSAck, err = s.devices.SyncControllerLAPS(r.Context(), c.ID, c.Hostname, req.Features, req.LAPS); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
 		grants, err := s.devices.ControllerSudo(r.Context())
 		if err != nil {
 			return err //nolint:wrapcheck // already wrapped.

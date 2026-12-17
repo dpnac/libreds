@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/lapsclient"
 )
 
 // State is what enrollment leaves on disk (state.json, mode 0600).
@@ -31,6 +32,10 @@ type State struct {
 	Secret       string `json:"secret"`
 	// Sysvol is set on a replica once SYSVOL pulls are configured.
 	Sysvol *SysvolConfig `json:"sysvol,omitempty"`
+	// LAPSPending is a root password not acknowledged by the console yet;
+	// LAPSDone the last change asked (its nonce).
+	LAPSPending *lapsclient.Pending `json:"laps_pending,omitempty"`
+	LAPSDone    string              `json:"laps_done,omitempty"`
 }
 
 // SysvolConfig drives the periodic SYSVOL pull on a replica.
@@ -65,11 +70,16 @@ type Agent struct {
 	// requests (zero while it answers).
 	policyDown time.Time
 	now        func() time.Time
+
+	// setRootPassword changes root's password (LAPS); lapsClient answers
+	// the console's requests (see laps).
+	setRootPassword lapsclient.Setter
+	lapsClient      *lapsclient.Client
 }
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now, setRootPassword: chpasswdRoot}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }

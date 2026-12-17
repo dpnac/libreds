@@ -3,7 +3,7 @@
 	// showing a password (audited, changed some hours later) and asking for
 	// a new one.
 	import { onMount } from 'svelte';
-	import { api, type Device, type DeviceSettings, type LAPSSecret, type LAPSStatus } from '#lib/api.ts';
+	import { api, type ControllerLAPS, type Device, type DeviceSettings, type LAPSSecret, type LAPSStatus } from '#lib/api.ts';
 	import { formatDate, relative } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
@@ -11,6 +11,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 
 	let devices = $state<Device[] | null>(null);
+	let controllers = $state<ControllerLAPS[]>([]);
 	let settings = $state<DeviceSettings | null>(null);
 	let error = $state('');
 	const canSecrets = $derived(can('devices.secrets'));
@@ -18,16 +19,23 @@
 
 	async function load() {
 		try {
-			const [d, s] = await Promise.all([api<{ devices: Device[] | null }>('GET', '/devices'), api<DeviceSettings>('GET', '/devices/settings')]);
+			const [d, s, c] = await Promise.all([
+				api<{ devices: Device[] | null }>('GET', '/devices'),
+				api<DeviceSettings>('GET', '/devices/settings'),
+				api<{ controllers: ControllerLAPS[] | null }>('GET', '/controllers/laps')
+			]);
 			devices = d.devices ?? [];
 			settings = s;
+			controllers = c.controllers ?? [];
 			error = '';
 		} catch (err) {
 			error = dirErrorText(err);
 		}
 	}
 	// Refreshed every 30 s, every 5 s while an agent has a change to report.
-	const waiting = $derived((devices ?? []).some((d) => d.laps.enabled && d.laps.supported && !d.laps.error && (d.laps.pending || !d.laps.set_at)));
+	const waiting = $derived(
+		[...(devices ?? []), ...controllers].some((d) => d.laps.enabled && d.laps.supported && !d.laps.error && (d.laps.pending || !d.laps.set_at))
+	);
 	onMount(() => {
 		let timer: ReturnType<typeof setTimeout>;
 		let stopped = false;
@@ -77,9 +85,12 @@
 		read: 'affiché dans la console',
 		manual: 'demandé dans la console'
 	};
-	function lapsState(l: LAPSStatus): [string, string, string] {
-		if (!l.enabled) return ['Non géré', '', 'Activez la gestion pour ce type d’ordinateur dans les réglages ci-dessus.'];
-		if (!l.supported) return ['Agent à mettre à jour', 'warn', 'L’agent de cet ordinateur est antérieur à la version 0.5.0 : mettez-le à jour.'];
+	function lapsState(l: LAPSStatus, controller = false): [string, string, string] {
+		if (!l.enabled) return ['Non géré', '', 'Activez la gestion pour ce type de machine dans les réglages ci-dessus.'];
+		if (!l.supported)
+			return controller
+				? ['Compagnon à mettre à jour', 'warn', 'Le compagnon libreds-dc de ce contrôleur est antérieur à la version 0.5.2 : mettez-le à jour (apt).']
+				: ['Agent à mettre à jour', 'warn', 'L’agent de cet ordinateur est antérieur à la version 0.5.0 : mettez-le à jour.'];
 		if (l.error) return ['Erreur', 'bad', l.error];
 		if (l.pending) return ['Changement en cours', 'warn', `Demandé ${relative(l.requested_at)} (${reasons[l.pending_reason ?? ''] ?? ''}) : appliqué à la prochaine synchronisation de l’agent.`];
 		if (!l.set_at) return ['En attente de l’agent', 'warn', 'Le premier mot de passe est demandé à la prochaine synchronisation de l’agent (une minute au plus).'];
@@ -90,13 +101,17 @@
 	const hidden = $derived((devices?.length ?? 0) - shown.length);
 
 	// ------------------------------------------------------- reveal
-	let secret = $state<{ device: Device; s: LAPSSecret } | null>(null);
+	// A machine whose password is managed: a computer or a controller.
+	type Target = { path: string; name: string; laps: LAPSStatus };
+	const ofDevice = (d: Device): Target => ({ path: `/devices/${d.id}`, name: d.dns_host_name || d.name, laps: d.laps });
+	const ofController = (c: ControllerLAPS): Target => ({ path: `/controllers/${c.id}`, name: c.hostname, laps: c.laps });
+	let secret = $state<{ name: string; s: LAPSSecret } | null>(null);
 	let visible = $state(false);
 	let showPrevious = $state(false);
 	let copied = $state('');
-	async function reveal(d: Device) {
+	async function reveal(d: Target) {
 		try {
-			secret = { device: d, s: await api<LAPSSecret>('POST', `/devices/${d.id}/laps/reveal`) };
+			secret = { name: d.name, s: await api<LAPSSecret>('POST', `${d.path}/laps/reveal`) };
 			visible = false;
 			showPrevious = false;
 			copied = '';
@@ -113,11 +128,11 @@
 		await navigator.clipboard.writeText(text);
 		copied = what;
 	}
-	async function rotate(d: Device) {
-		if (!window.confirm(`Demander un nouveau mot de passe pour ${d.laps.account || 'l’administrateur local'} sur ${d.name} ? Le mot de passe actuel cesse de fonctionner dès que l’agent l’a changé (une minute au plus).`))
+	async function rotate(d: Target) {
+		if (!window.confirm(`Demander un nouveau mot de passe pour ${d.laps.account || 'l’administrateur local'} sur ${d.name} ? Le mot de passe actuel cesse de fonctionner dès qu’il est changé sur la machine (une minute au plus).`))
 			return;
 		try {
-			await api<LAPSStatus>('POST', `/devices/${d.id}/laps/rotate`);
+			await api<LAPSStatus>('POST', `${d.path}/laps/rotate`);
 			toast(`Nouveau mot de passe demandé pour ${d.name}`);
 			await load();
 		} catch (err) {
@@ -154,6 +169,11 @@
 			<input type="checkbox" checked={settings.laps_linux} disabled={!canPolicies}
 				onchange={(e) => save({ laps_linux: e.currentTarget.checked }, e.currentTarget.checked ? 'Mot de passe root géré sur les serveurs Linux' : 'Gestion arrêtée sur Linux')} />
 			<span><b>Serveurs Linux</b> — compte root (la connexion SSH de root reste celle de la configuration du serveur)</span>
+		</label>
+		<label class="row check">
+			<input type="checkbox" checked={settings.laps_controllers} disabled={!canPolicies}
+				onchange={(e) => save({ laps_controllers: e.currentTarget.checked }, e.currentTarget.checked ? 'Mot de passe root géré sur les contrôleurs' : 'Gestion arrêtée sur les contrôleurs')} />
+			<span><b>Contrôleurs de domaine</b> — compte root de la machine, changé par le compagnon libreds-dc (0.5.2 ou plus récent)</span>
 		</label>
 		<div class="row" style="gap: 16px; flex-wrap: wrap; align-items: flex-end">
 			<label class="field" style="width: 200px">
@@ -197,8 +217,8 @@
 							<td><span class="chip {cls}" title={help}>{label}</span>{#if cls === 'bad'}<div class="small bad-t err">{d.laps.error}</div>{/if}</td>
 							{#if canSecrets}
 								<td style="text-align: right" class="nowrap">
-									{#if d.laps.set_at}<button type="button" class="btn sm" onclick={() => reveal(d)}>Afficher</button>{/if}
-									{#if d.laps.enabled && d.laps.supported}<button type="button" class="lnk" onclick={() => rotate(d)}>Renouveler</button>{/if}
+									{#if d.laps.set_at}<button type="button" class="btn sm" onclick={() => reveal(ofDevice(d))}>Afficher</button>{/if}
+									{#if d.laps.enabled && d.laps.supported}<button type="button" class="lnk" onclick={() => rotate(ofDevice(d))}>Renouveler</button>{/if}
 								</td>
 							{/if}
 						</tr>
@@ -211,9 +231,49 @@
 	</section>
 {/if}
 
+{#if settings?.laps_controllers || controllers.some((c) => c.laps.set_at)}
+	<section class="card" style="margin-top: 16px">
+		<div style="padding: 14px 20px">
+			<h2>Contrôleurs de domaine</h2>
+			<p class="muted small" style="margin: 6px 0 0">
+				Les mots de passe sont conservés par la console du contrôleur principal : celui du <b>principal</b> est illisible quand ce contrôleur est en
+				panne. Gardez pour lui un autre accès de secours (console de l’hyperviseur, mot de passe au coffre). Le compte Administrator du domaine
+				n’est pas géré ici.
+			</p>
+		</div>
+		<div style="overflow-x: auto">
+			<table class="t" style="min-width: 760px">
+				<thead>
+					<tr><th>Contrôleur</th><th>Compte</th><th>Changé</th><th>Prochain changement</th><th>État</th>{#if canSecrets}<th></th>{/if}</tr>
+				</thead>
+				<tbody>
+					{#each controllers as c (c.id)}
+						{@const [label, cls, help] = lapsState(c.laps, true)}
+						<tr>
+							<td><b class="mono nowrap">{c.hostname}</b><div class="muted small"><span class="chip">{c.role === 'primary' ? 'Principal' : 'Réplica'}</span></div></td>
+							<td class="mono small">{c.laps.account || '—'}</td>
+							<td class="small">{c.laps.set_at ? formatDate(c.laps.set_at) : '—'}{#if c.laps.revealed_at}<div class="muted">affiché {relative(c.laps.revealed_at)} par {c.laps.revealed_by}</div>{/if}</td>
+							<td class="small">{c.laps.next_change ? formatDate(c.laps.next_change) : '—'}</td>
+							<td><span class="chip {cls}" title={help}>{label}</span>{#if cls === 'bad'}<div class="small bad-t err">{c.laps.error}</div>{/if}</td>
+							{#if canSecrets}
+								<td style="text-align: right" class="nowrap">
+									{#if c.laps.set_at}<button type="button" class="btn sm" onclick={() => reveal(ofController(c))}>Afficher</button>{/if}
+									{#if c.laps.enabled && c.laps.supported}<button type="button" class="lnk" onclick={() => rotate(ofController(c))}>Renouveler</button>{/if}
+								</td>
+							{/if}
+						</tr>
+					{:else}
+						<tr><td colspan="6" class="muted small">Aucun contrôleur de domaine.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{/if}
+
 {#if secret}
 	{@const s = secret.s}
-	<Modal title="{s.account} sur {secret.device.dns_host_name || secret.device.name}" onclose={closeSecret}>
+	<Modal title="{s.account} sur {secret.name}" onclose={closeSecret}>
 		<div class="stack">
 			<div class="pw-row">
 				<input class="inp mono pw" readonly value={visible ? s.password : '•'.repeat(s.password.length)} aria-label="Mot de passe" />
@@ -231,7 +291,7 @@
 						<input class="inp mono pw" readonly value={s.previous.password} aria-label="Mot de passe précédent" />
 						<button type="button" class="btn" onclick={() => copy('prev', s.previous?.password ?? '')}>{copied === 'prev' ? 'Copié' : 'Copier'}</button>
 					</div>
-					<p class="muted small" style="margin: 0">Mot de passe précédent, défini le {formatDate(s.previous.set_at)} : pour un ordinateur restauré depuis une sauvegarde antérieure.</p>
+					<p class="muted small" style="margin: 0">Mot de passe précédent, défini le {formatDate(s.previous.set_at)} : pour une machine restaurée depuis une sauvegarde antérieure.</p>
 				{:else}
 					<div><button type="button" class="lnk" onclick={() => (showPrevious = true)}>Mot de passe précédent</button></div>
 				{/if}

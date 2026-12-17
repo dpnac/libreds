@@ -42,11 +42,11 @@ func TestLAPSStatus(t *testing.T) {
 	set, read := now.Add(-48*time.Hour), now.Add(-time.Hour)
 	st := Settings{LAPSWindows: true, LAPSMaxAgeDays: 30, LAPSAfterReadHours: 8}
 	win := agentproto.Facts{Platform: agentproto.PlatformWindows, Features: []string{agentproto.FeatureLAPS}}
-	s := st.status(lapsRow{account: "Administrateur", password: []byte("x"), setAt: &set, revealedAt: &read}, win)
+	s := st.status(lapsRow{account: "Administrateur", password: []byte("x"), setAt: &set, revealedAt: &read}, st.lapsEnabled(win), lapsSupported(win))
 	if !s.Enabled || !s.Supported || s.NextChange == nil || !s.NextChange.Equal(read.Add(8*time.Hour)) {
 		t.Fatalf("status = %+v", s)
 	}
-	if s := st.status(lapsRow{}, agentproto.Facts{}); s.Enabled || s.Supported {
+	if s := st.status(lapsRow{}, st.lapsEnabled(agentproto.Facts{}), lapsSupported(agentproto.Facts{})); s.Enabled || s.Supported {
 		t.Fatalf("Linux status = %+v", s)
 	}
 }

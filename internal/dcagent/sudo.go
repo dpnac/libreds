@@ -124,16 +124,36 @@ func (a *Agent) policyError() string {
 }
 
 // syncPolicy fetches the controllers' policy and applies it.
+// It carries the LAPS report, and changes root's password when asked.
 func (a *Agent) syncPolicy(ctx context.Context) error {
-	var p dcproto.Policy
-	if _, err := a.call(ctx, "/dc/policy", true, nil, &p); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
-			return errNoPolicy
-		}
+	p, err := a.fetchPolicy(ctx)
+	if err != nil {
 		return err
 	}
-	return a.applySudo(ctx, p)
+	err = a.applySudo(ctx, p)
+	// A new root password is reported at once.
+	if a.laps().Rotate(ctx, p.LAPS) {
+		if _, rerr := a.fetchPolicy(ctx); rerr != nil {
+			a.Log.Warn("new root password not reported yet, next attempt in a minute", "err", rerr)
+		}
+	}
+	return err
+}
+
+// fetchPolicy sends the LAPS report and returns the controllers' policy.
+func (a *Agent) fetchPolicy(ctx context.Context) (dcproto.Policy, error) {
+	l := a.laps()
+	req := dcproto.PolicyRequest{Features: l.Features(), LAPS: l.Report(ctx)}
+	var p dcproto.Policy
+	if _, err := a.call(ctx, "/dc/policy", true, req, &p); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && (ae.Status == http.StatusNotFound || ae.Status == http.StatusMethodNotAllowed) {
+			return p, errNoPolicy
+		}
+		return p, err
+	}
+	l.Ack(p.LAPSAck)
+	return p, nil
 }
 
 // applySudo writes the sudoers file, checked by visudo, or removes it

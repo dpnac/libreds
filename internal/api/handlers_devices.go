@@ -76,6 +76,34 @@ func (s *Server) rotateLAPS(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *Server) listControllersLAPS(w http.ResponseWriter, r *http.Request) error {
+	cs, err := s.devices.ControllersLAPS(r.Context())
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"controllers": cs})
+	return nil
+}
+
+func (s *Server) revealControllerLAPS(w http.ResponseWriter, r *http.Request) error {
+	sec, err := s.devices.RevealControllerLAPS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return deviceError(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, sec)
+	return nil
+}
+
+func (s *Server) rotateControllerLAPS(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.devices.RotateControllerLAPS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
 func (s *Server) listDeviceTokens(w http.ResponseWriter, r *http.Request) error {
 	ts, err := s.devices.Tokens(r.Context())
 	if err != nil {

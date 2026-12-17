@@ -237,6 +237,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `Host.SetBuiltinAdminPassword`, RID 500 par `NetUserEnum`/`NetUserSetInfo`). Stockage scellé
   (`Box.Seal`, données associées `laps:<id>`), précédent gardé ; affichage et renouvellement : permission
   `devices.secrets` ; seul le premier affichage depuis le changement compte pour `laps_after_read_hours`.
+  Logique côté machine partagée dans `internal/lapsclient` (agent et compagnon). Contrôleurs (migration `0025`,
+  table `controller_laps` avec `supported`, réglage `laps_controllers`) : root de l'hôte changé par `libreds-dc`
+  via `POST /dc/policy` (`dcproto.PolicyRequest`, sans corps avant 0.5.2) ; `lapsKind` (`deviceLAPS`,
+  `controllerLAPS`) choisit table, cible et préfixe d'audit (`device.` / `dc.`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

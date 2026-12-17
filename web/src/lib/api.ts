@@ -413,6 +413,7 @@ export interface DeviceSettings {
 	short_names: boolean;
 	laps_windows: boolean;
 	laps_linux: boolean;
+	laps_controllers: boolean;
 	laps_max_age_days: number;
 	laps_after_read_hours: number;
 }
@@ -583,4 +584,12 @@ export interface MyApp {
 	id: string;
 	name: string;
 	url: string;
+}
+
+/** Root password status of a domain controller's host (LAPS). */
+export interface ControllerLAPS {
+	id: string;
+	hostname: string;
+	role: 'primary' | 'replica';
+	laps: LAPSStatus;
 }

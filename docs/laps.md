@@ -8,12 +8,14 @@ domaine est injoignable (ordinateur hors réseau, relation d'approbation cassée
 |---|---|
 | Windows | Administrateur intégré (RID 500), quel que soit son nom ; activé et déverrouillé s'il ne l'était pas |
 | Linux | `root` (la connexion SSH de root reste celle de la configuration du serveur) |
+| Contrôleurs de domaine | `root` de la machine, changé par le compagnon `libreds-dc` 0.5.2 ou plus récent |
 
 ## Activer
 
 Page **Administrateurs locaux (LAPS)** (Appareils), carte **Réglages** :
 
-- **Ordinateurs Windows** et **Serveurs Linux** : gestion activée par plateforme, désactivée par défaut ;
+- **Ordinateurs Windows**, **Serveurs Linux** et **Contrôleurs de domaine** : gestion activée par plateforme,
+  désactivée par défaut ;
 - **Changement tous les** : 1 à 365 jours (30 par défaut) ;
 - **Changement après affichage** : 1 à 168 heures après le premier affichage (8 par défaut), ou jamais.
 
@@ -36,6 +38,19 @@ Arrêter la gestion ne change pas le mot de passe : le dernier reste affichable.
 Ces deux actions exigent la permission `devices.secrets` (rôles administrateur global et appareils) ;
 le rôle lecture seule voit l'état mais jamais le mot de passe.
 
+## Contrôleurs de domaine
+
+Le compagnon `libreds-dc` change le mot de passe de `root` sur la machine de chaque contrôleur, par la même
+requête qu'il envoie chaque minute pour les règles sudo. Les mots de passe sont conservés par la console du
+contrôleur principal : celui du **principal** est donc illisible quand ce contrôleur est en panne, au moment
+où il servirait. Gardez pour lui un autre accès de secours (console de l'hyperviseur, mot de passe au
+coffre). Celui du réplica reste lisible tant que le principal fonctionne.
+
+Le compte `Administrator` du domaine n'est pas géré ici : c'est un compte de l'annuaire, pas un compte local.
+Gardez-lui un mot de passe long, conservé hors de LibreDS.
+
+Audit : `dc.laps_change`, `dc.laps_reveal`, `dc.laps_rotate`.
+
 ## Fonctionnement
 
 1. À la synchronisation, LibreDS demande un changement (premier mot de passe, âge dépassé, affiché
@@ -57,6 +72,5 @@ passe reste valable et affichable.
 ## Limites
 
 - Un seul compte par ordinateur (l'administrateur intégré ou root), pas de compte au choix.
-- Contrôleurs de domaine : non gérés (ils n'ont pas `libreds-agent`, seulement le compagnon `libreds-dc`).
 - Le mot de passe n'est pas écrit dans l'annuaire (attributs `ms-LAPS-*`) : il n'est lisible que dans
   LibreDS.

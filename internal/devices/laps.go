@@ -103,7 +103,27 @@ func scanLAPS(row pgx.Row) (lapsRow, error) {
 	return l, err //nolint:wrapcheck // wrapped by callers.
 }
 
-func lapsAD(deviceID string) []byte { return []byte("laps:" + deviceID) }
+// lapsKind is where the passwords of a kind of machine are kept: devices
+// (libreds-agent) or domain controllers (libreds-dc, root only).
+type lapsKind struct {
+	table, key string // table and its key column
+	target     string // audit target type
+	action     string // audit action prefix
+	ad         string // prefix of the sealing additional data
+}
+
+var (
+	deviceLAPS     = lapsKind{table: "device_laps", key: "device_id", target: TargetDevice, action: "device", ad: "laps:"}
+	controllerLAPS = lapsKind{table: "controller_laps", key: "controller_id", target: "domain_controller", action: "dc", ad: "laps:dc:"}
+)
+
+func (k lapsKind) sealAD(id string) []byte { return []byte(k.ad + id) }
+
+// lapsSubject is a machine whose password is managed.
+type lapsSubject struct {
+	kind     lapsKind
+	id, name string
+}
 
 func platformOf(f agentproto.Facts) string {
 	if f.Platform == agentproto.PlatformWindows {
@@ -149,8 +169,8 @@ func (st Settings) due(l lapsRow, now time.Time) string {
 	return ""
 }
 
-func (st Settings) status(l lapsRow, f agentproto.Facts) LAPSStatus {
-	s := LAPSStatus{Enabled: st.lapsEnabled(f), Supported: lapsSupported(f), Account: l.account, SetAt: l.setAt,
+func (st Settings) status(l lapsRow, enabled, supported bool) LAPSStatus {
+	s := LAPSStatus{Enabled: enabled, Supported: supported, Account: l.account, SetAt: l.setAt,
 		HasPrevious: l.previous != nil, Pending: l.requested != "", RevealedAt: l.revealedAt, RevealedBy: l.revealedBy, Error: l.lastError}
 	if s.Pending {
 		s.PendingReason, s.RequestedAt = l.reason, l.requestedAt
@@ -185,12 +205,12 @@ func (s *Service) lapsStatuses(ctx context.Context) (map[string]lapsRow, error) 
 	return out, rows.Err() //nolint:wrapcheck // pgx rows error.
 }
 
-// lockLAPS returns the LAPS row of a device, locked, creating it.
-func lockLAPS(ctx context.Context, tx pgx.Tx, deviceID string) (lapsRow, error) {
-	if _, err := tx.Exec(ctx, `INSERT INTO device_laps (device_id) VALUES ($1) ON CONFLICT DO NOTHING`, deviceID); err != nil {
+// lockLAPS returns the LAPS row of a machine, locked, creating it.
+func lockLAPS(ctx context.Context, tx pgx.Tx, k lapsKind, id string) (lapsRow, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO `+k.table+` (`+k.key+`) VALUES ($1) ON CONFLICT DO NOTHING`, id); err != nil {
 		return lapsRow{}, fmt.Errorf("create LAPS: %w", err)
 	}
-	l, err := scanLAPS(tx.QueryRow(ctx, `SELECT `+lapsCols+` FROM device_laps WHERE device_id = $1 FOR UPDATE`, deviceID))
+	l, err := scanLAPS(tx.QueryRow(ctx, `SELECT `+lapsCols+` FROM `+k.table+` WHERE `+k.key+` = $1 FOR UPDATE`, id))
 	if err != nil {
 		return l, fmt.Errorf("read LAPS: %w", err)
 	}
@@ -198,9 +218,8 @@ func lockLAPS(ctx context.Context, tx pgx.Tx, deviceID string) (lapsRow, error) 
 }
 
 // syncLAPS stores what the agent reports and tells whether to ask for a
-// new password.
-func (s *Service) syncLAPS(ctx context.Context, d Device, f agentproto.Facts, rep *agentproto.LAPSReport, st Settings) (*agentproto.LAPSRequest, string, error) {
-	enabled := st.lapsEnabled(f) && lapsSupported(f)
+// new password (enabled: managed and supported).
+func (s *Service) syncLAPS(ctx context.Context, sub lapsSubject, enabled bool, rep *agentproto.LAPSReport, st Settings) (*agentproto.LAPSRequest, string, error) {
 	if rep == nil && !enabled {
 		return nil, "", nil
 	}
@@ -210,13 +229,13 @@ func (s *Service) syncLAPS(ctx context.Context, d Device, f agentproto.Facts, re
 	var req *agentproto.LAPSRequest
 	var ack string
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		l, err := lockLAPS(ctx, tx, d.ID)
+		l, err := lockLAPS(ctx, tx, sub.kind, sub.id)
 		if err != nil {
 			return err
 		}
 		now := s.now().UTC()
 		if rep != nil && rep.Nonce != "" && len(rep.Nonce) <= maxLAPSNonce {
-			if err := s.storeReport(ctx, tx, d, &l, rep, now); err != nil {
+			if err := s.storeReport(ctx, tx, sub, &l, rep, now); err != nil {
 				return err
 			}
 			ack = rep.Nonce
@@ -227,8 +246,8 @@ func (s *Service) syncLAPS(ctx context.Context, d Device, f agentproto.Facts, re
 				if err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `UPDATE device_laps SET requested = $2, requested_reason = $3, requested_at = $4 WHERE device_id = $1`,
-					d.ID, nonce, reason, now); err != nil {
+				if _, err := tx.Exec(ctx, `UPDATE `+sub.kind.table+` SET requested = $2, requested_reason = $3, requested_at = $4 WHERE `+sub.kind.key+` = $1`,
+					sub.id, nonce, reason, now); err != nil {
 					return fmt.Errorf("ask for a LAPS change: %w", err)
 				}
 				l.requested = nonce
@@ -245,7 +264,7 @@ func (s *Service) syncLAPS(ctx context.Context, d Device, f agentproto.Facts, re
 	return req, ack, nil
 }
 
-func (s *Service) storeReport(ctx context.Context, tx pgx.Tx, d Device, l *lapsRow, rep *agentproto.LAPSReport, now time.Time) error {
+func (s *Service) storeReport(ctx context.Context, tx pgx.Tx, sub lapsSubject, l *lapsRow, rep *agentproto.LAPSReport, now time.Time) error {
 	if rep.Password == "" {
 		msg := strings.ToValidUTF8(rep.Error, "?")
 		if msg == "" {
@@ -255,7 +274,7 @@ func (s *Service) storeReport(ctx context.Context, tx pgx.Tx, d Device, l *lapsR
 			msg = msg[:maxErrorLen]
 		}
 		// The request is dropped and asked again after lapsRetry.
-		if _, err := tx.Exec(ctx, `UPDATE device_laps SET last_error = $2, error_at = $3, requested = '' WHERE device_id = $1`, d.ID, msg, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE `+sub.kind.table+` SET last_error = $2, error_at = $3, requested = '' WHERE `+sub.kind.key+` = $1`, sub.id, msg, now); err != nil {
 			return fmt.Errorf("record LAPS failure: %w", err)
 		}
 		l.requested, l.lastError, l.errorAt = "", msg, &now
@@ -267,7 +286,7 @@ func (s *Service) storeReport(ctx context.Context, tx pgx.Tx, d Device, l *lapsR
 	if len(rep.Password) > maxLAPSPassword || !utf8.ValidString(rep.Password) || len(rep.Account) > maxLAPSAccount || !utf8.ValidString(rep.Account) {
 		return nil // ignored, but acknowledged: the agent would send it forever
 	}
-	sealed, err := s.Box.Seal([]byte(rep.Password), lapsAD(d.ID))
+	sealed, err := s.Box.Seal([]byte(rep.Password), sub.kind.sealAD(sub.id))
 	if err != nil {
 		return fmt.Errorf("seal password: %w", err)
 	}
@@ -280,14 +299,14 @@ func (s *Service) storeReport(ctx context.Context, tx pgx.Tx, d Device, l *lapsR
 		reason = ""
 	}
 	// Any new password answers the pending request.
-	if _, err := tx.Exec(ctx, `UPDATE device_laps SET previous = password, previous_set_at = set_at, password = $2, set_at = $3,
+	if _, err := tx.Exec(ctx, `UPDATE `+sub.kind.table+` SET previous = password, previous_set_at = set_at, password = $2, set_at = $3,
 account = $4, reported = $5, requested = '', requested_reason = '', requested_at = NULL, last_error = '', error_at = NULL
-WHERE device_id = $1`, d.ID, sealed, setAt, rep.Account, rep.Nonce); err != nil {
+WHERE `+sub.kind.key+` = $1`, sub.id, sealed, setAt, rep.Account, rep.Nonce); err != nil {
 		return fmt.Errorf("store LAPS password: %w", err)
 	}
 	*l = lapsRow{account: rep.Account, password: sealed, setAt: &setAt, previous: l.password, previousSetAt: l.setAt,
 		reported: rep.Nonce, revealedAt: l.revealedAt, revealedBy: l.revealedBy}
-	return s.record(ctx, tx, audit.Entry{Action: "device.laps_change", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name,
+	return s.record(ctx, tx, audit.Entry{Action: sub.kind.action + ".laps_change", TargetType: sub.kind.target, TargetID: sub.id, TargetName: sub.name,
 		Details: map[string]any{"account": rep.Account, "reason": reason}})
 }
 
@@ -295,9 +314,6 @@ WHERE device_id = $1`, d.ID, sealed, setAt, rep.Account, rep.Nonce); err != nil 
 // recorded in the audit (without the password), and the password then
 // changes after LAPSAfterReadHours.
 func (s *Service) RevealLAPS(ctx context.Context, id string) (LAPSSecret, error) {
-	if s.Box == nil {
-		return LAPSSecret{}, errors.New("devices: no key to open passwords")
-	}
 	var out LAPSSecret
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		d, err := scanDevice(tx.QueryRow(ctx, `SELECT `+deviceCols+` FROM devices WHERE id = $1`, id))
@@ -307,43 +323,12 @@ func (s *Service) RevealLAPS(ctx context.Context, id string) (LAPSSecret, error)
 		if err != nil {
 			return fmt.Errorf("read device: %w", err)
 		}
-		l, err := scanLAPS(tx.QueryRow(ctx, `SELECT `+lapsCols+` FROM device_laps WHERE device_id = $1 FOR UPDATE`, id))
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && l.password == nil) {
-			return ErrLAPSNotSet
-		}
-		if err != nil {
-			return fmt.Errorf("read LAPS: %w", err)
-		}
-		pw, err := s.Box.Open(l.password, lapsAD(id))
-		if err != nil {
-			return fmt.Errorf("open password: %w", err)
-		}
-		out = LAPSSecret{Account: l.account, Password: string(pw), SetAt: *l.setAt}
-		if l.previous != nil && l.previousSetAt != nil {
-			if prev, err := s.Box.Open(l.previous, lapsAD(id)); err == nil {
-				out.Previous = &LAPSPrevious{Password: string(prev), SetAt: *l.previousSetAt}
-			}
-		}
-		// Only the first reveal of a password starts the delay before it
-		// changes: showing it again must not postpone the change. Every
-		// reveal is in the audit.
-		if l.revealedAt == nil || !l.revealedAt.After(*l.setAt) {
-			now := s.now().UTC().Truncate(time.Microsecond) // as stored
-			by := audit.ActorFrom(ctx).Name
-			if _, err := tx.Exec(ctx, `UPDATE device_laps SET revealed_at = $2, revealed_by = $3 WHERE device_id = $1`, id, now, by); err != nil {
-				return fmt.Errorf("record reveal: %w", err)
-			}
-			l.revealedAt = &now
-		}
 		st, err := readSettings(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if st.lapsEnabled(d.Facts) {
-			out.ChangesAt = st.readChange(l)
-		}
-		return s.record(ctx, tx, audit.Entry{Action: "device.laps_reveal", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name,
-			Details: map[string]any{"account": l.account, "previous": out.Previous != nil}})
+		out, err = s.reveal(ctx, tx, lapsSubject{deviceLAPS, d.ID, d.Name}, st, st.lapsEnabled(d.Facts))
+		return err
 	})
 	if err != nil {
 		return LAPSSecret{}, err //nolint:wrapcheck // wrapped inside.
@@ -366,34 +351,81 @@ func (s *Service) RotateLAPS(ctx context.Context, id string) (LAPSStatus, error)
 		if err != nil {
 			return err
 		}
-		switch {
-		case !st.lapsEnabled(d.Facts):
-			return ErrLAPSDisabled
-		case !lapsSupported(d.Facts):
-			return ErrLAPSUnsupported
-		}
-		l, err := lockLAPS(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if l.requested == "" || l.reason != LAPSManual {
-			nonce, err := randomString(16, base62)
-			if err != nil {
-				return err
-			}
-			now := s.now().UTC()
-			if _, err := tx.Exec(ctx, `UPDATE device_laps SET requested = $2, requested_reason = $3, requested_at = $4,
-last_error = '', error_at = NULL WHERE device_id = $1`, id, nonce, LAPSManual, now); err != nil {
-				return fmt.Errorf("ask for a LAPS change: %w", err)
-			}
-			l.requested, l.reason, l.requestedAt, l.lastError, l.errorAt = nonce, LAPSManual, &now, "", nil
-		}
-		out = st.status(l, d.Facts)
-		return s.record(ctx, tx, audit.Entry{Action: "device.laps_rotate", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name,
-			Details: map[string]any{"account": l.account}})
+		out, err = s.rotate(ctx, tx, lapsSubject{deviceLAPS, d.ID, d.Name}, st, st.lapsEnabled(d.Facts), lapsSupported(d.Facts))
+		return err
 	})
 	if err != nil {
 		return LAPSStatus{}, err //nolint:wrapcheck // wrapped inside.
 	}
 	return out, nil
+}
+
+// reveal opens the password of a machine and records that it was shown.
+func (s *Service) reveal(ctx context.Context, tx pgx.Tx, sub lapsSubject, st Settings, enabled bool) (LAPSSecret, error) {
+	if s.Box == nil {
+		return LAPSSecret{}, errors.New("devices: no key to open passwords")
+	}
+	k := sub.kind
+	l, err := scanLAPS(tx.QueryRow(ctx, `SELECT `+lapsCols+` FROM `+k.table+` WHERE `+k.key+` = $1 FOR UPDATE`, sub.id))
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && l.password == nil) {
+		return LAPSSecret{}, ErrLAPSNotSet
+	}
+	if err != nil {
+		return LAPSSecret{}, fmt.Errorf("read LAPS: %w", err)
+	}
+	pw, err := s.Box.Open(l.password, k.sealAD(sub.id))
+	if err != nil {
+		return LAPSSecret{}, fmt.Errorf("open password: %w", err)
+	}
+	out := LAPSSecret{Account: l.account, Password: string(pw), SetAt: *l.setAt}
+	if l.previous != nil && l.previousSetAt != nil {
+		if prev, err := s.Box.Open(l.previous, k.sealAD(sub.id)); err == nil {
+			out.Previous = &LAPSPrevious{Password: string(prev), SetAt: *l.previousSetAt}
+		}
+	}
+	// Only the first reveal of a password starts the delay before it
+	// changes: showing it again must not postpone the change. Every reveal
+	// is in the audit.
+	if l.revealedAt == nil || !l.revealedAt.After(*l.setAt) {
+		now := s.now().UTC().Truncate(time.Microsecond) // as stored
+		by := audit.ActorFrom(ctx).Name
+		if _, err := tx.Exec(ctx, `UPDATE `+k.table+` SET revealed_at = $2, revealed_by = $3 WHERE `+k.key+` = $1`, sub.id, now, by); err != nil {
+			return LAPSSecret{}, fmt.Errorf("record reveal: %w", err)
+		}
+		l.revealedAt = &now
+	}
+	if enabled {
+		out.ChangesAt = st.readChange(l)
+	}
+	return out, s.record(ctx, tx, audit.Entry{Action: k.action + ".laps_reveal", TargetType: k.target, TargetID: sub.id, TargetName: sub.name,
+		Details: map[string]any{"account": l.account, "previous": out.Previous != nil}})
+}
+
+// rotate asks for a new password at the machine's next request.
+func (s *Service) rotate(ctx context.Context, tx pgx.Tx, sub lapsSubject, st Settings, enabled, supported bool) (LAPSStatus, error) {
+	switch {
+	case !enabled:
+		return LAPSStatus{}, ErrLAPSDisabled
+	case !supported:
+		return LAPSStatus{}, ErrLAPSUnsupported
+	}
+	k := sub.kind
+	l, err := lockLAPS(ctx, tx, k, sub.id)
+	if err != nil {
+		return LAPSStatus{}, err
+	}
+	if l.requested == "" || l.reason != LAPSManual {
+		nonce, err := randomString(16, base62)
+		if err != nil {
+			return LAPSStatus{}, err
+		}
+		now := s.now().UTC()
+		if _, err := tx.Exec(ctx, `UPDATE `+k.table+` SET requested = $2, requested_reason = $3, requested_at = $4,
+last_error = '', error_at = NULL WHERE `+k.key+` = $1`, sub.id, nonce, LAPSManual, now); err != nil {
+			return LAPSStatus{}, fmt.Errorf("ask for a LAPS change: %w", err)
+		}
+		l.requested, l.reason, l.requestedAt, l.lastError, l.errorAt = nonce, LAPSManual, &now, "", nil
+	}
+	return st.status(l, enabled, supported), s.record(ctx, tx, audit.Entry{Action: k.action + ".laps_rotate", TargetType: k.target,
+		TargetID: sub.id, TargetName: sub.name, Details: map[string]any{"account": l.account}})
 }

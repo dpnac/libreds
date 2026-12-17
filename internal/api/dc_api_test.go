@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -92,6 +93,7 @@ func TestControllersAPI(t *testing.T) {
 		s[0].(map[string]any)["group"] != "domain admins" || s[0].(map[string]any)["no_password"] != nil {
 		t.Fatalf("policy = %v", pol)
 	}
+	testControllerLAPS(t, admin, comp, bearer, id1, id2)
 	c := admin.must(200, "GET", "/controllers", nil)["controllers"].([]any)[0].(map[string]any)
 	jobs := c["jobs"].([]any)
 	if c["status"] != "failed" || c["error"] != "échec de samba-tool" || len(jobs) != 1 || jobs[0].(map[string]any)["output"] != "journal" {
@@ -132,6 +134,11 @@ func TestControllersAPI(t *testing.T) {
 	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/install", nil)
 	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password", nil)
 	ro.expectErr(403, "forbidden", "POST", "/directory/admin-password/rotate", nil)
+	if cs := ro.must(200, "GET", "/controllers/laps", nil)["controllers"].([]any); len(cs) != 2 {
+		t.Fatalf("read-only controllers LAPS = %v", cs)
+	}
+	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/reveal", nil)
+	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/rotate", nil)
 	// A console session is no companion credential.
 	ro.expectErr(401, "unauthorized", "POST", "/dc/poll", nil)
 	ro.expectErr(401, "unauthorized", "POST", "/dc/policy", nil)
@@ -273,5 +280,84 @@ func TestControllerVersionState(t *testing.T) {
 		if got := versionState(tc.console, dcproto.Facts{Companion: tc.companion, Console: tc.host}); got != tc.want {
 			t.Errorf("versionState(%q, %q, %q) = %q, want %q", tc.console, tc.companion, tc.host, got, tc.want)
 		}
+	}
+}
+
+// testControllerLAPS: the companion of the primary (dc1) changes root's
+// password when the console asks; the replica's companion (dc2) has not
+// announced the feature.
+func testControllerLAPS(t *testing.T, admin, comp *client, bearer []string, id1, id2 string) {
+	t.Helper()
+	lapsOf := func(id string) map[string]any {
+		for _, c := range admin.must(200, "GET", "/controllers/laps", nil)["controllers"].([]any) {
+			if c := c.(map[string]any); c["id"] == id {
+				return c["laps"].(map[string]any)
+			}
+		}
+		t.Fatalf("controller %s not listed", id)
+		return nil
+	}
+	policy := func(body any) map[string]any {
+		t.Helper()
+		r := comp.do("POST", "/dc/policy", body, bearer...)
+		if r.status != 200 {
+			t.Fatalf("policy = %d %v", r.status, r.body)
+		}
+		return r.body
+	}
+	// Off by default; an older companion (no body) is asked nothing.
+	if l := lapsOf(id1); l["enabled"] != false || l["supported"] != false {
+		t.Fatalf("laps = %v", l)
+	}
+	if p := policy(map[string]any{"features": []string{"laps"}}); p["laps"] != nil {
+		t.Fatalf("asked while disabled: %v", p)
+	}
+	admin.expectErr(409, "laps_disabled", "POST", "/controllers/"+id1+"/laps/rotate", nil)
+	admin.must(200, "PUT", "/devices/settings", map[string]any{"laps_controllers": true})
+	if l := lapsOf(id1); l["enabled"] != true || l["supported"] != true {
+		t.Fatalf("laps = %v", l)
+	}
+	if l := lapsOf(id2); l["supported"] != false {
+		t.Fatalf("replica laps = %v", l)
+	}
+	admin.expectErr(409, "laps_unsupported", "POST", "/controllers/"+id2+"/laps/rotate", nil)
+	admin.expectErr(404, "laps_not_set", "POST", "/controllers/"+id1+"/laps/reveal", nil)
+	admin.expectErr(404, "not_found", "POST", "/controllers/not-a-uuid/laps/reveal", nil)
+	if p := policy(nil); p["laps"] != nil {
+		t.Fatalf("old companion asked: %v", p)
+	}
+
+	// First password: asked, reported, acknowledged, sealed.
+	n1 := policy(map[string]any{"features": []string{"laps"}})["laps"].(map[string]any)["nonce"].(string)
+	const pw = "Fictif-Root-7kQ!r2Xv_Pm9"
+	p := policy(map[string]any{"features": []string{"laps"}, "laps": map[string]any{"nonce": n1, "account": "root", "password": pw}})
+	if p["laps_ack"] != n1 || p["laps"] != nil {
+		t.Fatalf("report = %v", p)
+	}
+	if l := lapsOf(id1); l["account"] != "root" || l["set_at"] == nil || l["pending"] != false || l["next_change"] == nil {
+		t.Fatalf("laps = %v", l)
+	}
+	sec := admin.do("POST", "/controllers/"+id1+"/laps/reveal", nil)
+	if sec.status != 200 || sec.body["password"] != pw || sec.body["account"] != "root" || sec.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("reveal = %d %v", sec.status, sec.body)
+	}
+	if l := admin.must(200, "POST", "/controllers/"+id1+"/laps/rotate", nil); l["pending"] != true || l["pending_reason"] != "manual" {
+		t.Fatalf("rotate = %v", l)
+	}
+	if n2 := policy(map[string]any{"features": []string{"laps"}})["laps"].(map[string]any)["nonce"]; n2 == n1 {
+		t.Fatal("same nonce")
+	}
+
+	// Audit: change, reveal, request; never the password.
+	raw := ""
+	for _, a := range []string{"dc.laps_change", "dc.laps_reveal", "dc.laps_rotate"} {
+		ev := admin.must(200, "GET", "/audit?action="+a, nil)["events"].([]any)
+		if len(ev) != 1 || ev[0].(map[string]any)["target_name"] != "dc1" {
+			t.Fatalf("%s events = %v", a, ev)
+		}
+		raw += fmt.Sprint(ev)
+	}
+	if strings.Contains(raw, pw) {
+		t.Fatal("password in the audit")
 	}
 }

@@ -11,6 +11,8 @@ package dcproto
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/dpnac/libreds/internal/agentproto"
 )
 
 // Job kinds.
@@ -235,4 +237,15 @@ type SudoGrant struct {
 type Policy struct {
 	NetBIOS string      `json:"netbios"`
 	Sudo    []SudoGrant `json:"sudo"`
+	// LAPS asks for a new root password; LAPSAck acknowledges the report
+	// sent (see agentproto.SyncResponse).
+	LAPS    *agentproto.LAPSRequest `json:"laps,omitempty"`
+	LAPSAck string                  `json:"laps_ack,omitempty"`
+}
+
+// PolicyRequest is the body of POST /dc/policy (companions before 0.5.2
+// send none): what the companion supports and its LAPS report.
+type PolicyRequest struct {
+	Features []string               `json:"features,omitempty"`
+	LAPS     *agentproto.LAPSReport `json:"laps,omitempty"`
 }

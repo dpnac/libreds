@@ -1092,7 +1092,27 @@ paths:
         for all servers, merged per group (lower case); the companion writes
         them to /etc/sudoers.d/libreds-dc as NETBIOS\group (winbind names),
         checked by visudo, and removes the file when there is none.
+        Companions 0.5.2 and later send what they support and their LAPS
+        report (root password of the controller's host); older ones send
+        no body.
       security: [{ companion: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                features: { type: array, items: { type: string, enum: [laps] } }
+                laps:
+                  type: object
+                  description: Outcome of a root password change, sent until acknowledged (laps_ack)
+                  properties:
+                    nonce: { type: string }
+                    account: { type: string }
+                    password: { type: string, description: The new password; empty when error says why it was not changed }
+                    set_at: { type: string, format: date-time }
+                    error: { type: string }
       responses:
         "200":
           description: Policy
@@ -1157,6 +1177,66 @@ paths:
       tags: [devices]
       operationId: rotateLAPS
       summary: Ask the agent for a new local administrator password at its next sync
+      x-permission: devices.secrets
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LAPSStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /controllers/laps:
+    get:
+      tags: [devices]
+      operationId: listControllersLAPS
+      summary: Root password status of the domain controllers' hosts (never the password)
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Controllers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controllers:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string, format: uuid }
+                        hostname: { type: string, example: dc1 }
+                        role: { type: string, enum: [primary, replica] }
+                        laps: { $ref: "#/components/schemas/LAPSStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /controllers/{id}/laps/reveal:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [devices]
+      operationId: revealControllerLAPS
+      summary: Show the root password of a controller's host (recorded in the audit; it changes some hours later)
+      x-permission: devices.secrets
+      responses:
+        "200":
+          description: Password
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LAPSSecret" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /controllers/{id}/laps/rotate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [devices]
+      operationId: rotateControllerLAPS
+      summary: Ask the companion for a new root password at its next request
       x-permission: devices.secrets
       responses:
         "200":
@@ -3867,6 +3947,7 @@ components:
         short_names: { type: boolean, description: "Accounts are known on servers by their name alone (alice), not alice@domain" }
         laps_windows: { type: boolean, description: Manage the password of the built-in Administrator of Windows computers }
         laps_linux: { type: boolean, description: Manage the root password of Linux servers }
+        laps_controllers: { type: boolean, description: "Manage the root password of the domain controllers' hosts (libreds-dc 0.5.2 and later)" }
         laps_max_age_days: { type: integer, minimum: 1, maximum: 365, default: 30 }
         laps_after_read_hours: { type: integer, minimum: 0, maximum: 168, default: 8, description: "Hours after the password was shown before it changes; 0: never" }
     ControllerPolicy:
@@ -3882,6 +3963,12 @@ components:
             properties:
               group: { type: string, example: domain admins }
               no_password: { type: boolean }
+        laps:
+          type: object
+          description: Asks for a new root password (companions 0.5.2 and later)
+          properties:
+            nonce: { type: string }
+        laps_ack: { type: string, description: Nonce of the stored report; the companion forgets that password }
     DevicePolicy:
       type: object
       properties:

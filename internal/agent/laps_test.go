@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"unicode"
 
 	"github.com/dpnac/libreds/internal/agentproto"
 )
@@ -128,7 +127,7 @@ func TestLAPSRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := c.reports[len(c.reports)-1]
-	if last.Nonce != "n3" || last.Password != "" || !strings.Contains(last.Error, "refusé") || a.lapsFailure != nil {
+	if last.Nonce != "n3" || last.Password != "" || !strings.Contains(last.Error, "refusé") || a.laps().Failure() != nil {
 		t.Fatalf("failure report = %+v", last)
 	}
 }
@@ -190,34 +189,5 @@ func TestNoLAPS(t *testing.T) {
 	}
 	if len(c.facts.Features) != 0 || len(c.reports) != 0 {
 		t.Fatalf("features %v reports %v", c.facts.Features, c.reports)
-	}
-}
-
-func TestGeneratePassword(t *testing.T) {
-	seen := map[string]bool{}
-	for range 200 {
-		pw, err := GeneratePassword()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var lower, upper, digit, sym bool
-		for _, r := range pw {
-			switch {
-			case unicode.IsLower(r):
-				lower = true
-			case unicode.IsUpper(r):
-				upper = true
-			case unicode.IsDigit(r):
-				digit = true
-			case strings.ContainsRune(pwSymbols, r):
-				sym = true
-			default:
-				t.Fatalf("unexpected character %q in %q", r, pw)
-			}
-		}
-		if len(pw) != pwLength || !lower || !upper || !digit || !sym || strings.ContainsAny(pw, "0O1lI:") || seen[pw] {
-			t.Fatalf("password %q", pw)
-		}
-		seen[pw] = true
 	}
 }

@@ -408,7 +408,7 @@ func (s *Service) List(ctx context.Context) ([]Device, error) {
 	}
 	for i := range ds {
 		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID).Revision
-		ds[i].LAPS = in.settings.status(laps[ds[i].ID], ds[i].Facts)
+		ds[i].LAPS = in.settings.status(laps[ds[i].ID], in.settings.lapsEnabled(ds[i].Facts), lapsSupported(ds[i].Facts))
 	}
 	return ds, nil
 }
@@ -606,7 +606,7 @@ applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 W
 		return SyncResult{}, err
 	}
 	res := SyncResult{Policy: in.policy(d.ID)}
-	if res.LAPS, res.LAPSAck, err = s.syncLAPS(ctx, d, facts, req.LAPS, in.settings); err != nil {
+	if res.LAPS, res.LAPSAck, err = s.syncLAPS(ctx, lapsSubject{deviceLAPS, d.ID, d.Name}, in.settings.lapsEnabled(facts) && lapsSupported(facts), req.LAPS, in.settings); err != nil {
 		return SyncResult{}, err
 	}
 	return res, nil
@@ -622,6 +622,9 @@ type Settings struct {
 	// built-in administrator (Windows) or of root (Linux).
 	LAPSWindows bool `json:"laps_windows"`
 	LAPSLinux   bool `json:"laps_linux"`
+	// LAPSControllers: the libreds-dc companion manages the password of
+	// root on the domain controllers' hosts.
+	LAPSControllers bool `json:"laps_controllers"`
 	// LAPSMaxAgeDays: the password changes after this many days.
 	LAPSMaxAgeDays int `json:"laps_max_age_days"`
 	// LAPSAfterReadHours: the password changes this many hours after it
@@ -634,6 +637,7 @@ type SettingsInput struct {
 	ShortNames         *bool `json:"short_names"`
 	LAPSWindows        *bool `json:"laps_windows"`
 	LAPSLinux          *bool `json:"laps_linux"`
+	LAPSControllers    *bool `json:"laps_controllers"`
 	LAPSMaxAgeDays     *int  `json:"laps_max_age_days"`
 	LAPSAfterReadHours *int  `json:"laps_after_read_hours"`
 }
@@ -645,8 +649,8 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 func readSettings(ctx context.Context, q db.Querier) (Settings, error) {
 	var st Settings
-	if err := q.QueryRow(ctx, `SELECT short_names, laps_windows, laps_linux, laps_max_age_days, laps_after_read_hours FROM device_settings`).
-		Scan(&st.ShortNames, &st.LAPSWindows, &st.LAPSLinux, &st.LAPSMaxAgeDays, &st.LAPSAfterReadHours); err != nil {
+	if err := q.QueryRow(ctx, `SELECT short_names, laps_windows, laps_linux, laps_controllers, laps_max_age_days, laps_after_read_hours FROM device_settings`).
+		Scan(&st.ShortNames, &st.LAPSWindows, &st.LAPSLinux, &st.LAPSControllers, &st.LAPSMaxAgeDays, &st.LAPSAfterReadHours); err != nil {
 		return st, fmt.Errorf("read device settings: %w", err)
 	}
 	return st, nil
@@ -669,6 +673,7 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Setting
 		set(&after.ShortNames, in.ShortNames)
 		set(&after.LAPSWindows, in.LAPSWindows)
 		set(&after.LAPSLinux, in.LAPSLinux)
+		set(&after.LAPSControllers, in.LAPSControllers)
 		fe := FieldErrors{}
 		if in.LAPSMaxAgeDays != nil {
 			if *in.LAPSMaxAgeDays < 1 || *in.LAPSMaxAgeDays > 365 {
@@ -686,8 +691,8 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Setting
 			return fe
 		}
 		if _, err := tx.Exec(ctx, `UPDATE device_settings SET short_names = $1, laps_windows = $2, laps_linux = $3,
-laps_max_age_days = $4, laps_after_read_hours = $5, updated_at = now()`,
-			after.ShortNames, after.LAPSWindows, after.LAPSLinux, after.LAPSMaxAgeDays, after.LAPSAfterReadHours); err != nil {
+laps_max_age_days = $4, laps_after_read_hours = $5, laps_controllers = $6, updated_at = now()`,
+			after.ShortNames, after.LAPSWindows, after.LAPSLinux, after.LAPSMaxAgeDays, after.LAPSAfterReadHours, after.LAPSControllers); err != nil {
 			return fmt.Errorf("update device settings: %w", err)
 		}
 		return s.record(ctx, tx, audit.Entry{Action: "device_settings.update", TargetType: TargetSettings, TargetName: "servers", Before: before, After: after})
