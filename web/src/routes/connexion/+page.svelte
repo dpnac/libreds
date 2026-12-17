@@ -5,6 +5,8 @@
 	import { page } from '$app/state';
 	import { api, ApiError, type SSOStatus, type Stage, type UserSignIn, type UserStage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
+	import { branding } from '#lib/branding.svelte.ts';
+	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
@@ -250,6 +252,7 @@
 			{#if !challenge}<button type="button" class="btn" onclick={() => window.location.reload()}>Réessayer</button>{/if}
 		{:else if step === 'credentials'}
 			<form class="stack" onsubmit={signIn}>
+				{#if branding.value.welcome_text}<p class="welcome">{branding.value.welcome_text}</p>{/if}
 				<label class="field"
 					>Identifiant<input class="inp" bind:value={username} autocomplete="username" required placeholder="identifiant ou adresse e-mail" /></label
 				>
@@ -264,7 +267,7 @@
 					>
 					<p class="muted small" style="margin: 0">Pour un ordinateur du domaine : votre session Windows ou Linux vous connecte sans mot de passe.</p>
 				{/if}
-				<p class="muted small" style="margin: 0">Mot de passe oublié ? Contactez votre administrateur.</p>
+				<p class="muted small welcome">{branding.value.help_text || 'Mot de passe oublié ? Contactez votre administrateur.'}</p>
 			</form>
 		{:else if step === 'mfa'}
 			<form class="stack" onsubmit={verify}>
@@ -302,4 +305,5 @@
 			<button type="button" class="btnp" disabled={!kept} onclick={() => proceed(stageAfterCodes)}>Continuer</button>
 		{/if}
 	</div>
+	<BrandFooter />
 </div>

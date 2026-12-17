@@ -2,6 +2,7 @@
 	// Errors of the OAuth 2.0 server (Hydra), e.g. an unknown application or
 	// a redirect address that is not registered.
 	import { page } from '$app/state';
+	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 
 	const known: Record<string, string> = {
@@ -33,4 +34,5 @@
 		{/if}
 		<a class="btn" href="/compte">Mon espace</a>
 	</div>
+	<BrandFooter />
 </div>

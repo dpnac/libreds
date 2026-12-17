@@ -81,7 +81,7 @@ export const nav: NavGroup[] = [
 			{ path: '/monitoring', label: 'Supervision', phase: 1, perm: 'system.read' },
 			{ path: '/backups', label: 'Sauvegardes', phase: 6 },
 			{ path: '/api-webhooks', label: 'API & webhooks', phase: 6 },
-			{ path: '/branding', label: 'Page de connexion', phase: 3 },
+			{ path: '/branding', label: 'Personnalisation', phase: 1, perm: 'system.read' },
 			{ path: '/audit', label: 'Journal d’audit', phase: 1, perm: 'audit.read' },
 			{ path: '/settings', label: 'Paramètres', phase: 2 }
 		]

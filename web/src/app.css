@@ -98,7 +98,9 @@ label.field { font-size: 13px; font-weight: 500; display: flex; flex-direction: 
 .avatar { width: 32px; height: 32px; border-radius: 50%; background: #e0e7ff; color: var(--link); font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 pre.json { font-family: var(--mono); font-size: 12px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0; overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-all; }
 
-.auth-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 16px; gap: 16px; }
+.auth-wrap { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 40px 16px; gap: 16px; background-color: var(--auth-bg, transparent); background-image: var(--auth-bg-image, none); background-size: cover; background-position: center; }
+.auth-wrap > .brand-footer { background: color-mix(in srgb, var(--surface) 85%, transparent); border-radius: 10px; padding: 8px 14px; }
+.welcome { margin: 0; white-space: pre-line; }
 .auth-card { width: 100%; max-width: 420px; padding: 28px; display: flex; flex-direction: column; gap: 14px; }
 .auth-card.wide { max-width: 560px; }
 

@@ -135,7 +135,16 @@ const fieldLabels: Record<string, string> = {
 	client_credentials: 'Jetons sans utilisateur',
 	scope: 'Portées demandées',
 	user: 'Utilisateur',
-	account: 'Compte de service'
+	account: 'Compte de service',
+	display_name: 'Nom affiché',
+	primary_color: 'Couleur principale',
+	background_color: 'Couleur de fond',
+	welcome_text: 'Message d’accueil',
+	help_text: 'Texte d’aide',
+	footer: 'Pied de page',
+	links: 'Liens',
+	logo: 'Logo',
+	background: 'Image de fond'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -153,6 +162,11 @@ const fieldCodes: Record<string, string> = {
 	unknown_scope: 'portée inconnue',
 	allowed_groups_required: 'choisissez d’abord des groupes autorisés',
 	no_users: 'pas d’utilisateurs pour un compte de service',
+	low_contrast: 'trop claire : le texte blanc des boutons ne serait pas lisible (contraste 4,5:1 au moins)',
+	invalid_url: 'adresse https:// ou mailto: attendue',
+	too_large: 'image trop lourde (logo 256 Ko, fond 2 Mo au plus)',
+	unsupported_type: 'format non pris en charge (PNG, JPEG, WebP ; SVG pour le logo)',
+	unsafe_svg: 'SVG refusé : scripts, liens externes et contenus actifs sont interdits',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
 	exists:
 		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'

@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { api } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
+	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 
 	let error = $state('');
@@ -29,4 +30,5 @@
 			<p class="muted" aria-busy="true" style="margin: 0">Fermeture de la session…</p>
 		{/if}
 	</div>
+	<BrandFooter />
 </div>

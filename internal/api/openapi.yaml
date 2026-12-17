@@ -2953,6 +2953,76 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /branding:
+    get:
+      tags: [branding]
+      operationId: getBranding
+      summary: Look of the sign-in pages, Mon espace and the console (public)
+      security: []
+      responses:
+        "200":
+          description: Branding (empty values mean the LibreDS default)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Branding" }
+    put:
+      tags: [branding]
+      operationId: updateBranding
+      summary: Change the branding
+      description: >
+        Fields left out are kept. Images are data URLs (base64); an empty
+        string removes the image. Logo: PNG, JPEG, WebP or SVG (no script,
+        event handler, external reference), 256 KiB; background: PNG, JPEG
+        or WebP, 2 MiB. The main colour must keep a 4.5:1 contrast with
+        white text. Field error codes: invalid, too_long, low_contrast,
+        too_many, invalid_url, too_large, unsupported_type, unsafe_svg.
+        Audit: branding.update (images by size and digest only).
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BrandingInput" }
+      responses:
+        "200":
+          description: Branding
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Branding" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /branding/logo:
+    get:
+      tags: [branding]
+      operationId: brandingLogo
+      summary: The logo (public; ETag, served with a sandbox policy)
+      security: []
+      responses:
+        "200":
+          description: Image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304": { description: Not modified }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /branding/background:
+    get:
+      tags: [branding]
+      operationId: brandingBackground
+      summary: The background image of the sign-in pages (public; ETag)
+      security: []
+      responses:
+        "200":
+          description: Image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304": { description: Not modified }
+        "404": { $ref: "#/components/responses/Error" }
+
   /sign-in:
     get:
       tags: [sign-in]
@@ -3555,6 +3625,39 @@ components:
         application's allowed groups the user belongs to, nested groups
         included (requires allowed_groups: groups_claim
         allowed_groups_required otherwise). Service accounts: requested.
+    BrandingLink:
+      type: object
+      required: [label, url]
+      properties:
+        label: { type: string, maxLength: 40 }
+        url: { type: string, description: "https:// or mailto: address" }
+    Branding:
+      type: object
+      properties:
+        display_name: { type: string, description: Name shown next to the logo (LibreDS when empty) }
+        primary_color: { type: string, description: "#rrggbb, buttons and links" }
+        background_color: { type: string, description: "#rrggbb, behind the sign-in card" }
+        welcome_text: { type: string }
+        help_text: { type: string, description: Under the sign-in form (replaces the default text) }
+        footer: { type: string }
+        links: { type: array, items: { $ref: "#/components/schemas/BrandingLink" } }
+        logo_url: { type: string, description: Relative URL with a version, absent without a logo }
+        background_url: { type: string }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    BrandingInput:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name: { type: string, maxLength: 60 }
+        primary_color: { type: string }
+        background_color: { type: string }
+        welcome_text: { type: string, maxLength: 500 }
+        help_text: { type: string, maxLength: 300 }
+        footer: { type: string, maxLength: 300 }
+        links: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/BrandingLink" } }
+        logo: { type: string, description: "data:image/…;base64,… or empty to remove" }
+        background: { type: string, description: "data:image/…;base64,… or empty to remove" }
     SSOTokenAuth:
       type: string
       enum: [client_secret_basic, client_secret_post]

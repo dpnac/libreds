@@ -218,3 +218,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   étranger), clé dérivée avec le sel `host/<nom>.<domaine>@ROYAUME`, ancienne clé gardée 12 h ; `POST /sign-in/kerberos`
   (401 `negotiate` + `WWW-Authenticate`, NTLM refusé, `amr` `wia`, MFA selon `nextStage`) ; noms du SSO poussés aux
   agents (`Policy.IntegratedAuthHosts`, `agent.MergeAllowlist`) ; test réel avec le client gokrb5 contre le KDC de test.
+- Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
+  par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
+  sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à
+  `/branding` (`brandingBodyBytes`). Console : `#lib/branding.svelte.ts` (variables CSS, cache localStorage),
+  `Logo.svelte`, `BrandFooter.svelte`.

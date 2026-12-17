@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { api, ApiError, type AppPassword, type MyAccount, type MyApp, type SSOStatus, type UserSession } from '#lib/api.ts';
 	import { appExpiries, appUsageLabel, appUsages, errorMessage, formatDate, relative } from '#lib/i18n.ts';
+	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
@@ -378,6 +379,7 @@
 			</div>
 		{/if}
 	</main>
+	<div class="foot"><BrandFooter /></div>
 </div>
 
 {#if apOpen}
@@ -427,6 +429,7 @@
 <style>
 	.self { min-height: 100vh; background: var(--bg); }
 	.top { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+	.foot { display: flex; justify-content: center; padding: 0 24px 24px; }
 	.body { max-width: 1100px; margin: 0 auto; padding: 24px; }
 	.body h1 { margin: 0 0 18px; font-size: 24px; }
 	.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 20px; align-items: start; }

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, type AuditEvent, type Controller, type SystemInfo } from '#lib/api.ts';
+	import { api, ApiError, type AuditEvent, type Controller, type SSOClient, type SSOSettings, type SystemInfo } from '#lib/api.ts';
 	import { actionLabels, errorMessage, relative } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -7,6 +7,9 @@
 	let recent = $state<AuditEvent[]>([]);
 	let error = $state('');
 	let controllers = $state<Controller[] | null>(null);
+	// Single sign-on (Ory Hydra): null while unknown, 'none' without the module.
+	let sso = $state<SSOSettings | 'none' | null>(null);
+	let apps = $state<number | null>(null);
 
 	$effect(() => {
 		if (can('system.read')) {
@@ -14,6 +17,17 @@
 			api<{ controllers: Controller[] }>('GET', '/controllers')
 				.then((r) => (controllers = r.controllers))
 				.catch(() => (controllers = null));
+		}
+		if (can('sso.read')) {
+			api<SSOSettings>('GET', '/sso/settings')
+				.then((r) => {
+					sso = r;
+					if (r.enabled)
+						api<{ clients: SSOClient[] }>('GET', '/sso/clients')
+							.then((c) => (apps = c.clients.filter((x) => x.kind !== 'service').length))
+							.catch(() => {});
+				})
+				.catch((e) => (sso = e instanceof ApiError && e.code === 'sso_disabled' ? 'none' : null));
 		}
 		if (can('audit.read'))
 			api<{ events: AuditEvent[] }>('GET', '/audit?limit=6')
@@ -35,11 +49,23 @@
 	// Controllers whose packages are older than this console.
 	const outdated = $derived((controllers ?? []).filter((c) => c.version_state === 'outdated').length);
 
+	// Ory Hydra: from the SSO settings (installed, enabled, running).
+	const hydra = $derived.by(() => {
+		if (sso === null) return { label: 'Inconnu', cls: '' };
+		if (sso === 'none') return { label: 'Indisponible', cls: '' };
+		if (!sso.installed) return { label: 'Non installé', cls: '' };
+		if (!sso.enabled) return { label: 'Désactivé', cls: '' };
+		return sso.running ? { label: 'Opérationnel', cls: 'ok' } : { label: 'Arrêté', cls: 'bad' };
+	});
+	const hydraDetail = $derived.by(() => {
+		const parts = ['OIDC / OAuth 2.0'];
+		if (sso && sso !== 'none' && sso.enabled && sso.issuer) parts.push(sso.issuer.replace(/^https:\/\//, ''));
+		if (apps !== null) parts.push(`${apps} application(s)`);
+		return parts.join(' — ');
+	});
+
 	// Building blocks LibreDS drives; connectors arrive with later phases.
-	const modules = [
-		{ name: 'Ory Hydra', detail: 'OIDC / OAuth 2.0', phase: 3 },
-		{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 }
-	];
+	const modules = [{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 }];
 </script>
 
 <svelte:head><title>Vue d’ensemble — LibreDS</title></svelte:head>
@@ -88,6 +114,12 @@
 				<div class="row" style="justify-content: space-between"><b>Samba AD DC</b><span class="chip {samba.cls}">{samba.label}</span></div>
 				<span class="muted small">Annuaire, Kerberos, DNS, GPO — {(controllers ?? []).filter((c) => c.status === 'active').length} contrôleur(s) actif(s)</span>
 			</a>
+			{#if can('sso.read')}
+				<a class="mod" href="/sso">
+					<div class="row" style="justify-content: space-between"><b>Ory Hydra</b><span class="chip {hydra.cls}">{hydra.label}</span></div>
+					<span class="muted small">{hydraDetail}</span>
+				</a>
+			{/if}
 			{#each modules as m (m.name)}
 				<div class="mod">
 					<div class="row" style="justify-content: space-between"><b>{m.name}</b><span class="chip">Non configuré</span></div>

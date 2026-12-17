@@ -64,6 +64,8 @@ func TestSSOHost(t *testing.T) {
 	}
 	br.expectErr(401, "unauthorized", "GET", "/account", nil)
 	br.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
+	br.must(200, "GET", "/branding", nil)
+	br.expectErr(404, "not_found", "PUT", "/branding", map[string]any{"display_name": "x"})
 	// Not the administration API, nor its sign-in or the setup.
 	br.expectErr(404, "not_found", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 	br.expectErr(404, "not_found", "GET", "/setup", nil)

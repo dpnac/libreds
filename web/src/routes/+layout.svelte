@@ -6,6 +6,7 @@
 	import { auth, refresh, requiredPath } from '#lib/session.svelte.ts';
 	import { errorMessage } from '#lib/i18n.ts';
 	import Shell from '#lib/components/Shell.svelte';
+	import { loadBranding } from '#lib/branding.svelte.ts';
 	import type { Snippet } from 'svelte';
 
 	let { children }: { children: Snippet } = $props();
@@ -16,6 +17,10 @@
 	// own session and never use the administrator's.
 	const isUserPage = (path: string) => path === '/compte' || path === '/connexion' || path.startsWith('/connexion/');
 	let loadError = $state('');
+
+	$effect(() => {
+		loadBranding();
+	});
 
 	const userPage = $derived(isUserPage(page.url.pathname));
 

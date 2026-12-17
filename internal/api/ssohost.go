@@ -96,6 +96,8 @@ func ssoAllowed(r *http.Request, admin *http.ServeMux) bool {
 		return true
 	case underPath(p, apiPrefix+"/sign-in"), underPath(p, apiPrefix+"/account"):
 		return true
+	case underPath(p, apiPrefix+"/branding") && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return true
 	case strings.HasPrefix(p, "/api/"):
 		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			return false

@@ -67,13 +67,18 @@ func writeError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 // decodeJSON reads a JSON object into v, refusing unknown fields, trailing
 // data and oversized bodies.
 func decodeJSON(r *http.Request, v any) error {
+	return decodeJSONMax(r, v, maxBodyBytes)
+}
+
+// decodeJSONMax is decodeJSON with a larger body limit (images).
+func decodeJSONMax(r *http.Request, v any, maxBytes int64) error {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		mt, _, err := mime.ParseMediaType(ct)
 		if err != nil || mt != "application/json" {
 			return errorf(http.StatusUnsupportedMediaType, "unsupported_media_type", "Content-Type must be application/json")
 		}
 	}
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes+1))
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBytes+1))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		if errors.Is(err, io.EOF) {

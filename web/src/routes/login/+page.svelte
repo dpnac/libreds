@@ -3,6 +3,8 @@
 	import { api, type Stage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
 	import { auth, refresh, requiredPath } from '#lib/session.svelte.ts';
+	import { branding } from '#lib/branding.svelte.ts';
+	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
 
 	let username = $state('');
@@ -63,6 +65,7 @@
 		<Logo />
 		{#if step === 'password'}
 			<h1 style="font-size: 22px">Connexion à la console</h1>
+			{#if branding.value.welcome_text}<p class="welcome muted">{branding.value.welcome_text}</p>{/if}
 			<label class="field">Identifiant<input class="inp" bind:value={username} autocomplete="username" required /></label>
 			<label class="field"
 				>Mot de passe<input class="inp" type="password" bind:value={password} autocomplete="current-password" required /></label
@@ -79,4 +82,5 @@
 		<button type="submit" class="btnp" disabled={busy}>{step === 'password' ? 'Se connecter' : 'Vérifier'}</button>
 		{#if step === 'mfa'}<button type="button" class="btn" onclick={back}>Retour</button>{/if}
 	</form>
+	<BrandFooter />
 </div>

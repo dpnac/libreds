@@ -198,6 +198,26 @@ d'audit (`sso.sign_in`).
 applications, change son mot de passe, reconfigure son application d'authentification, renouvelle ses
 codes de secours, crée ses mots de passe d'application (messagerie, CalDAV…) et ferme ses sessions.
 
+## Personnalisation
+
+Page **Personnalisation** (permission `settings.write` pour modifier, `system.read` pour consulter) :
+apparence des pages de connexion du SSO, de Mon espace, de la page de connexion de la console et de sa
+barre latérale, avec un aperçu en direct.
+
+- **Nom affiché** à côté du logo ; laissez-le vide si le logo contient déjà le nom.
+- **Logo** : PNG, JPEG, WebP ou SVG, 256 Ko au plus. Un SVG contenant du script, des gestionnaires
+  d'événements, des liens ou des ressources externes est refusé.
+- **Couleur principale** des boutons et liens : son contraste avec le texte blanc doit atteindre 4,5:1
+  (niveau AA du RGAA / WCAG), sinon elle est refusée.
+- **Fond** des pages de connexion : une couleur et/ou une image (PNG, JPEG ou WebP, 2 Mo au plus).
+- **Message d'accueil** au-dessus du formulaire, **texte d'aide** sous le formulaire du SSO (à la place
+  de « Mot de passe oublié ? Contactez votre administrateur. »), **pied de page** et jusqu'à
+  **4 liens** (`https://` ou `mailto:`) : support, mentions légales…
+
+La personnalisation est publique (`GET /api/v1/branding`, servie aussi par un point d'entrée réservé
+au SSO et par les réplicas) : n'y mettez rien de confidentiel. Chaque modification est tracée dans
+l'audit (`branding.update`, images résumées par leur type, leur taille et leur empreinte).
+
 ## Comptes de service
 
 Pour les scripts, agents et intégrations qui appellent l'**API LibreDS** sans utilisateur :

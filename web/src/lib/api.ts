@@ -464,6 +464,25 @@ export interface SSOClient {
 	sync_error?: string;
 }
 
+/** Look of the sign-in pages, Mon espace and the console. */
+export interface BrandingLink {
+	label: string;
+	url: string;
+}
+export interface Branding {
+	display_name: string;
+	primary_color: string;
+	background_color: string;
+	welcome_text: string;
+	help_text: string;
+	footer: string;
+	links: BrandingLink[];
+	logo_url?: string;
+	background_url?: string;
+	updated_at?: string;
+	updated_by?: string;
+}
+
 export interface SSOStatus {
 	enabled: boolean;
 	/** Sign-in with the Kerberos ticket of a domain computer. */

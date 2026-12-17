@@ -26,6 +26,7 @@ import (
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/branding"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
@@ -108,6 +109,7 @@ type Server struct {
 	sso      *sso.Service
 	ssoProxy http.Handler
 	ssoHosts *ssoHostCache
+	branding *branding.Service
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -132,6 +134,7 @@ func New(o Options) (*Server, error) {
 		sso:      o.SSO,
 		ssoProxy: o.SSOProxy,
 		ssoHosts: &ssoHostCache{load: o.SSOHosts},
+		branding: branding.New(o.Pool),
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -341,6 +344,12 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/users/{id}/sso", access: full, perm: rbac.UsersRead, handler: s.userSSO},
 		{method: "DELETE", path: "/users/{id}/sso/sessions", access: full, perm: rbac.UsersPassword, handler: s.revokeUserSessions},
 		{method: "DELETE", path: "/users/{id}/sso/mfa", access: full, perm: rbac.UsersMFA, handler: s.resetUserMFA},
+
+		// Look of the sign-in pages, Mon espace and the console.
+		{method: "GET", path: "/branding", access: public, handler: s.getBranding},
+		{method: "GET", path: "/branding/logo", access: public, handler: s.brandingImage(branding.ImageLogo)},
+		{method: "GET", path: "/branding/background", access: public, handler: s.brandingImage(branding.ImageBackground)},
+		{method: "PUT", path: "/branding", access: full, perm: rbac.SettingsWrite, handler: s.updateBranding},
 
 		// Sign-in of directory users (applications and Mon espace).
 		{method: "GET", path: "/sign-in", access: public, handler: s.ssoStatus},
@@ -682,7 +691,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				writeError(rec, r, s.log, err)
 				return
 			}
-			r.Body = http.MaxBytesReader(rec, r.Body, maxBodyBytes)
+			limit := int64(maxBodyBytes)
+			if r.URL.Path == apiPrefix+"/branding" {
+				limit = brandingBodyBytes
+			}
+			r.Body = http.MaxBytesReader(rec, r.Body, limit)
 		}
 		next.ServeHTTP(rec, r)
 	})
