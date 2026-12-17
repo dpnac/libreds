@@ -6,6 +6,9 @@
   continuait d'exécuter la version installée lors de la jonction ; la page Ordinateurs affichait donc une
   ancienne version d'agent, et les serveurs n'étaient pas gérés par LAPS. Le paquet redémarre maintenant
   l'agent après chaque mise à jour (Debian et famille Red Hat).
+- Page Administrateurs locaux (LAPS) : un ordinateur dont le premier mot de passe n'est pas encore arrivé
+  affichait « Géré » sans compte ni date ; il affiche maintenant « En attente de l'agent ». La page se
+  rafraîchit toutes les 5 secondes tant qu'un agent a un changement à transmettre.
 
 ## Mise à jour
 

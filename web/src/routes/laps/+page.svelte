@@ -26,10 +26,20 @@
 			error = dirErrorText(err);
 		}
 	}
+	// Refreshed every 30 s, every 5 s while an agent has a change to report.
+	const waiting = $derived((devices ?? []).some((d) => d.laps.enabled && d.laps.supported && !d.laps.error && (d.laps.pending || !d.laps.set_at)));
 	onMount(() => {
-		load();
-		const timer = setInterval(load, 30000);
-		return () => clearInterval(timer);
+		let timer: ReturnType<typeof setTimeout>;
+		let stopped = false;
+		const tick = async () => {
+			await load();
+			if (!stopped) timer = setTimeout(tick, waiting ? 5000 : 30000);
+		};
+		tick();
+		return () => {
+			stopped = true;
+			clearTimeout(timer);
+		};
 	});
 
 	// ------------------------------------------------------- settings
@@ -72,6 +82,7 @@
 		if (!l.supported) return ['Agent à mettre à jour', 'warn', 'L’agent de cet ordinateur est antérieur à la version 0.5.0 : mettez-le à jour.'];
 		if (l.error) return ['Erreur', 'bad', l.error];
 		if (l.pending) return ['Changement en cours', 'warn', `Demandé ${relative(l.requested_at)} (${reasons[l.pending_reason ?? ''] ?? ''}) : appliqué à la prochaine synchronisation de l’agent.`];
+		if (!l.set_at) return ['En attente de l’agent', 'warn', 'Le premier mot de passe est demandé à la prochaine synchronisation de l’agent (une minute au plus).'];
 		return ['Géré', 'ok', 'Le mot de passe est connu de LibreDS et changé automatiquement.'];
 	}
 	const isWindows = (d: Device) => d.facts.platform === 'windows';
