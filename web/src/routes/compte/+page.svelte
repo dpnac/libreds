@@ -1,9 +1,9 @@
 <script lang="ts">
 	// Mon espace: self-service of a directory user signed in through the
 	// single sign-on (profile, applications, password, second factor,
-	// application passwords, sessions).
+	// application passwords, SSH access, sessions).
 	import { goto } from '$app/navigation';
-	import { api, ApiError, type AppPassword, type MyAccount, type MyApp, type SSOStatus, type UserSession } from '#lib/api.ts';
+	import { api, ApiError, type AccountSSH, type AppPassword, type MyAccount, type MyApp, type SSHUserCert, type SSOStatus, type UserSession } from '#lib/api.ts';
 	import { appExpiries, appUsageLabel, appUsages, errorMessage, formatDate, relative } from '#lib/i18n.ts';
 	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
@@ -17,6 +17,7 @@
 	let apps = $state<MyApp[]>([]);
 	let sessions = $state<UserSession[]>([]);
 	let appPasswords = $state<AppPassword[]>([]);
+	let ssh = $state<AccountSSH>({ enabled: false });
 	let loadError = $state('');
 
 	$effect(() => {
@@ -27,7 +28,7 @@
 		try {
 			status = await api<SSOStatus>('GET', '/sign-in').catch(() => ({ enabled: false }));
 			account = await api<MyAccount>('GET', '/account');
-			await Promise.all([loadApps(), loadSessions(), loadAppPasswords()]);
+			await Promise.all([loadApps(), loadSessions(), loadAppPasswords(), loadSSH()]);
 		} catch (e) {
 			if (e instanceof ApiError && (e.status === 401 || e.code === 'stage_required')) {
 				goto('/connexion', { replaceState: true });
@@ -47,6 +48,10 @@
 	}
 	async function loadAppPasswords() {
 		appPasswords = (await api<{ app_passwords: AppPassword[] | null }>('GET', '/account/app-passwords')).app_passwords ?? [];
+	}
+
+	async function loadSSH() {
+		ssh = await api<AccountSSH>('GET', '/account/ssh').catch(() => ({ enabled: false }));
 	}
 
 	async function signOut() {
@@ -151,6 +156,35 @@
 	async function copy(text: string) {
 		await navigator.clipboard.writeText(text);
 		copied = true;
+	}
+
+	// ------------------------------------------------------------ SSH
+	const origin = typeof window === 'undefined' ? '' : window.location.origin;
+	let sshKey = $state('');
+	let sshCert = $state<SSHUserCert | null>(null);
+	let sshError = $state('');
+	let sshCopied = $state('');
+	async function signKey(e: SubmitEvent) {
+		e.preventDefault();
+		sshError = '';
+		try {
+			sshCert = await api<SSHUserCert>('POST', '/account/ssh/certificate', { public_key: sshKey.trim() });
+			sshCopied = '';
+		} catch (err) {
+			sshError = err instanceof ApiError && err.code === 'validation_failed' ? 'Clé publique illisible ou non acceptée (ed25519, ECDSA ou RSA 2048 bits et plus).' : errorMessage(err);
+		}
+	}
+	function downloadCert(c: SSHUserCert) {
+		const url = URL.createObjectURL(new Blob([c.certificate + '\n'], { type: 'text/plain' }));
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = (sshKey.trim().startsWith('ssh-rsa') ? 'id_rsa' : sshKey.trim().startsWith('ecdsa') ? 'id_ecdsa' : 'id_ed25519') + '-cert.pub';
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+	async function sshCopy(what: string, text: string) {
+		await navigator.clipboard.writeText(text);
+		sshCopied = what;
 	}
 
 	// ------------------------------------------------------------ sessions
@@ -358,6 +392,51 @@
 					{#if apListError}<div class="alert error">{apListError}</div>{/if}
 				</section>
 
+				{#if ssh.enabled && ssh.ca}
+					{@const sc = ssh.ca}
+					<section class="card pad stack wide" aria-label="Accès SSH">
+						<div>
+							<h2>Accès SSH</h2>
+							<p class="muted small" style="margin: 2px 0 0">
+								Un certificat SSH valable {sc.user_validity_hours} heure{sc.user_validity_hours > 1 ? 's' : ''} ouvre vos sessions sur les serveurs
+								Linux du domaine, sans clé à faire installer. Comptes : {#each sc.principals ?? [] as p, i (p)}{i ? ', ' : ''}<code>{p}</code>{/each}.
+							</p>
+						</div>
+						<div class="item">
+							<div>
+								<b>Avec libreds-cli (recommandé)</b>
+								<div class="muted small">Une nouvelle clé, validée ici par un code, ajoutée à ssh-agent jusqu’à l’expiration du certificat.</div>
+								<div class="code-row"><code class="mono">libreds-cli ssh login --url {origin}</code>
+									<button type="button" class="btn sm" onclick={() => sshCopy('cmd', `libreds-cli ssh login --url ${origin}`)}>{sshCopied === 'cmd' ? 'Copié' : 'Copier'}</button></div>
+							</div>
+						</div>
+						<form class="item" onsubmit={signKey}>
+							<div class="stack" style="gap: 8px">
+								<b>Avec votre clé</b>
+								<span class="muted small">Collez votre clé publique (contenu de <code>~/.ssh/id_ed25519.pub</code>) : enregistrez le certificat à côté, sous le nom proposé.</span>
+								<textarea class="inp mono" rows="2" bind:value={sshKey} placeholder="ssh-ed25519 AAAA… vous@poste" aria-label="Clé publique"></textarea>
+								<div><button type="submit" class="btnp" disabled={!sshKey.trim()}>Obtenir un certificat</button></div>
+								{#if sshError}<div class="alert error">{sshError}</div>{/if}
+								{#if sshCert}
+									<div class="alert ok">Certificat valable jusqu’au {formatDate(sshCert.valid_before)} pour la clé <span class="mono">{sshCert.fingerprint}</span>.</div>
+									<div class="row">
+										<button type="button" class="btn" onclick={() => downloadCert(sshCert!)}>Télécharger</button>
+										<button type="button" class="btn" onclick={() => sshCopy('cert', sshCert!.certificate)}>{sshCopied === 'cert' ? 'Copié' : 'Copier'}</button>
+									</div>
+								{/if}
+							</div>
+						</form>
+						<div class="item">
+							<div>
+								<b>Reconnaître les serveurs</b>
+								<div class="muted small">Ajoutez cette ligne à <code>~/.ssh/known_hosts</code> (ou lancez <code>libreds-cli ssh known-hosts</code>) : les serveurs du domaine sont reconnus par leur certificat.</div>
+								<div class="code-row"><code class="mono key">{sc.known_hosts}</code>
+									<button type="button" class="btn sm" onclick={() => sshCopy('kh', sc.known_hosts)}>{sshCopied === 'kh' ? 'Copié' : 'Copier'}</button></div>
+							</div>
+						</div>
+					</section>
+				{/if}
+
 				<section class="card pad stack wide" aria-label="Sessions actives">
 					<div class="row" style="justify-content: space-between">
 						<h2>Sessions actives</h2>
@@ -446,5 +525,8 @@
 	.otp { font-size: 18px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: center; letter-spacing: .04em; overflow-wrap: anywhere; word-break: break-all; }
 	.usages { border: 0; padding: 0; margin: 0; }
 	.danger-t { color: var(--danger); }
+	.code-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+	.code-row code { flex: 1; min-width: 0; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; }
+	.key { word-break: break-all; }
 	@media (max-width: 640px) { .top, .body { padding: 12px; } .top .muted { display: none; } .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 6px; } }
 </style>

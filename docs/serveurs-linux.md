@@ -128,6 +128,11 @@ avec le message de l'agent.
 
 Depuis l'agent 0.5.0, le mot de passe de `root` peut être géré par LibreDS : voir [laps.md](laps.md).
 
+## Certificats SSH
+
+Avec l'[autorité SSH](ssh.md) activée, l'agent 0.6.0 configure sshd pour accepter les certificats des comptes
+de l'annuaire et installe le certificat d'hôte du serveur.
+
 ## Mettre à jour l'agent
 
 ```sh

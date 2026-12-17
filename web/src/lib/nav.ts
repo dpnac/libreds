@@ -58,6 +58,7 @@ export const nav: NavGroup[] = [
 		label: 'Authentification',
 		items: [
 			{ path: '/app-passwords', label: 'Mots de passe d’application', phase: 1, perm: 'users.read' },
+			{ path: '/ssh', label: 'Autorité SSH', phase: 1, perm: 'devices.read' },
 			{ path: '/mfa', label: 'MFA & jetons', phase: 5 },
 			{ path: '/certificates', label: 'Certificats', phase: 4 }
 		]

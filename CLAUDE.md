@@ -2,7 +2,7 @@
 
 LibreDS (open source Directory Services) est une console moderne, façon Microsoft Entra ID,
 qui **pilote des briques existantes** sans réimplémenter leurs protocoles :
-Samba AD DC (annuaire, Kerberos, DNS, GPO), Ory Hydra (OIDC / OAuth 2.0), step-ca (PKI, autorité SSH),
+Samba AD DC (annuaire, Kerberos, DNS, GPO), Ory Hydra (OIDC / OAuth 2.0), step-ca (PKI), OpenSSH (autorité SSH intégrée),
 FreeRADIUS (Wi-Fi / VPN 802.1X), SSSD / realmd (postes Linux).
 Le réseau entre sites et postes (VPN, overlay) n'est pas géré par LibreDS.
 
@@ -31,7 +31,7 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
 | `cmd/libreds-dc` | Go | Compagnon des contrôleurs : santé, réplication, synchro SYSVOL |
 | PostgreSQL | — | État LibreDS + **file de tâches** (pas de NATS : moins de dépendances) |
 | Ory Hydra | reconditionné en `libreds-hydra` | Serveur OIDC/OAuth 2.0 ; LibreDS fournit login + consent + MFA |
-| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats SSH, certificats KDC et de carte à puce |
+| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats KDC et de carte à puce (pas SSH : autorité intégrée) |
 | FreeRADIUS | Recommends | RADIUS / 802.1X (PEAP-MSCHAPv2 contre l'AD, EAP-TLS avec les certificats machines) |
 
 Connecteurs derrière des interfaces Go (`UserProvider`, `GroupProvider`, `DNSProvider`,
@@ -79,9 +79,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 2. **RADIUS / 802.1X** : FreeRADIUS piloté par LibreDS sur les contrôleurs ; clients RADIUS
    (bornes, commutateurs, VPN) avec secret partagé chiffré, accès par groupe, attribution de VLAN,
    PEAP-MSCHAPv2 contre l'AD puis EAP-TLS avec les certificats machines ; journal des authentifications.
-3. **Autorité SSH** : certificats SSH courts (utilisateurs après connexion SSO ou `libreds-cli ssh`,
-   hôtes signés à l'enrôlement) via step-ca ; principaux dérivés des groupes, cohérents avec HBAC et sudo ;
-   fin des `authorized_keys` à distribuer.
+3. **Autorité SSH** (0.6.0) : certificats SSH courts (utilisateurs après connexion SSO, depuis Mon espace ou
+   `libreds-cli ssh login`, hôtes signés via l'agent) par une **autorité intégrée** (Go, `x/crypto/ssh`, clés
+   Ed25519 scellées avec la clé maîtresse, pas step-ca) ; principaux = nom du compte, accès décidé par HBAC ;
+   en plus des `authorized_keys` et mots de passe, qui restent possibles.
 4. **Cycle de vie et gouvernance** : arrivées, mutations et départs planifiés (dates de début et de fin,
    actions automatiques), revues d'accès périodiques par les propriétaires de groupes (rappels e-mail,
    retrait des accès non confirmés), demandes d'accès en libre-service avec approbation.
@@ -241,6 +242,18 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   table `controller_laps` avec `supported`, réglage `laps_controllers`) : root de l'hôte changé par `libreds-dc`
   via `POST /dc/policy` (`dcproto.PolicyRequest`, sans corps avant 0.5.2) ; `lapsKind` (`deviceLAPS`,
   `controllerLAPS`) choisit table, cible et préfixe d'audit (`device.` / `dc.`).
+- Autorité SSH (`internal/sshca`, migration `0026`, tables `ssh_settings` à une ligne, `ssh_ca_keys`,
+  `ssh_device_requests`) : clés Ed25519 utilisateurs / hôtes scellées (`Box.Seal`, données associées `ssh-ca:<kind>`),
+  créées à la première activation. Certificat d'utilisateur : principaux `login` et `login@domaine AD` (minuscules),
+  KeyId `libreds:<login>:<série>`, validité `user_validity_hours` (1–24, 12), refus de `root` ; audit `ssh.user_cert`
+  sans le certificat. Validation de `libreds-cli` façon RFC 8628 (`POST /ssh/device` → `device_code` `lds_ssh_…` haché
+  + `user_code` XXXX-XXXX, 10 min ; approbation `/compte/ssh?code=` ; `POST /ssh/device/token` donne le certificat une
+  fois). Serveurs : `Policy.SSH` (clés de la CA utilisateurs), `SyncRequest.SSHHost` → `SyncResponse.SSHHostCertificate`
+  (90 jours, renouvelé à 30 jours ou si clé/noms/CA changent, audit `ssh.host_cert`) ; `linuxagent/ssh.go` écrit
+  `/etc/ssh/sshd_config.d/libreds.conf`, valide par `sshd -t`, recharge ssh ; `libreds-agent ssh-principals %u`
+  (lancé en `nobody`) ne renvoie rien pour un compte de `/etc/passwd`. Client : `internal/sshcli` + `cmd/libreds-cli`
+  (ssh-agent ou fichiers, `known-hosts`). Test réel : `LIBREDS_TEST_SSHD=1` (+ `_USER` compte NSS hors
+  `/etc/passwd`, `_LOCAL` compte local) lance `sshd` d'OpenSSH. Doc `docs/ssh.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

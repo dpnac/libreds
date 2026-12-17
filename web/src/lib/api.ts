@@ -593,3 +593,49 @@ export interface ControllerLAPS {
 	role: 'primary' | 'replica';
 	laps: LAPSStatus;
 }
+
+/** SSH certificate authority (administrators). */
+export interface SSHSettings {
+	enabled: boolean;
+	user_validity_hours: number;
+	user_ca?: string;
+	host_ca?: string;
+	updated_at: string;
+	updated_by?: string;
+}
+
+/** Public keys of the SSH authorities. */
+export interface SSHCA {
+	user_ca: string;
+	host_ca: string;
+	known_hosts: string;
+	domain: string;
+	user_validity_hours: number;
+	principals?: string[];
+}
+
+/** SSH access in Mon espace. */
+export interface AccountSSH {
+	enabled: boolean;
+	ca?: SSHCA;
+}
+
+/** A user certificate. */
+export interface SSHUserCert {
+	certificate: string;
+	principals: string[];
+	valid_before: string;
+	serial: string;
+	fingerprint: string;
+}
+
+/** A libreds-cli sign-in waiting for approval. */
+export interface SSHDeviceRequest {
+	user_code: string;
+	client_name: string;
+	client_ip: string;
+	key_type: string;
+	fingerprint: string;
+	created_at: string;
+	expires_at: string;
+}

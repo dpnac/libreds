@@ -15,7 +15,7 @@
 	const authPages = ['/login', '/setup', '/enroll', '/password'];
 	// Pages of directory users (single sign-on, Mon espace): they have their
 	// own session and never use the administrator's.
-	const isUserPage = (path: string) => path === '/compte' || path === '/connexion' || path.startsWith('/connexion/');
+	const isUserPage = (path: string) => path === '/compte' || path.startsWith('/compte/') || path === '/connexion' || path.startsWith('/connexion/');
 	let loadError = $state('');
 
 	$effect(() => {

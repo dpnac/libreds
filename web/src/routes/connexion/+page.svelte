@@ -15,6 +15,11 @@
 	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect';
 
 	const challenge = page.url.searchParams.get('login_challenge') ?? '';
+	// Page of Mon espace to come back to after the sign-in (local paths only).
+	const back = (() => {
+		const r = page.url.searchParams.get('retour') ?? '';
+		return /^\/compte(\/[a-z-]*)?(\?[A-Za-z0-9=&%-]*)?$/.test(r) ? r : '/compte';
+	})();
 	let status = $state<SSOStatus>({ enabled: false });
 	let app = $state<{ id: string; name: string } | null>(null);
 	let step = $state<Step>('loading');
@@ -144,7 +149,7 @@
 			return;
 		}
 		if (!challenge) {
-			goto('/compte', { replaceState: true });
+			goto(back, { replaceState: true });
 			return;
 		}
 		step = 'redirect';
