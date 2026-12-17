@@ -99,6 +99,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
    du KDC Samba ; CA publiée dans NTAuth par l'agent ou une GPO ; CRL servie par les contrôleurs ;
    attribution, suspension, renouvellement, révocation (perte, départ en un clic) ; SSSD `p11_child`
    sous Linux. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
+   Choix retenus (prévu après l'autorité SSH et RADIUS, 0.8.0) : clés **PIV** (YubiKey 5, Nitrokey 3,
+   Token2 PIV…) pour l'ouverture de session et **fichier .p12** sur clé USB de stockage pour les usages
+   secondaires (signalé comme moins sûr : copiable, sans blocage) ; usages : session Windows, session Linux,
+   connexion SSO par certificat client (mTLS), S/MIME et VPN / 802.1X. Déblocage en libre-service : depuis
+   Mon espace (authentification forte), l'utilisateur choisit un nouveau PIN et l'agent du poste débloque la
+   clé avec le PUK conservé scellé par LibreDS (jamais affiché), puis change le PUK ; tracé dans l'audit.
 
 ## Découpage proposé
 
