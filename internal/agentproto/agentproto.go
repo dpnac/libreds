@@ -78,6 +78,11 @@ type Policy struct {
 	// authorities: the console's internal CA. The agent removes those it
 	// added once they leave the list.
 	TrustedCAs []string `json:"trusted_cas,omitempty"`
+	// IntegratedAuthHosts are the names the computer's browsers may send
+	// the session's Kerberos ticket to (the single sign-on name): Edge,
+	// Chrome and Chromium allow lists. The agent removes the names it
+	// added once they leave the list.
+	IntegratedAuthHosts []string `json:"integrated_auth_hosts,omitempty"`
 }
 
 // EnrollResponse gives what the agent needs to join the domain.

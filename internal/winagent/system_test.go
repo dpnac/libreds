@@ -41,7 +41,8 @@ type fakeHost struct {
 	joinErr map[string]error
 	groups  map[string][]string
 	lookErr error
-	roots   map[string]bool // SHA-256 of LocalMachine\Root certificates
+	roots   map[string]bool   // SHA-256 of LocalMachine\Root certificates
+	reg     map[string]string // HKLM key\\name → string value
 }
 
 func (h *fakeHost) ComputerName() (string, error) { return h.name, nil }
@@ -88,6 +89,24 @@ func (h *fakeHost) AddRootCA(der []byte) (bool, error) {
 }
 func (h *fakeHost) RemoveRootCA(sum string) error {
 	delete(h.roots, sum)
+	return nil
+}
+
+func (h *fakeHost) PolicyString(key, name string) (string, bool, error) {
+	v, ok := h.reg[key+`\`+name]
+	return v, ok, nil
+}
+
+func (h *fakeHost) SetPolicyString(key, name, value string) error {
+	if h.reg == nil {
+		h.reg = map[string]string{}
+	}
+	h.reg[key+`\`+name] = value
+	return nil
+}
+
+func (h *fakeHost) DeletePolicyValue(key, name string) error {
+	delete(h.reg, key+`\`+name)
 	return nil
 }
 
@@ -378,5 +397,31 @@ func TestApplyTrust(t *testing.T) {
 	p.TrustedCAs = []string{"x"}
 	if err := w.Apply(ctx, st, p, false); err == nil || !h.roots[sum] {
 		t.Fatalf("err %v, roots %v", err, h.roots)
+	}
+}
+
+func TestApplyBrowsers(t *testing.T) {
+	ctx := context.Background()
+	w, h, _ := newTest(t)
+	const edge = `SOFTWARE\Policies\Microsoft\Edge\AuthServerAllowlist`
+	const chrome = `SOFTWARE\Policies\Google\Chrome\AuthServerAllowlist`
+	h.reg = map[string]string{chrome: "intranet.example.test"} // set by a GPO
+	st := &agent.State{Joined: true, JoinedAt: time.Now().Add(-2 * time.Hour), PasswordRotated: true}
+	p := testPolicy
+	p.IntegratedAuthHosts = []string{"sso.example.test"}
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if h.reg[edge] != "sso.example.test" || h.reg[chrome] != "intranet.example.test,sso.example.test" ||
+		!slices.Equal(st.Managed["allowlist:Edge"], []string{"sso.example.test"}) {
+		t.Fatalf("registry %v, managed %v", h.reg, st.Managed)
+	}
+	// Off: only the agent's names go.
+	p.IntegratedAuthHosts = nil
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.reg[edge]; ok || h.reg[chrome] != "intranet.example.test" || st.Managed["allowlist:Chrome"] != nil {
+		t.Fatalf("registry %v, managed %v", h.reg, st.Managed)
 	}
 }

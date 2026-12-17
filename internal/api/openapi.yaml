@@ -2672,6 +2672,92 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /sso/kerberos:
+    get:
+      tags: [sso]
+      operationId: getSsoKerberos
+      summary: State of the Kerberos sign-in (computers of the domain)
+      x-permission: sso.read
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOKerberos" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [sso]
+      operationId: updateSsoKerberos
+      summary: Turn the Kerberos sign-in on or off (the service account is kept)
+      x-permission: sso.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOKerberos" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sso]
+      operationId: deleteSsoKerberos
+      summary: Delete the service account and turn the Kerberos sign-in off
+      x-permission: sso.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /sso/kerberos/configure:
+    post:
+      tags: [sso]
+      operationId: configureSsoKerberos
+      summary: Create or repair the service account and turn the Kerberos sign-in on
+      description: |
+        Creates the computer account LIBREDS-SSO$ (or gives it a new password) holding the
+        principal HTTP/<issuer host name>, AES keys only; its password is kept encrypted. The
+        previous key stays accepted for 12 hours. 422 account `exists` when a computer of that
+        name was not created by LibreDS or the principal belongs to another account; 409
+        sso_disabled while the SSO is off.
+      x-permission: sso.write
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOKerberos" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sso/kerberos/rotate:
+    post:
+      tags: [sso]
+      operationId: rotateSsoKerberos
+      summary: Give the service account a new password (the previous key stays accepted 12 hours)
+      x-permission: sso.write
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOKerberos" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /sso/clients:
     get:
       tags: [sso]
@@ -2882,6 +2968,7 @@ paths:
                 type: object
                 properties:
                   enabled: { type: boolean }
+                  kerberos: { type: boolean, description: The Kerberos sign-in is on. }
                   organization: { type: string }
                   domain: { type: string }
     post:
@@ -2913,6 +3000,29 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sign-in/kerberos:
+    post:
+      tags: [sign-in]
+      operationId: signInKerberos
+      summary: Sign in with the Kerberos ticket of the computer's session (HTTP Negotiate)
+      description: |
+        Without an `Authorization: Negotiate` header: 401 negotiate with `WWW-Authenticate:
+        Negotiate`, and the browser retries with a ticket for HTTP/<issuer host name>. A refused
+        ticket (NTLM, replay, another realm, an account that must change its password) is a 401
+        kerberos_failed without that header: the page shows the form. The ticket stands for the
+        password (amr `wia`); the second factor is still asked for. 409 kerberos_disabled when the
+        Kerberos sign-in is off.
+      security: []
+      responses:
+        "200":
+          description: Signed in (possibly at an intermediate stage)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
   /sign-in/session:
     get:
@@ -3358,6 +3468,20 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    SSOKerberos:
+      type: object
+      required: [enabled, configured, spns, stale]
+      properties:
+        enabled: { type: boolean }
+        configured: { type: boolean, description: The service account exists. }
+        account: { type: string, example: "LIBREDS-SSO$" }
+        realm: { type: string, example: ENTREPRISE.LAN }
+        spns: { type: array, items: { type: string }, example: ["HTTP/sso.example.test"] }
+        kvno: { type: integer, description: Key version number. }
+        created_at: { type: string, format: date-time }
+        rotated_at: { type: string, format: date-time }
+        expected: { type: string, description: Principal of the current SSO name. }
+        stale: { type: boolean, description: The account does not hold the expected principal (configure again). }
     SSOSettings:
       type: object
       properties:

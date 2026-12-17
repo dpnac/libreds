@@ -82,8 +82,9 @@ func parseSessionToken(v string) (id, secret string, ok bool) {
 	return id, secret, true
 }
 
-// newSession opens a session after the password was checked.
-func (s *Service) newSession(ctx context.Context, u directory.User, stage string, ip, ua string) (string, UserSession, error) {
+// newSession opens a session after the password (or a Kerberos ticket)
+// was checked.
+func (s *Service) newSession(ctx context.Context, u directory.User, stage string, ip, ua, method string) (string, UserSession, error) {
 	id, secret := randomToken(sessionIDLen), randomToken(sessionSecLen)
 	ttl := partialTTL
 	if stage == StageFull {
@@ -99,7 +100,7 @@ func (s *Service) newSession(ctx context.Context, u directory.User, stage string
 	sess, err := scanSession(s.pool.QueryRow(ctx, `
 INSERT INTO user_sessions (id, secret_hash, user_id, user_login, stage, methods, expires_at, ip, user_agent)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING `+sessionCols, id, hashSecret(secret), u.GUID, u.Login, stage, []string{MethodPassword}, s.now().Add(ttl), ip, ua))
+RETURNING `+sessionCols, id, hashSecret(secret), u.GUID, u.Login, stage, []string{method}, s.now().Add(ttl), ip, ua))
 	if err != nil {
 		return "", UserSession{}, fmt.Errorf("create user session: %w", err)
 	}

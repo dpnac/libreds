@@ -73,6 +73,9 @@ type Service struct {
 	// linked gives the second factor of console administrators mirrored
 	// in the directory (nil: none).
 	linked LinkedMFA
+	// krbDir manages the Kerberos service account (nil: no directory).
+	krbDir func(ctx context.Context) (KerberosDirectory, error)
+	krb    kerberosCache
 
 	syncMu sync.Mutex
 }

@@ -77,7 +77,7 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 	if err != nil {
 		return "", UserSession{}, err
 	}
-	token, sess, err := s.newSession(ctx, u, stage, ip, ua)
+	token, sess, err := s.newSession(ctx, u, stage, ip, ua, MethodPassword)
 	if err != nil {
 		return "", UserSession{}, err
 	}

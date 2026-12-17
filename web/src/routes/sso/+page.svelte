@@ -7,6 +7,7 @@
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
+	import KerberosSSO from '#lib/components/KerberosSSO.svelte';
 
 	let settings = $state<SSOSettings | null>(null);
 	let clients = $state<SSOClient[]>([]);
@@ -334,6 +335,7 @@
 {/if}
 
 {#if loaded && settings?.enabled}
+	<KerberosSSO {write} />
 	<div class="row" style="gap: 24px; align-items: flex-start; margin-top: 20px">
 		<section class="card" style="flex: 3 1 520px; min-width: 0; overflow-x: auto" aria-label="Applications">
 			<table class="t">

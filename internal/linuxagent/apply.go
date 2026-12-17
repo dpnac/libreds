@@ -92,6 +92,9 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	if err := a.applyTrust(ctx, p.TrustedCAs); err != nil {
 		return fmt.Errorf("autorités de certification : %w", err)
 	}
+	if err := a.applyBrowsers(st, p.IntegratedAuthHosts); err != nil {
+		return fmt.Errorf("navigateurs : %w", err)
+	}
 	host, err := a.shortHostname()
 	if err != nil {
 		return err

@@ -254,6 +254,11 @@ func (s *Server) ssoStatus(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		resp["enabled"] = st.Enabled
+		k, err := s.sso.KerberosStatus(r.Context())
+		if err != nil {
+			return err
+		}
+		resp["kerberos"] = st.Enabled && k.Enabled
 	}
 	if o, err := org.Get(r.Context(), s.pool); err == nil {
 		resp["organization"] = o.Name
@@ -339,6 +344,107 @@ func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.setUserCookie(w, token)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
+	return nil
+}
+
+// userSignInKerberos signs in with the Kerberos ticket of the computer's
+// session (HTTP Negotiate). Without a ticket the answer asks for one
+// (401 and WWW-Authenticate: Negotiate); a refused ticket is a 401
+// without that header, so that the browser does not ask again and the
+// page shows the form.
+func (s *Server) userSignInKerberos(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	ip := clientIP(r.Context())
+	addrKey := "sso-krb:" + ip
+	if s.checkAddrFail.blocked(addrKey) {
+		w.Header().Set("Retry-After", "60")
+		return errRateLimited
+	}
+	token, sess, err := s.sso.SignInKerberos(r.Context(), r.Header.Get("Authorization"), ip, r.UserAgent())
+	switch {
+	case errors.Is(err, sso.ErrNegotiate):
+		w.Header().Set("WWW-Authenticate", "Negotiate")
+		return errorf(http.StatusUnauthorized, "negotiate", "a Kerberos ticket is required")
+	case errors.Is(err, sso.ErrKerberosFailed):
+		s.checkAddrFail.allow(addrKey)
+		return errorf(http.StatusUnauthorized, "kerberos_failed", "the Kerberos ticket was not accepted")
+	case errors.Is(err, sso.ErrKerberosDisabled):
+		return errorf(http.StatusConflict, "kerberos_disabled", "the Kerberos sign-in is not enabled")
+	case err != nil:
+		return ssoError(err)
+	}
+	s.setUserCookie(w, token)
+	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
+	return nil
+}
+
+func (s *Server) kerberosSettings(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	st, err := s.sso.KerberosStatus(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) updateKerberosSettings(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	var in struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if in.Enabled == nil {
+		return fieldErrors{"enabled": "required"}.err()
+	}
+	st, err := s.sso.SetKerberosEnabled(r.Context(), *in.Enabled)
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) configureKerberos(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	st, err := s.sso.ConfigureKerberos(r.Context())
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) rotateKerberos(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	st, err := s.sso.RotateKerberos(r.Context())
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
+	return nil
+}
+
+func (s *Server) removeKerberos(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	if err := s.sso.RemoveKerberos(r.Context()); err != nil {
+		return ssoError(err)
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 

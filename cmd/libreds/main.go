@@ -234,6 +234,12 @@ func runServe(ctx context.Context, args []string) error {
 	// A console administrator mirrored in the directory signs in to the
 	// single sign-on with the console's second factor.
 	ssoSvc.SetLinkedMFA(authSvc)
+	// Kerberos sign-in: the service account of the SSO name.
+	ssoSvc.SetKerberosDirectory(func(ctx context.Context) (sso.KerberosDirectory, error) {
+		return dcSvc.Directory(ctx)
+	})
+	// Computers let their browsers send Kerberos tickets to the SSO name.
+	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts
 	dirSvc.SetSessionRevoker(ssoSvc)
 	if hydra != nil {
 		hydra.OnReady = ssoSvc.Reconcile

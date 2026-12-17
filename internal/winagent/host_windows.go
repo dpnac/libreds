@@ -241,3 +241,49 @@ func (systemHost) RemoveRootCA(sum string) error {
 		prev = c
 	}
 }
+
+func (systemHost) PolicyString(key, name string) (string, bool, error) {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("open %s: %w", key, err)
+	}
+	defer k.Close()
+	v, _, err := k.GetStringValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read %s\\%s: %w", key, name, err)
+	}
+	return v, true, nil
+}
+
+func (systemHost) SetPolicyString(key, name, value string) error {
+	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", key, err)
+	}
+	defer k.Close()
+	if err := k.SetStringValue(name, value); err != nil {
+		return fmt.Errorf("write %s\\%s: %w", key, name, err)
+	}
+	return nil
+}
+
+func (systemHost) DeletePolicyValue(key, name string) error {
+	k, err := registry.OpenKey(registry.LOCAL_MACHINE, key, registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open %s: %w", key, err)
+	}
+	defer k.Close()
+	if err := k.DeleteValue(name); err != nil && !errors.Is(err, registry.ErrNotExist) {
+		return fmt.Errorf("delete %s\\%s: %w", key, name, err)
+	}
+	return nil
+}

@@ -326,6 +326,11 @@ func (s *Server) routes() []route {
 
 		{method: "GET", path: "/sso/settings", access: full, perm: rbac.SSORead, handler: s.ssoSettings},
 		{method: "PUT", path: "/sso/settings", access: full, perm: rbac.SSOWrite, handler: s.updateSSOSettings},
+		{method: "GET", path: "/sso/kerberos", access: full, perm: rbac.SSORead, handler: s.kerberosSettings},
+		{method: "PUT", path: "/sso/kerberos", access: full, perm: rbac.SSOWrite, handler: s.updateKerberosSettings},
+		{method: "DELETE", path: "/sso/kerberos", access: full, perm: rbac.SSOWrite, handler: s.removeKerberos},
+		{method: "POST", path: "/sso/kerberos/configure", access: full, perm: rbac.SSOWrite, handler: s.configureKerberos},
+		{method: "POST", path: "/sso/kerberos/rotate", access: full, perm: rbac.SSOWrite, handler: s.rotateKerberos},
 		{method: "GET", path: "/sso/clients", access: full, perm: rbac.SSORead, handler: s.listSSOClients},
 		{method: "POST", path: "/sso/clients", access: full, perm: rbac.SSOWrite, handler: s.createSSOClient},
 		{method: "GET", path: "/sso/clients/{id}", access: full, perm: rbac.SSORead, handler: s.getSSOClient},
@@ -340,6 +345,7 @@ func (s *Server) routes() []route {
 		// Sign-in of directory users (applications and Mon espace).
 		{method: "GET", path: "/sign-in", access: public, handler: s.ssoStatus},
 		{method: "POST", path: "/sign-in", access: public, limited: true, handler: s.userSignIn},
+		{method: "POST", path: "/sign-in/kerberos", access: public, limited: true, handler: s.userSignInKerberos},
 		{method: "GET", path: "/sign-in/session", access: user, userStages: userAllStages, handler: s.userSession},
 		{method: "POST", path: "/sign-in/sign-out", access: user, userStages: userAllStages, handler: s.userSignOut},
 		{method: "POST", path: "/sign-in/mfa", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFA},

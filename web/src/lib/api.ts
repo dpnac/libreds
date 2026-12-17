@@ -414,6 +414,20 @@ export interface SSOSettings {
 	running: boolean;
 }
 
+/** Kerberos sign-in to the SSO (computers of the domain). */
+export interface SSOKerberos {
+	enabled: boolean;
+	configured: boolean;
+	account?: string;
+	realm?: string;
+	spns: string[];
+	kvno?: number;
+	created_at?: string;
+	rotated_at?: string;
+	expected?: string;
+	stale: boolean;
+}
+
 /** Groups sent in the "groups" claim of an application's tokens. */
 export type GroupsClaim = 'requested' | 'always' | 'allowed';
 

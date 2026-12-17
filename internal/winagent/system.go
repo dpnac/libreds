@@ -91,7 +91,24 @@ type Host interface {
 	// RemoveRootCA removes the root authority whose SHA-256 is sum (hex);
 	// a missing one is no error.
 	RemoveRootCA(sum string) error
+	// PolicyString reads a string value under HKEY_LOCAL_MACHINE; ok is
+	// false when it is absent.
+	PolicyString(key, name string) (value string, ok bool, err error)
+	// SetPolicyString writes a string value under HKEY_LOCAL_MACHINE,
+	// creating the key.
+	SetPolicyString(key, name, value string) error
+	// DeletePolicyValue deletes a value; a missing one is no error.
+	DeletePolicyValue(key, name string) error
 }
+
+// browserPolicies are the registry keys of the browsers' policies that
+// take AuthServerAllowlist (Kerberos sign-in to the single sign-on).
+var browserPolicies = []struct{ name, key string }{
+	{"Edge", `SOFTWARE\Policies\Microsoft\Edge`},
+	{"Chrome", `SOFTWARE\Policies\Google\Chrome`},
+}
+
+const authAllowlist = "AuthServerAllowlist"
 
 // Windows is the agent.System of a Windows computer.
 type Windows struct {
@@ -217,6 +234,9 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 	if err := w.applyTrust(st, p.TrustedCAs); err != nil {
 		return fmt.Errorf("autorités de certification : %w", err)
 	}
+	if err := w.applyBrowsers(st, p.IntegratedAuthHosts); err != nil {
+		return fmt.Errorf("navigateurs : %w", err)
+	}
 	nb := p.Domain.NetBIOS
 	admins, err := w.sids(nb, sudoGroups(p))
 	if err != nil {
@@ -259,6 +279,40 @@ func (w *Windows) sids(netbios string, groups []string) ([]string, error) {
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// applyBrowsers lets Edge and Chrome send the session's Kerberos ticket
+// to the single sign-on (AuthServerAllowlist): the names the agent adds
+// are merged with those set otherwise (a GPO), and removed once they
+// leave the policy.
+func (w *Windows) applyBrowsers(st *agent.State, hosts []string) error {
+	for _, b := range browserPolicies {
+		managedKey := "allowlist:" + b.name
+		cur, _, err := w.Host.PolicyString(b.key, authAllowlist)
+		if err != nil {
+			return fmt.Errorf("%s : %w", b.name, err)
+		}
+		list, mine := agent.MergeAllowlist(cur, hosts, st.Managed[managedKey])
+		switch {
+		case list == cur:
+		case list == "":
+			if err := w.Host.DeletePolicyValue(b.key, authAllowlist); err != nil {
+				return fmt.Errorf("%s : %w", b.name, err)
+			}
+			w.Log.Info("connexion Kerberos au SSO retirée", "navigateur", b.name)
+		default:
+			if err := w.Host.SetPolicyString(b.key, authAllowlist, list); err != nil {
+				return fmt.Errorf("%s : %w", b.name, err)
+			}
+			w.Log.Info("connexion Kerberos au SSO autorisée", "navigateur", b.name, "noms", list)
+		}
+		if len(mine) == 0 {
+			delete(st.Managed, managedKey)
+		} else {
+			st.Managed[managedKey] = mine
+		}
+	}
+	return nil
 }
 
 // applyTrust adds the policy's root authorities and removes those the

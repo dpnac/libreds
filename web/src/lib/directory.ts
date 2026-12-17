@@ -132,7 +132,8 @@ const fieldLabels: Record<string, string> = {
 	enabled: 'Activation',
 	groups_claim: 'Groupes envoyés',
 	scope: 'Portées demandées',
-	user: 'Utilisateur'
+	user: 'Utilisateur',
+	account: 'Compte de service'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -150,7 +151,9 @@ const fieldCodes: Record<string, string> = {
 	unknown_scope: 'portée inconnue',
 	allowed_groups_required: 'choisissez d’abord des groupes autorisés',
 	no_users: 'pas d’utilisateurs pour un compte de service',
-	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)'
+	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
+	exists:
+		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'
 };
 
 // Field-level validation details, in French; empty when there are none.

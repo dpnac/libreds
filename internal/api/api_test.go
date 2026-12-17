@@ -25,6 +25,7 @@ import (
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/rbac"
+	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
@@ -45,6 +46,8 @@ type testEnv struct {
 	ep      *endpoints.Service
 	// hydraReady receives when Hydra answers (useSSO).
 	hydraReady chan struct{}
+	// samba is the Samba test DC's connector (useTestDirectory).
+	samba *samba.Directory
 }
 
 func newTestEnv(t *testing.T) *testEnv {
@@ -117,6 +120,7 @@ type resp struct {
 	status int
 	body   map[string]any
 	raw    string
+	header http.Header
 }
 
 func (r resp) errCode() string {
@@ -155,7 +159,7 @@ func (c *client) do(method, path string, body any, hdr ...string) resp {
 		c.env.t.Fatal(err)
 	}
 	defer res.Body.Close()
-	out := resp{status: res.StatusCode, body: map[string]any{}}
+	out := resp{status: res.StatusCode, body: map[string]any{}, header: res.Header}
 	raw, _ := io.ReadAll(res.Body)
 	out.raw = string(raw)
 	if len(raw) > 0 {

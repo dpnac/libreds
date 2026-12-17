@@ -101,6 +101,9 @@ type Service struct {
 	// TrustedCAs go to every computer (agentproto.Policy.TrustedCAs):
 	// the console's internal CA. Set before use.
 	TrustedCAs []string
+	// IntegratedAuthHosts returns the names browsers may send Kerberos
+	// tickets to (agentproto.Policy.IntegratedAuthHosts); nil: none.
+	IntegratedAuthHosts func(ctx context.Context) ([]string, error)
 }
 
 // New returns a Service.
@@ -638,6 +641,7 @@ type ruleRow struct {
 
 type policyInputs struct {
 	cas      []string
+	auth     []string
 	domain   agentproto.Domain
 	settings Settings
 	hbac     []ruleRow
@@ -655,6 +659,11 @@ func (s *Service) policyInputs(ctx context.Context, q db.Querier) (policyInputs,
 func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentproto.Domain) (policyInputs, error) {
 	in := policyInputs{domain: dom, cas: s.TrustedCAs}
 	var err error
+	if s.IntegratedAuthHosts != nil {
+		if in.auth, err = s.IntegratedAuthHosts(ctx); err != nil {
+			return in, fmt.Errorf("integrated authentication hosts: %w", err)
+		}
+	}
 	if in.settings, err = readSettings(ctx, q); err != nil {
 		return in, err
 	}
@@ -732,7 +741,8 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 	if dom.Controllers == nil {
 		dom.Controllers = []agentproto.Controller{}
 	}
-	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas}
+	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas,
+		IntegratedAuthHosts: in.auth}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)
 	p.Revision = hex.EncodeToString(sum[:8])
