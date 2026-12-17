@@ -59,11 +59,28 @@ builds:
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
 
+  # User command (libreds-cli ssh login): every desktop system.
+  - id: libreds-cli
+    main: ./cmd/libreds-cli
+    binary: libreds-cli
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Version }}"]
+
 archives:
   - id: libreds
     ids: [libreds, libreds-agent, libreds-dc]
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+  - id: libreds-cli
+    ids: [libreds-cli]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "libreds-cli_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
 
 nfpms:
   - id: libreds
@@ -177,6 +194,23 @@ nfpms:
     scripts:
       postinstall: packaging/libreds-dc.postinst
       preremove: packaging/libreds-dc.prerm
+
+  - id: libreds-cli
+    package_name: libreds-cli
+    ids: [libreds-cli]
+    vendor: DPNAC
+    maintainer: DPNAC <release@dpnac.fr>
+    homepage: https://libreds.dpnac.fr
+    description: "LibreDS command for users - short SSH certificates approved in Mon espace"
+    license: AGPL-3.0-or-later
+    section: net
+    formats: [deb, rpm]
+    recommends:
+      - openssh-client
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/libreds-cli/copyright
+        file_info: {mode: 0644}
 
 checksum:
   name_template: SHA256SUMS

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/dpnac/libreds/internal/sshcli"
 	"github.com/dpnac/libreds/internal/sso"
 )
 
@@ -124,7 +126,27 @@ func TestSSHAPI(t *testing.T) {
 		t.Fatalf("certificate = %+v", cert)
 	}
 
-	// libreds-cli: start, approve in Mon espace, then the certificate once.
+	// libreds-cli itself: the code shown is approved in Mon espace.
+	cli, err := sshcli.New(env.srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.HTTP, cli.PollEvery = env.srv.Client(), 20*time.Millisecond
+	approved := make(chan int, 1)
+	cred, err := cli.Login(context.Background(), "poste-cli", func(code, page string) {
+		if !strings.HasSuffix(page, "/compte/ssh?code="+code) {
+			t.Errorf("page = %q", page)
+		}
+		go func() { approved <- u.do("POST", "/account/ssh/device/"+code+"/approve", nil).status }()
+	})
+	if err != nil || <-approved != 200 || !slices.Equal(cred.Principals, principals) || cred.Cert.CertType != ssh.UserCert {
+		t.Fatalf("libreds-cli: %+v, %v", cred, err)
+	}
+	if got, err := cli.CA(context.Background()); err != nil || got.KnownHosts != ca["known_hosts"] {
+		t.Fatalf("CA = %+v, %v", got, err)
+	}
+
+	// The device flow step by step: start, approve, then the certificate once.
 	cliPub, cliKey := newSSHKey(t)
 	anon.expectErr(422, "validation_failed", "POST", "/ssh/device", map[string]any{"public_key": "pas une clé"})
 	ds := anon.must(200, "POST", "/ssh/device", map[string]any{"public_key": cliPub, "client_name": "poste-01"})
@@ -154,7 +176,7 @@ func TestSSHAPI(t *testing.T) {
 	anon.expectErr(400, "access_denied", "POST", "/ssh/device/token", map[string]any{"device_code": ds["device_code"]})
 
 	// Audited, without the certificates.
-	if n := auditCount(t, env, "ssh.user_cert"); n != 2 {
+	if n := auditCount(t, env, "ssh.user_cert"); n != 3 {
 		t.Errorf("ssh.user_cert entries = %d", n)
 	}
 	for _, a := range []string{"ssh.settings_update", "ssh.cli_denied"} {
