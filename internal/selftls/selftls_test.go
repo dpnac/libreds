@@ -1,8 +1,12 @@
 package selftls
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"net"
 	"os"
 	"path/filepath"
@@ -148,5 +152,44 @@ func TestIssue(t *testing.T) {
 	}
 	if _, err := LoadIssued(replica, ic.NotAfter.Add(-time.Hour)); err == nil {
 		t.Error("certificate expiring within a day still used")
+	}
+}
+
+func TestSign(t *testing.T) {
+	now := time.Now()
+	dir := filepath.Join(t.TempDir(), "tls")
+	f, err := Ensure(dir, []string{"dc1.entreprise.lan"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sign(dir, []string{"192.0.2.10"}, &key.PublicKey, now); err == nil {
+		t.Fatal("signed without a host name")
+	}
+	if _, err := Sign(dir, []string{"radius.entreprise.lan"}, "pas une clé", now); err == nil {
+		t.Fatal("signed an unsupported key")
+	}
+	s, err := Sign(dir, []string{"radius.entreprise.lan", "dc1.entreprise.lan"}, &key.PublicKey, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.CASHA256 != f.Fingerprint {
+		t.Fatalf("CA %s, want %s", s.CASHA256, f.Fingerprint)
+	}
+	block, _ := pem.Decode([]byte(s.CertPEM))
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(s.CAPEM))
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "radius.entreprise.lan", Roots: pool}); err != nil {
+		t.Fatal(err)
+	}
+	if !key.PublicKey.Equal(leaf.PublicKey) || !leaf.NotAfter.Equal(s.NotAfter) {
+		t.Fatalf("leaf = %v", leaf)
 	}
 }

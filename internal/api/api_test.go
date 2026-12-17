@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -86,12 +87,15 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	aps := apppass.New(pool)
 	dir := dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount)
 	dir.SetRevoker(aps)
+	radiusSvc := radius.New(pool, box)
+	radiusSvc.Dir = func(context.Context) (radius.Directory, error) { return dir, nil }
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
 		Devices: devSvc,
 		SSH:     sshSvc,
+		RADIUS:  radiusSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

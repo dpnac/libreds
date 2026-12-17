@@ -32,6 +32,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/sshca"
@@ -73,6 +74,8 @@ type Options struct {
 	Devices *devices.Service
 	// SSH is the SSH certificate authority.
 	SSH *sshca.Service
+	// RADIUS configures FreeRADIUS on the controllers (nil: off).
+	RADIUS *radius.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
 	// AgentDir holds the agent installers and libreds-cli for Windows,
@@ -109,6 +112,7 @@ type Server struct {
 	apppass  *apppass.Store
 	devices  *devices.Service
 	ssh      *sshca.Service
+	radius   *radius.Service
 	agentMSI *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -137,6 +141,7 @@ func New(o Options) (*Server, error) {
 		apppass:    o.AppPasswords,
 		devices:    o.Devices,
 		ssh:        o.SSH,
+		radius:     o.RADIUS,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
 		sso:        o.SSO,
@@ -362,6 +367,20 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/ssh/settings", access: full, perm: rbac.DevicesRead, handler: s.sshSettings},
 		{method: "PUT", path: "/ssh/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateSSHSettings},
 		{method: "GET", path: "/ssh/ca", access: public, handler: s.publicSSHCA},
+		{method: "GET", path: "/radius/settings", access: full, perm: rbac.DevicesRead, handler: s.radiusSettings},
+		{method: "PUT", path: "/radius/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateRadiusSettings},
+		{method: "GET", path: "/radius/ca", access: full, perm: rbac.DevicesRead, handler: s.radiusCA},
+		{method: "GET", path: "/radius/clients", access: full, perm: rbac.DevicesRead, handler: s.listRadiusClients},
+		{method: "POST", path: "/radius/clients", access: full, perm: rbac.PoliciesWrite, handler: s.createRadiusClient},
+		{method: "PATCH", path: "/radius/clients/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateRadiusClient},
+		{method: "POST", path: "/radius/clients/{id}/secret", access: full, perm: rbac.PoliciesWrite, handler: s.rotateRadiusSecret},
+		{method: "DELETE", path: "/radius/clients/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRadiusClient},
+		{method: "GET", path: "/radius/rules", access: full, perm: rbac.DevicesRead, handler: s.listRadiusRules},
+		{method: "POST", path: "/radius/rules", access: full, perm: rbac.PoliciesWrite, handler: s.createRadiusRule},
+		{method: "PUT", path: "/radius/rules/order", access: full, perm: rbac.PoliciesWrite, handler: s.orderRadiusRules},
+		{method: "PATCH", path: "/radius/rules/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateRadiusRule},
+		{method: "DELETE", path: "/radius/rules/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRadiusRule},
+		{method: "GET", path: "/radius/events", access: full, perm: rbac.DevicesRead, handler: s.listRadiusEvents},
 		{method: "POST", path: "/ssh/device", access: public, limited: true, handler: s.sshDeviceStart},
 		{method: "POST", path: "/ssh/device/token", access: public, handler: s.sshDeviceToken},
 

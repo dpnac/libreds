@@ -47,6 +47,12 @@ tags:
       Application passwords (lds_app_…): secondary, revocable passwords for applications that cannot
       do MFA or SSO (IMAP/SMTP clients, scanners, agents). They are kept in LibreDS only and checked
       for mail servers through POST /auth/check by registered auth clients (lds_svc_… tokens).
+  - name: radius
+    description: >
+      RADIUS / 802.1X: FreeRADIUS on the domain controllers (configured by
+      libreds-dc), clients with shared secrets, access rules by group with a
+      VLAN, authentication log. Users sign in with their directory password
+      (PEAP-MSCHAPv2, PAP).
   - name: ssh
     description: >
       Built-in SSH certificate authority: short user certificates (Mon espace
@@ -3134,6 +3140,268 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /radius/settings:
+    get:
+      tags: [radius]
+      operationId: getRadiusSettings
+      summary: RADIUS settings, state of FreeRADIUS on each controller, certificate name and CA
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusOverview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [radius]
+      operationId: updateRadiusSettings
+      summary: Turn RADIUS on or off on the domain controllers
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusOverview" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radius/ca:
+    get:
+      tags: [radius]
+      operationId: getRadiusCA
+      summary: Internal CA of the RADIUS certificates (PEM), for phones and tablets
+      x-permission: devices.read
+      responses:
+        "200":
+          description: CA certificate
+          content:
+            application/x-pem-file:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /radius/clients:
+    get:
+      tags: [radius]
+      operationId: listRadiusClients
+      summary: RADIUS clients (access points, switches, VPN gateways)
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Clients
+          content:
+            application/json:
+              schema: { type: object, properties: { clients: { type: array, items: { $ref: "#/components/schemas/RadiusClient" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [radius]
+      operationId: createRadiusClient
+      summary: Add a RADIUS client; its shared secret (generated when absent) is returned once
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RadiusClientInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusClientSecret" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radius/clients/{id}:
+    patch:
+      tags: [radius]
+      operationId: updateRadiusClient
+      summary: Change a RADIUS client (not its secret)
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RadiusClientInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusClient" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [radius]
+      operationId: deleteRadiusClient
+      summary: Remove a RADIUS client no rule names
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /radius/clients/{id}/secret:
+    post:
+      tags: [radius]
+      operationId: rotateRadiusSecret
+      summary: Give a RADIUS client a new shared secret (generated when absent), returned once
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { secret: { type: string, minLength: 8, maxLength: 128 } } }
+      responses:
+        "200":
+          description: New secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusClientSecret" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radius/rules:
+    get:
+      tags: [radius]
+      operationId: listRadiusRules
+      summary: RADIUS access rules, in evaluation order
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/RadiusRule" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [radius]
+      operationId: createRadiusRule
+      summary: Add a RADIUS access rule (at the end)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RadiusRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /radius/rules/order:
+    put:
+      tags: [radius]
+      operationId: orderRadiusRules
+      summary: Set the evaluation order of the RADIUS rules (every rule once)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string, format: uuid } } } }
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/RadiusRule" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /radius/rules/{id}:
+    patch:
+      tags: [radius]
+      operationId: updateRadiusRule
+      summary: Change a RADIUS access rule
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RadiusRuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RadiusRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [radius]
+      operationId: deleteRadiusRule
+      summary: Remove a RADIUS access rule
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /radius/events:
+    get:
+      tags: [radius]
+      operationId: listRadiusEvents
+      summary: Authentications handled by the controllers (90 days), newest first
+      x-permission: devices.read
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Part of a user name or MAC address }
+        - { name: result, in: query, schema: { type: string, enum: [accept, reject] } }
+        - { name: client, in: query, schema: { type: string, format: uuid } }
+        - { name: before, in: query, schema: { type: integer }, description: Events with a smaller ID (next page) }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema: { type: object, properties: { events: { type: array, items: { $ref: "#/components/schemas/RadiusEvent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /ssh/ca:
     get:
       tags: [ssh]
@@ -4200,6 +4468,92 @@ components:
         host_ca: { type: string, description: Public key of the host CA (clients trust it) }
         updated_at: { type: string, format: date-time }
         updated_by: { type: string }
+    RadiusOverview:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+        server_name: { type: string, description: "Name in the controllers' certificates (radius.<AD domain>)" }
+        ca_sha256: { type: string, description: SHA-256 of the internal CA (absent without one) }
+        controllers:
+          type: array
+          items:
+            type: object
+            properties:
+              controller_id: { type: string, format: uuid }
+              hostname: { type: string }
+              installed: { type: boolean }
+              running: { type: boolean }
+              version: { type: string }
+              revision: { type: string }
+              error: { type: string }
+              cert_not_after: { type: string, format: date-time }
+              cert_sha256: { type: string }
+              self_signed: { type: boolean }
+              reported_at: { type: string, format: date-time }
+    RadiusClient:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string, description: IP address or network (CIDR) }
+        description: { type: string }
+        enabled: { type: boolean }
+        secret_hint: { type: string, description: Last characters of the secret }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    RadiusClientInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64 }
+        address: { type: string }
+        description: { type: string, maxLength: 256 }
+        enabled: { type: boolean }
+        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote or backslash" }
+    RadiusClientSecret:
+      type: object
+      properties:
+        client: { $ref: "#/components/schemas/RadiusClient" }
+        secret: { type: string, description: Shown once }
+    RadiusRule:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        position: { type: integer }
+        groups: { type: array, items: { type: string } }
+        clients: { type: array, items: { type: string, format: uuid }, description: Empty for every client }
+        vlan: { type: string }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RadiusRuleInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64 }
+        groups: { type: array, items: { type: string }, maxItems: 50 }
+        clients: { type: array, items: { type: string, format: uuid } }
+        vlan: { type: string, description: "VLAN number (1-4094) or name; empty: none" }
+        enabled: { type: boolean }
+    RadiusEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        controller_id: { type: string, format: uuid }
+        controller: { type: string }
+        client_id: { type: string, format: uuid }
+        client: { type: string }
+        username: { type: string }
+        mac: { type: string }
+        method: { type: string, enum: [peap, pap] }
+        result: { type: string, enum: [accept, reject] }
+        reason: { type: string, enum: [bad_password, account_disabled, account_locked, password_expired, no_rule, unknown_user, error, ""] }
+        rule: { type: string }
+        vlan: { type: string }
     SSHCA:
       type: object
       properties:

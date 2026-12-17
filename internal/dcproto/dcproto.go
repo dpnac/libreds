@@ -241,11 +241,101 @@ type Policy struct {
 	// sent (see agentproto.SyncResponse).
 	LAPS    *agentproto.LAPSRequest `json:"laps,omitempty"`
 	LAPSAck string                  `json:"laps_ack,omitempty"`
+	// RADIUS configures FreeRADIUS (nil: RADIUS off, or a console before
+	// 0.7.0).
+	RADIUS *RADIUS `json:"radius,omitempty"`
 }
+
+// FeatureRADIUS is announced by companions that configure FreeRADIUS.
+const FeatureRADIUS = "radius"
+
+// RADIUS is the FreeRADIUS configuration of the controllers.
+type RADIUS struct {
+	// Revision changes whenever what follows does.
+	Revision string `json:"revision"`
+	// Domain is the AD DNS domain (lower case); NetBIOS is in Policy.
+	Domain  string         `json:"domain"`
+	Clients []RADIUSClient `json:"clients"`
+	// Rules are evaluated in order: the first one whose clients include
+	// the request's and whose members include the user gives access.
+	Rules []RADIUSRule `json:"rules"`
+	// Certificate is the server certificate (leaf, then CA) signed for
+	// the key the companion reported (RADIUSReport.PublicKey), when a new
+	// one is needed; CA is the CA the computers trust (internal CA).
+	Certificate string `json:"certificate,omitempty"`
+	CA          string `json:"ca,omitempty"`
+}
+
+// RADIUSClient is a network device allowed to query the controllers.
+type RADIUSClient struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"` // IP address or CIDR network
+	Secret  string `json:"secret"`
+}
+
+// RADIUSRule gives access to some users through some clients.
+type RADIUSRule struct {
+	Name    string   `json:"name"`
+	Clients []string `json:"clients"` // client IDs; empty: all
+	// Members are the logins (lower case) of the enabled accounts in the
+	// rule's groups, nested groups included.
+	Members []string `json:"members"`
+	VLAN    string   `json:"vlan,omitempty"`
+}
+
+// RADIUSReport is the state of FreeRADIUS on the controller, sent with
+// the policy request.
+type RADIUSReport struct {
+	Installed bool   `json:"installed"`
+	Running   bool   `json:"running"`
+	Version   string `json:"version,omitempty"`
+	// Revision is the configuration applied (RADIUS.Revision).
+	Revision string `json:"revision,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// PublicKey is the server's TLS key (PEM, PKIX); the console signs a
+	// certificate for it when CertNotAfter is near or CertCA is not its CA.
+	PublicKey    string     `json:"public_key,omitempty"`
+	CertNotAfter *time.Time `json:"cert_not_after,omitempty"`
+	// CertCA is the SHA-256 of the CA certificate that issued the
+	// server certificate (empty: self-signed); CertSHA256 that of the
+	// server certificate.
+	CertCA     string        `json:"cert_ca,omitempty"`
+	CertSHA256 string        `json:"cert_sha256,omitempty"`
+	Events     []RADIUSEvent `json:"events,omitempty"`
+}
+
+// RADIUSEvent is an authentication handled by the controller.
+type RADIUSEvent struct {
+	At     time.Time `json:"at"`
+	Client string    `json:"client"` // client ID
+	User   string    `json:"user"`
+	MAC    string    `json:"mac,omitempty"`
+	Method string    `json:"method"` // peap, pap
+	Result string    `json:"result"` // accept, reject
+	Reason string    `json:"reason,omitempty"`
+	Rule   string    `json:"rule,omitempty"`
+	VLAN   string    `json:"vlan,omitempty"`
+}
+
+// RADIUS event results and reasons.
+const (
+	RADIUSAccept = "accept"
+	RADIUSReject = "reject"
+
+	ReasonPassword = "bad_password"
+	ReasonDisabled = "account_disabled"
+	ReasonLocked   = "account_locked"
+	ReasonExpired  = "password_expired"
+	ReasonNoRule   = "no_rule"
+	ReasonUnknown  = "unknown_user"
+	ReasonError    = "error"
+)
 
 // PolicyRequest is the body of POST /dc/policy (companions before 0.5.2
 // send none): what the companion supports and its LAPS report.
 type PolicyRequest struct {
 	Features []string               `json:"features,omitempty"`
 	LAPS     *agentproto.LAPSReport `json:"laps,omitempty"`
+	RADIUS   *RADIUSReport          `json:"radius,omitempty"`
 }

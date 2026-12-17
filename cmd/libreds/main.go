@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/pubcert"
+	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
@@ -221,6 +222,8 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc.Box = box
 	sshSvc := sshca.New(e.pool, box)
 	devSvc.SSH = sshSvc
+	radiusSvc := radius.New(e.pool, box)
+	radiusSvc.Dir = func(ctx context.Context) (radius.Directory, error) { return dirSvc, nil }
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 
 	// Single sign-on: Hydra runs on the primary only, next to the console.
@@ -298,6 +301,12 @@ func runServe(ctx context.Context, args []string) error {
 			c, err := selftls.Issue(tlsDir, []string{hostname}, time.Now())
 			return c.CertPEM, c.KeyPEM, c.NotAfter, err //nolint:wrapcheck // wrapped by endpoints.
 		}
+		// The controllers' RADIUS servers present a certificate of the CA
+		// the computers trust (PEAP).
+		radiusSvc.Sign = func(names []string, pub any) (selftls.Signed, error) {
+			return selftls.Sign(tlsDir, names, pub, time.Now()) //nolint:wrapcheck // wrapped by radius.
+		}
+		radiusSvc.CA = func() (string, string, error) { return selftls.CA(tlsDir) } //nolint:wrapcheck // idem.
 		dcSvc.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
 			c, err := selftls.Issue(tlsDir, names, time.Now())
 			if err != nil {
@@ -348,7 +357,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 	})
 	if err != nil {
 		return err

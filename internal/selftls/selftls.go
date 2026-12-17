@@ -341,6 +341,77 @@ func Issue(dir string, names []string, now time.Time) (Issued, error) {
 	}, nil
 }
 
+// CA returns the internal CA kept in dir (PEM) and the SHA-256 of its DER.
+func CA(dir string) (string, string, error) {
+	ca, err := loadCert(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return "", "", err
+	}
+	sum := sha256.Sum256(ca.Raw)
+	return string(pemBlock("CERTIFICATE", ca.Raw)), hex.EncodeToString(sum[:]), nil
+}
+
+// Signed is a certificate the internal CA issued for a key held elsewhere.
+type Signed struct {
+	CertPEM  string // leaf then CA
+	CAPEM    string
+	NotAfter time.Time
+	// CASHA256 is the SHA-256 of the CA certificate (DER), hex.
+	CASHA256 string
+}
+
+// Sign issues a server certificate for names and a public key that stays
+// on another host (the RADIUS server of a controller), with the CA kept
+// in dir.
+func Sign(dir string, names []string, pub any, now time.Time) (Signed, error) {
+	ca, err := loadCert(filepath.Join(dir, "ca.crt"))
+	if err != nil {
+		return Signed{}, err
+	}
+	caKey, err := loadKey(filepath.Join(dir, "ca.key"))
+	if err != nil {
+		return Signed{}, err
+	}
+	if now.After(ca.NotAfter) {
+		return Signed{}, errors.New("internal CA expired")
+	}
+	switch pub.(type) {
+	case *ecdsa.PublicKey:
+	default:
+		return Signed{}, fmt.Errorf("sign certificate: unsupported key %T", pub)
+	}
+	dns, ips := split(names)
+	if len(dns) == 0 {
+		return Signed{}, errors.New("sign certificate: no host name")
+	}
+	notAfter := now.Add(leafValidity).UTC().Truncate(time.Second)
+	if notAfter.After(ca.NotAfter) {
+		notAfter = ca.NotAfter
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: serial(),
+		Subject:      pkix.Name{CommonName: dns[0], Organization: []string{"LibreDS"}},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:     dns,
+		IPAddresses:  ips,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, pub, caKey)
+	if err != nil {
+		return Signed{}, fmt.Errorf("sign certificate: %w", err)
+	}
+	sum := sha256.Sum256(ca.Raw)
+	caPEM := string(pemBlock("CERTIFICATE", ca.Raw))
+	return Signed{
+		CertPEM:  string(pemBlock("CERTIFICATE", der)) + caPEM,
+		CAPEM:    caPEM,
+		NotAfter: notAfter,
+		CASHA256: hex.EncodeToString(sum[:]),
+	}, nil
+}
+
 // Files of the console's own certificate, and of the certificate the
 // primary issued for this console.
 const (

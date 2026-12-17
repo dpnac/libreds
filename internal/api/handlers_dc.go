@@ -14,6 +14,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/updates"
 )
 
@@ -270,6 +271,12 @@ func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 		}
 		for _, g := range grants {
 			p.Sudo = append(p.Sudo, dcproto.SudoGrant{Group: g.Group, NoPassword: g.NoPassword})
+		}
+	}
+	if s.radius != nil {
+		c := controllerFrom(r.Context())
+		if p.RADIUS, err = s.radius.Sync(r.Context(), radius.Controller{ID: c.ID, Hostname: c.Hostname}, o.ADDomain, req.Features, req.RADIUS); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
 		}
 	}
 	writeJSON(w, http.StatusOK, p)
