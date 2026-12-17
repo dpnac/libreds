@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
+	"github.com/dpnac/libreds/internal/updates"
 )
 
 // SessionCookie is the name of the console session cookie.
@@ -68,6 +69,8 @@ type Options struct {
 	AppPasswords *apppass.Store
 	// Devices manages the servers joined by libreds-agent and their rules.
 	Devices *devices.Service
+	// Updates tells whether a newer version is published (nil: off).
+	Updates *updates.Checker
 	// AgentDir holds the agent installers the console serves
 	// (default /usr/share/libreds/agent).
 	AgentDir string
@@ -95,6 +98,7 @@ type Server struct {
 	caSHA256 string
 	links    *adminlink.Linker
 	started  time.Time
+	updates  *updates.Checker
 	proxies  []netip.Prefix
 	origins  map[string]bool
 	authRate *limiter
@@ -119,7 +123,7 @@ type Server struct {
 func New(o Options) (*Server, error) {
 	s := &Server{
 		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, ep: o.Endpoints, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
-		version: o.Version, started: time.Now(),
+		version: o.Version, started: time.Now(), updates: o.Updates,
 		origins:  map[string]bool{},
 		authRate: newLimiter(20, 10),
 		apppass:  o.AppPasswords,
@@ -225,6 +229,7 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/system", access: full, perm: rbac.SystemRead, handler: s.system},
 		{method: "GET", path: "/audit", access: full, perm: rbac.AuditRead, handler: s.listAudit},
 		{method: "GET", path: "/tasks", access: full, perm: rbac.TasksRead, handler: s.listTasks},
+		{method: "POST", path: "/tasks/acknowledge", access: full, perm: rbac.TasksWrite, handler: s.acknowledgeTasks},
 		{method: "GET", path: "/roles", access: full, perm: rbac.RolesRead, handler: s.listRoles},
 
 		{method: "GET", path: "/admins", access: full, perm: rbac.AdminsRead, handler: s.listAdmins},

@@ -18,9 +18,11 @@ type Permission string
 
 // Permissions checked by the API. Later phases add their own.
 const (
-	SystemRead  Permission = "system.read"
-	AuditRead   Permission = "audit.read"
-	TasksRead   Permission = "tasks.read"
+	SystemRead Permission = "system.read"
+	AuditRead  Permission = "audit.read"
+	TasksRead  Permission = "tasks.read"
+	// TasksWrite acknowledges failed tasks.
+	TasksWrite  Permission = "tasks.write"
 	AdminsRead  Permission = "admins.read"
 	AdminsWrite Permission = "admins.write"
 	RolesRead   Permission = "roles.read"
@@ -50,7 +52,7 @@ const (
 // account can be given.
 func Known() []Permission {
 	return []Permission{
-		SystemRead, AuditRead, TasksRead, AdminsRead, RolesRead,
+		SystemRead, AuditRead, TasksRead, TasksWrite, AdminsRead, RolesRead,
 		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
 		DevicesRead, DevicesWrite, PoliciesWrite, SSORead,
 	}

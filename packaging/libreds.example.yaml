@@ -37,6 +37,13 @@ acme:
   # root must be trusted by the system.
   directory_url: ""
 
+updates:
+  # Show in the console when a newer LibreDS is published: the package index
+  # of the repository below is read every 6 hours (nothing about this
+  # instance is sent). Turn off on servers without Internet access.
+  check: true
+  repository: https://libreds.dpnac.fr/apt
+
 sso:
   # Single sign-on server (Ory Hydra, package libreds-hydra), run by libreds
   # itself on the primary; it is enabled and configured in the console.

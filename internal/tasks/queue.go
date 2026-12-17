@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -45,6 +46,10 @@ type Task struct {
 	UniqueKey   string          `json:"unique_key,omitempty"`
 	CreatedAt   time.Time       `json:"created_at"`
 	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
+	// AcknowledgedAt: a failed task an administrator has looked at; it no
+	// longer counts as failed in Stats.
+	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
+	AcknowledgedBy string     `json:"acknowledged_by,omitempty"`
 }
 
 // Options tune Enqueue.
@@ -358,7 +363,8 @@ WHERE status = 'running' AND locked_at < now() - make_interval(secs => $1)`, tim
 
 // Stats counts tasks by status.
 func Stats(ctx context.Context, q db.Querier) (map[Status]int, error) {
-	rows, err := q.Query(ctx, `SELECT status, count(*) FROM tasks GROUP BY status`)
+	// Acknowledged failures are not counted.
+	rows, err := q.Query(ctx, `SELECT status, count(*) FROM tasks WHERE status <> 'failed' OR acknowledged_at IS NULL GROUP BY status`)
 	if err != nil {
 		return nil, fmt.Errorf("task stats: %w", err)
 	}
@@ -378,6 +384,25 @@ func Stats(ctx context.Context, q db.Querier) (map[Status]int, error) {
 	return out, nil
 }
 
+// Acknowledge marks failed tasks as looked at by an administrator: the
+// given ones, or every failed task with all. It returns the IDs changed
+// (tasks already acknowledged or not failed are left alone).
+func Acknowledge(ctx context.Context, q db.Querier, ids []int64, all bool, by string) ([]int64, error) {
+	rows, err := q.Query(ctx, `
+UPDATE tasks SET acknowledged_at = now(), acknowledged_by = $3, updated_at = now()
+WHERE status = 'failed' AND acknowledged_at IS NULL AND ($2 OR id = ANY($1))
+RETURNING id`, ids, all, by)
+	if err != nil {
+		return nil, fmt.Errorf("acknowledge tasks: %w", err)
+	}
+	done, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("acknowledge tasks: %w", err)
+	}
+	slices.Sort(done)
+	return done, nil
+}
+
 // List returns recent tasks, newest first, optionally filtered by status.
 func List(ctx context.Context, q db.Querier, status Status, limit int) ([]Task, error) {
 	if limit <= 0 || limit > 500 {
@@ -385,7 +410,7 @@ func List(ctx context.Context, q db.Querier, status Status, limit int) ([]Task, 
 	}
 	rows, err := q.Query(ctx, `
 SELECT id, kind, payload, status, attempts, max_attempts, run_at, coalesce(last_error, ''),
-       coalesce(unique_key, ''), created_at, finished_at
+       coalesce(unique_key, ''), created_at, finished_at, acknowledged_at, coalesce(acknowledged_by, '')
 FROM tasks WHERE ($1 = '' OR status = $1)
 ORDER BY id DESC LIMIT $2`, string(status), limit)
 	if err != nil {
@@ -395,7 +420,7 @@ ORDER BY id DESC LIMIT $2`, string(status), limit)
 		var t Task
 		var st string
 		err := row.Scan(&t.ID, &t.Kind, &t.Payload, &st, &t.Attempts, &t.MaxAttempts, &t.RunAt, &t.LastError,
-			&t.UniqueKey, &t.CreatedAt, &t.FinishedAt)
+			&t.UniqueKey, &t.CreatedAt, &t.FinishedAt, &t.AcknowledgedAt, &t.AcknowledgedBy)
 		t.Status = Status(st)
 		return t, err //nolint:wrapcheck // wrapped by the caller below.
 	})

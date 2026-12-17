@@ -66,6 +66,7 @@ export function errorMessage(err: unknown): string {
 
 export const actionLabels: Record<string, string> = {
 	'auth.login': 'Connexion',
+	'tasks.acknowledge': 'Acquittement de tâches en échec',
 	'auth.logout': 'Déconnexion',
 	'auth.mfa.enroll': 'Activation de la double authentification',
 	'auth.mfa.recovery_codes': 'Nouveaux codes de secours',
@@ -260,6 +261,7 @@ export const scopeLabels: Record<string, string> = {
 	'system.read': 'Lire l’état du système',
 	'audit.read': 'Lire le journal d’audit',
 	'tasks.read': 'Lire les tâches',
+	'tasks.write': 'Acquitter les tâches en échec',
 	'admins.read': 'Lire les administrateurs',
 	'roles.read': 'Lire les rôles',
 	'users.read': 'Lire l’annuaire',

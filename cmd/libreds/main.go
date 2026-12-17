@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
@@ -40,6 +41,7 @@ import (
 	"github.com/dpnac/libreds/internal/selftls"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
+	"github.com/dpnac/libreds/internal/updates"
 	"github.com/dpnac/libreds/web"
 )
 
@@ -323,11 +325,19 @@ func runServe(ctx context.Context, args []string) error {
 		}
 		return hosts, nil
 	}
+	// New versions published in the APT repository (shown in the console).
+	var upd *updates.Checker
+	if e.cfg.Updates.Check {
+		upd = &updates.Checker{
+			Repository: e.cfg.Updates.Repository, Suite: "trixie", Arch: runtime.GOARCH, Version: version,
+			Log: log.With("component", "updates"),
+		}
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts,
+		Devices: devSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 	})
 	if err != nil {
 		return err
@@ -354,6 +364,10 @@ func runServe(ctx context.Context, args []string) error {
 		}
 	} else {
 		close(hydraDone)
+	}
+
+	if upd != nil {
+		go upd.Run(ctx)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

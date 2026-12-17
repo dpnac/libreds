@@ -183,6 +183,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   (`Facts.ConsoleNames`), le primaire signe avec sa CA (`selftls.Issue`, `dc.Service.SetConsoleIssuer`,
   noms filtrés par `allowedConsoleNames`) et l'ajoute au job `console_certs` (`Console`) ; le compagnon
   écrit `tls/primary.crt|key`, la console le sert aux navigateurs (jamais aux clients `libreds-pinned`).
+- Supervision : nouvelles versions par `internal/updates` (index `Packages` du dépôt APT, canal selon la
+  version, toutes les 6 h, `updates.check` dans la config), renvoyées dans `GET /system` (`update`) ;
+  tâches en échec acquittées (`tasks.acknowledged_at`, migration `0019`, `POST /tasks/acknowledge`,
+  permission `tasks.write`), non comptées dans `tasks.Stats`.
 - Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
 - SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
   l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur

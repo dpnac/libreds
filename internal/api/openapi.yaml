@@ -523,6 +523,40 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
+  /tasks/acknowledge:
+    post:
+      tags: [system]
+      operationId: acknowledgeTasks
+      summary: Acknowledge failed tasks
+      description: |
+        The failed tasks given (ids, at most 500), or every failed task
+        (all), are marked as looked at: they stay listed but no longer count
+        in the failed tasks of /system. Tasks already acknowledged or not
+        failed are left alone. Audited as `tasks.acknowledge`.
+      x-permission: tasks.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: integer } }
+                all: { type: boolean }
+      responses:
+        "200":
+          description: Tasks acknowledged
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [acknowledged]
+                properties:
+                  acknowledged: { type: array, items: { type: integer } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
   /roles:
     get:
       tags: [admins]
@@ -4068,6 +4102,8 @@ components:
         unique_key: { type: string }
         created_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time, description: Failed task acknowledged by an administrator }
+        acknowledged_by: { type: string }
 
     SystemInfo:
       type: object
@@ -4084,6 +4120,22 @@ components:
         tasks:
           type: object
           additionalProperties: { type: integer }
+          description: Tasks per status; failed ones acknowledged by an administrator are not counted.
+        update: { $ref: "#/components/schemas/UpdateStatus" }
+
+    UpdateStatus:
+      type: object
+      description: |
+        Newer LibreDS version published in the APT repository (updates.check
+        in the configuration; read every 6 hours, only the repository's
+        package index is fetched).
+      properties:
+        current: { type: string }
+        latest: { type: string, description: Newest version on this version's channel (stable, or test for pre-releases) }
+        available: { type: boolean }
+        checked_at: { type: string, format: date-time }
+        error: { type: string, description: Last check failed (the previous answer is kept) }
+        disabled: { type: boolean, description: Check turned off, or a development build }
 
 security:
   - session: []

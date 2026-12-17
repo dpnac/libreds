@@ -52,15 +52,21 @@
 
 {#if sys}
 	<div class="grid-kpi">
-		<a class="card kpi" href="/monitoring"><span class="muted small">Version</span><b>{sys.version}</b><span class="muted small">démarrée {relative(sys.started_at)}</span></a>
 		<a class="card kpi" href="/monitoring"
-			><span class="muted small">Base de données</span><b>PostgreSQL {sys.database.server_version.split(' ')[0]}</b><span class="muted small"
-				>{sys.database.applied_migrations} migration(s) appliquée(s)</span
-			></a
+			><span class="muted small">Version</span><b>{sys.version}</b>{#if sys.update?.available}<span class="small upd"
+					>Version {sys.update.latest} disponible</span
+				>{:else if sys.update?.latest}<span class="muted small">à jour</span>{/if}</a
+		>
+		<a class="card kpi" href="/monitoring"
+			><span class="muted small">Base de données</span><b>PostgreSQL {sys.database.server_version.split(' ')[0]}</b>{#if sys.database.pending_migrations.length}<span
+					class="small upd">{sys.database.pending_migrations.length} migration(s) en attente</span
+				>{:else}<span class="muted small">à jour</span>{/if}</a
 		>
 		<a class="card kpi" href="/monitoring"><span class="muted small">Tâches en attente</span><b>{(sys.tasks.pending ?? 0) + (sys.tasks.running ?? 0)}</b><span class="muted small">file PostgreSQL</span></a>
-		<a class="card kpi" href="/monitoring"
-			><span class="muted small">Tâches en échec</span><b class:bad={(sys.tasks.failed ?? 0) > 0}>{sys.tasks.failed ?? 0}</b><span class="muted small">à examiner</span></a
+		<a class="card kpi" href="/monitoring?status=failed"
+			><span class="muted small">Tâches en échec</span><b class:bad={(sys.tasks.failed ?? 0) > 0}>{sys.tasks.failed ?? 0}</b><span class="muted small"
+				>{(sys.tasks.failed ?? 0) > 0 ? 'à examiner' : 'aucune'}</span
+			></a
 		>
 	</div>
 {/if}
@@ -111,6 +117,7 @@
 	.kpi { display: flex; flex-direction: column; gap: 4px; padding: 18px; text-decoration: none; color: var(--text); }
 	.kpi b { font-size: 24px; }
 	.kpi b.bad { color: var(--danger); }
+	.kpi .upd { color: var(--warn); font-weight: 600; }
 	.modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 	.mod { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }
 	a.mod { color: inherit; text-decoration: none; }

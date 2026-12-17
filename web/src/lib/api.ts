@@ -98,13 +98,27 @@ export interface Task {
 	last_error?: string;
 	created_at: string;
 	finished_at?: string;
+	acknowledged_at?: string;
+	acknowledged_by?: string;
+}
+
+/** Newer LibreDS version published in the APT repository. */
+export interface UpdateStatus {
+	current?: string;
+	latest?: string;
+	available: boolean;
+	checked_at?: string;
+	error?: string;
+	disabled?: boolean;
 }
 
 export interface SystemInfo {
 	version: string;
 	started_at: string;
 	database: { server_version: string; applied_migrations: number; pending_migrations: number[] };
+	/** Tasks per status; acknowledged failures are not counted. */
 	tasks: Record<string, number>;
+	update?: UpdateStatus;
 }
 
 export interface ControllerJob {

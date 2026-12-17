@@ -44,7 +44,8 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 			"applied_migrations": len(st.Applied),
 			"pending_migrations": pending,
 		},
-		"tasks": stats,
+		"tasks":  stats,
+		"update": s.updates.Status(),
 	})
 	return nil
 }
@@ -125,6 +126,42 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": nonNil(list)})
+	return nil
+}
+
+// acknowledgeTasks marks failed tasks as looked at: they no longer count
+// in the failed tasks of /system.
+func (s *Server) acknowledgeTasks(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		IDs []int64 `json:"ids"`
+		All bool    `json:"all"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if !in.All && len(in.IDs) == 0 {
+		return fieldErrors{"ids": "required"}.err()
+	}
+	if len(in.IDs) > 500 {
+		return fieldErrors{"ids": "too_many"}.err()
+	}
+	ctx := r.Context()
+	var done []int64
+	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		done, err = tasks.Acknowledge(ctx, tx, in.IDs, in.All, audit.ActorFrom(ctx).Name)
+		if err != nil || len(done) == 0 {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "tasks.acknowledge", TargetType: "task", TargetName: fmt.Sprintf("%d tâche(s)", len(done)),
+			Details: map[string]any{"ids": done},
+		})
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"acknowledged": nonNil(done)})
 	return nil
 }
 

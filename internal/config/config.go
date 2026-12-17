@@ -28,6 +28,17 @@ type Config struct {
 	Workers  Workers  `yaml:"workers"`
 	ACME     ACME     `yaml:"acme"`
 	SSO      SSO      `yaml:"sso"`
+	Updates  Updates  `yaml:"updates"`
+}
+
+// Updates configures the check for new LibreDS versions: the console
+// shows when a newer version is published. Only the repository's package
+// index is read; nothing about the instance is sent.
+type Updates struct {
+	// Check turns the check on (default) or off.
+	Check bool `yaml:"check"`
+	// Repository is the APT repository the packages come from.
+	Repository string `yaml:"repository"`
 }
 
 // SSO configures the single sign-on server (Ory Hydra), which libreds runs
@@ -114,8 +125,9 @@ func Default() Config {
 			URL:      "postgres:///libreds?host=/var/run/postgresql",
 			MaxConns: 10,
 		},
-		Log: Log{Level: "info", Format: "text"},
-		SSO: SSO{HydraBinary: "/usr/lib/libreds-hydra/hydra"},
+		Log:     Log{Level: "info", Format: "text"},
+		SSO:     SSO{HydraBinary: "/usr/lib/libreds-hydra/hydra"},
+		Updates: Updates{Check: true, Repository: "https://libreds.dpnac.fr/apt"},
 		Auth: Auth{
 			SessionTTL:        8 * time.Hour,
 			IdleTimeout:       30 * time.Minute,
