@@ -156,7 +156,7 @@ func login(args []string) error {
 	save()
 	until := cred.ValidBefore.Local().Format("02/01/2006 15:04")
 	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" && !*files && *keyFlag == "" {
-		conn, err := net.DialTimeout("unix", sock, 5*time.Second) //nolint:gosec // G704: the user's own ssh-agent.
+		conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", sock) //nolint:gosec // G704: the user's own ssh-agent.
 		if err == nil {
 			defer conn.Close()
 			if err = sshcli.AddToAgent(conn, cred); err == nil {
