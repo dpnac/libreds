@@ -137,6 +137,8 @@ nfpms:
           - chrony
           - sudo
           - ca-certificates
+    scripts:
+      postinstall: packaging/libreds-agent.postinst   # restart after an upgrade
     contents:
       - src: packaging/libreds-agent.service
         dst: /lib/systemd/system/libreds-agent.service

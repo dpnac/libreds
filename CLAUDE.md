@@ -52,6 +52,8 @@ lues par SSSD (`sudo_provider = ad`).
 - Dépôt APT signé (sous-clé GPG, clé maîtresse hors ligne) publié par GitHub Actions
   dans le dépôt `libreds-apt`, servi par GitHub Pages sur **https://libreds.dpnac.fr/apt**.
 - `postinst` : création utilisateur, base, migrations ; sauvegarde automatique avant migration.
+  Tout paquet qui installe un service le redémarre après une mise à jour (`libreds-agent.postinst` :
+  `systemctl try-restart`, arguments Debian `configure` et RPM `1`/`2`).
 
 ## Fonctionnalités (voir la maquette)
 

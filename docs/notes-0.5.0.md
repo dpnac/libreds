@@ -32,7 +32,8 @@ conservé chiffré, changé régulièrement et après chaque affichage. Voir [la
    Migration `0024` (réglages et table `device_laps`), sauvegarde automatique avant migration.
 
 2. Agents : la gestion exige `libreds-agent` 0.5.0.
-   - Serveurs Linux : `sudo apt update && sudo apt upgrade` ;
+   - Serveurs Linux : `sudo apt update && sudo apt upgrade`, puis `sudo systemctl restart libreds-agent`
+     (voir [0.5.1](notes-0.5.1.md)) ;
    - Ordinateurs Windows : réinstaller le MSI servi par la console (voir
      [ordinateurs-windows.md](ordinateurs-windows.md#mettre-à-jour-lagent)).
 

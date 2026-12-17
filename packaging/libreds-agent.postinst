@@ -1,0 +1,19 @@
+#!/bin/sh
+# libreds-agent: after an upgrade, restart the agent so that it runs the new
+# binary (a running process keeps the old one until it is restarted).
+# Debian calls this with "configure <old-version>", RPM with 1 (install) or
+# 2 (upgrade).
+set -e
+
+case "$1" in
+configure | 1 | 2)
+	if [ -d /run/systemd/system ]; then
+		systemctl daemon-reload || true
+		# Only if it runs: a computer not joined yet is started by
+		# "libreds-agent join".
+		systemctl try-restart libreds-agent.service || true
+	fi
+	;;
+esac
+
+exit 0

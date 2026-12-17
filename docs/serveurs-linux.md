@@ -128,6 +128,16 @@ avec le message de l'agent.
 
 Depuis l'agent 0.5.0, le mot de passe de `root` peut être géré par LibreDS : voir [laps.md](laps.md).
 
+## Mettre à jour l'agent
+
+```sh
+sudo apt update && sudo apt install --only-upgrade libreds-agent
+```
+
+Depuis la 0.5.1, le paquet redémarre l'agent ; avant (mise à jour vers la 0.5.1 comprise), le
+redémarrer : `sudo systemctl restart libreds-agent`. La page **Ordinateurs** affiche la version de
+l'agent en cours d'exécution.
+
 ## Retirer un serveur
 
 **Supprimer** dans la console supprime son compte d'ordinateur : plus aucun compte du domaine ne peut s'y
