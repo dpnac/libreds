@@ -88,8 +88,23 @@ Portées et informations transmises à l'application :
 | `openid` | `sub` : identifiant stable du compte (GUID de l'annuaire) |
 | `profile` | `name`, `given_name`, `family_name`, `preferred_username` (identifiant), `upn` |
 | `email` | `email`, `email_verified` |
-| `groups` | `groups` : noms des groupes de l'utilisateur |
+| `groups` | `groups` : noms des groupes de l'utilisateur (voir « Groupes envoyés ») |
 | `offline_access` | jeton de rafraîchissement (30 jours) |
+
+**Groupes envoyés** (fiche de l'application) :
+
+- *Si l'application demande la portée « groups »* (par défaut) : tous les groupes de l'utilisateur,
+  seulement quand l'application demande `groups` ;
+- *Toujours (tous les groupes)* : pour les applications qui ne demandent que `openid profile email`
+  mais lisent les groupes, comme le fournisseur « OIDC (Generic) » de NetBird ;
+- *Toujours (seulement les groupes autorisés)* : l'application ne reçoit que ceux de ses groupes
+  autorisés dont l'utilisateur est membre (appartenance imbriquée comprise), jamais les autres groupes
+  de l'annuaire (Domain Admins…). Exige au moins un groupe autorisé.
+
+**Aperçu du jeton** (fiche de l'application) : saisissez un identifiant ou une adresse e-mail et les
+portées, la console affiche les informations que l'application recevrait (jeton d'identité et
+`/userinfo`), et si l'utilisateur peut s'y connecter. Rien n'est émis ni journalisé comme connexion.
+Pratique pour vérifier l'émetteur, l'adresse e-mail ou les groupes avant de configurer l'application.
 
 Jetons d'accès et d'identité : 1 h. `acr` vaut `2` et `amr` contient `mfa` quand l'utilisateur a
 fourni un second facteur.
@@ -97,7 +112,7 @@ fourni un second facteur.
 Exemple de configuration d'une application (variables courantes) :
 
 ```ini
-OIDC_ISSUER=https://sso.entreprise.fr/
+OIDC_ISSUER=https://sso.entreprise.fr
 OIDC_CLIENT_ID=<Client ID>
 OIDC_CLIENT_SECRET=<secret>
 OIDC_SCOPES=openid profile email groups
@@ -172,6 +187,14 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
   les lignes `SystemCallFilter` du paquet.
 - **« issuer does not match »** dans l'application : saisissez l'adresse de l'émetteur exactement comme
   la console l'affiche, sans barre oblique finale (LibreDS 0.4.4 ou plus récent).
+- **`invalid_client`** dans le journal de l'application (« failed to get token ») : le secret client
+  qu'elle envoie n'est pas le bon. Vérifiez-le sans l'afficher, depuis le serveur de l'application :
+  `read -rsp 'Secret : ' S; curl -s -u "<Client ID>:$S" -d grant_type=client_credentials https://sso.entreprise.fr/oauth2/token; unset S`
+  répond `unauthorized_client` avec le bon secret (l'application n'a simplement pas droit à ce flux),
+  `invalid_client` sinon. Après **Régénérer**, collez le nouveau secret dans l'application et
+  redémarrez-la si elle garde sa configuration en mémoire.
+- **Pas de groupes** dans l'application : choisissez *Toujours* dans « Groupes envoyés » si elle ne
+  demande pas la portée `groups`, puis vérifiez avec l'aperçu du jeton.
 - **Erreur de redirection** dans l'application : l'URL de redirection doit être identique à celle
   déclarée (schéma, nom, port, chemin).
 - **Le navigateur avertit sur le certificat** : l'émetteur doit avoir un certificat reconnu (point

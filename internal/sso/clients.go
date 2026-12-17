@@ -29,25 +29,39 @@ const (
 	KindService = "service"
 )
 
+// Groups sent to an application in the "groups" claim.
+const (
+	// GroupsRequested: every group, when the application asks for the
+	// "groups" scope.
+	GroupsRequested = "requested"
+	// GroupsAlways: every group, even when the application does not ask.
+	GroupsAlways = "always"
+	// GroupsAllowed: always, but only the application's allowed groups.
+	GroupsAllowed = "allowed"
+)
+
 // Client is an application or a service account.
 type Client struct {
-	ID                   string     `json:"id"`
-	Name                 string     `json:"name"`
-	Kind                 string     `json:"kind"`
-	RedirectURIs         []string   `json:"redirect_uris"`
-	PostLogoutURIs       []string   `json:"post_logout_uris"`
-	BackchannelLogoutURI string     `json:"backchannel_logout_uri"`
-	HomeURL              string     `json:"home_url"`
-	AllowedGroups        []string   `json:"allowed_groups"`
-	Scopes               []string   `json:"scopes"`
-	Enabled              bool       `json:"enabled"`
-	SecretHint           string     `json:"secret_hint"`
-	SecretLost           bool       `json:"secret_lost"`
-	CreatedAt            time.Time  `json:"created_at"`
-	CreatedBy            string     `json:"created_by"`
-	UpdatedAt            time.Time  `json:"updated_at"`
-	LastUsedAt           *time.Time `json:"last_used_at,omitempty"`
-	SyncError            string     `json:"sync_error,omitempty"`
+	ID                   string   `json:"id"`
+	Name                 string   `json:"name"`
+	Kind                 string   `json:"kind"`
+	RedirectURIs         []string `json:"redirect_uris"`
+	PostLogoutURIs       []string `json:"post_logout_uris"`
+	BackchannelLogoutURI string   `json:"backchannel_logout_uri"`
+	HomeURL              string   `json:"home_url"`
+	AllowedGroups        []string `json:"allowed_groups"`
+	// GroupsClaim: which groups go in the "groups" claim (GroupsRequested,
+	// GroupsAlways or GroupsAllowed).
+	GroupsClaim string     `json:"groups_claim"`
+	Scopes      []string   `json:"scopes"`
+	Enabled     bool       `json:"enabled"`
+	SecretHint  string     `json:"secret_hint"`
+	SecretLost  bool       `json:"secret_lost"`
+	CreatedAt   time.Time  `json:"created_at"`
+	CreatedBy   string     `json:"created_by"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	SyncError   string     `json:"sync_error,omitempty"`
 }
 
 // ClientInput creates (Kind required) or updates a client; nil fields
@@ -60,17 +74,18 @@ type ClientInput struct {
 	BackchannelLogoutURI *string   `json:"backchannel_logout_uri"`
 	HomeURL              *string   `json:"home_url"`
 	AllowedGroups        *[]string `json:"allowed_groups"`
+	GroupsClaim          *string   `json:"groups_claim"`
 	Scopes               *[]string `json:"scopes"`
 	Enabled              *bool     `json:"enabled"`
 }
 
 const clientCols = `id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups::text[],
-scopes, enabled, secret_hint, secret_lost, created_at, created_by, updated_at, last_used_at, sync_error`
+groups_claim, scopes, enabled, secret_hint, secret_lost, created_at, created_by, updated_at, last_used_at, sync_error`
 
 func scanClient(row pgx.Row) (Client, error) {
 	var c Client
 	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.RedirectURIs, &c.PostLogoutURIs, &c.BackchannelLogoutURI, &c.HomeURL, &c.AllowedGroups,
-		&c.Scopes, &c.Enabled, &c.SecretHint, &c.SecretLost, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastUsedAt, &c.SyncError)
+		&c.GroupsClaim, &c.Scopes, &c.Enabled, &c.SecretHint, &c.SecretLost, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastUsedAt, &c.SyncError)
 	return c, err //nolint:wrapcheck // wrapped by callers.
 }
 
@@ -253,6 +268,14 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 	if in.Scopes != nil {
 		c.Scopes = cleanScopes(*in.Scopes, fe)
 	}
+	if in.GroupsClaim != nil {
+		switch *in.GroupsClaim {
+		case GroupsRequested, GroupsAlways, GroupsAllowed:
+			c.GroupsClaim = *in.GroupsClaim
+		default:
+			fe["groups_claim"] = "invalid"
+		}
+	}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
 	}
@@ -264,6 +287,9 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 		}
 		if len(c.AllowedGroups) > 0 {
 			fe["allowed_groups"] = "not_allowed"
+		}
+		if c.GroupsClaim != GroupsRequested {
+			fe["groups_claim"] = "not_allowed"
 		}
 		if !c.Enabled {
 			fe["enabled"] = "not_allowed"
@@ -277,6 +303,10 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 		}
 		if len(c.RedirectURIs) == 0 {
 			fe["redirect_uris"] = "required"
+		}
+		if c.GroupsClaim == GroupsAllowed && len(c.AllowedGroups) == 0 {
+			// Nothing to filter on: every user may sign in.
+			fe["groups_claim"] = "allowed_groups_required"
 		}
 	}
 	return fe.err()
@@ -355,7 +385,7 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 	default:
 		return Client{}, "", FieldErrors{"kind": "invalid"}
 	}
-	c := Client{Kind: in.Kind, Enabled: true, RedirectURIs: []string{}, PostLogoutURIs: []string{}, AllowedGroups: []string{}, Scopes: []string{}}
+	c := Client{Kind: in.Kind, Enabled: true, RedirectURIs: []string{}, PostLogoutURIs: []string{}, AllowedGroups: []string{}, Scopes: []string{}, GroupsClaim: GroupsRequested}
 	if err := in.clean(&c, true); err != nil {
 		return Client{}, "", err
 	}
@@ -385,9 +415,9 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 				return fmt.Errorf("savepoint: %w", err)
 			}
 			created, err = scanClient(tx.QueryRow(ctx, `
-INSERT INTO sso_clients (id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups, scopes, secret_hint, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10, $11)
-RETURNING `+clientCols, id, c.Name, c.Kind, c.RedirectURIs, c.PostLogoutURIs, c.BackchannelLogoutURI, c.HomeURL, c.AllowedGroups, c.Scopes, c.SecretHint, actor))
+INSERT INTO sso_clients (id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups, scopes, secret_hint, created_by, groups_claim)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10, $11, $12)
+RETURNING `+clientCols, id, c.Name, c.Kind, c.RedirectURIs, c.PostLogoutURIs, c.BackchannelLogoutURI, c.HomeURL, c.AllowedGroups, c.Scopes, c.SecretHint, actor, c.GroupsClaim))
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
 				if _, rerr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT pick`); rerr != nil {
@@ -442,9 +472,9 @@ func (s *Service) UpdateClient(ctx context.Context, id string, in ClientInput) (
 		}
 		after, err = scanClient(tx.QueryRow(ctx, `
 UPDATE sso_clients SET name = $2, redirect_uris = $3, post_logout_uris = $4, backchannel_logout_uri = $5,
-       allowed_groups = $6::uuid[], scopes = $7, enabled = $8, home_url = $9, updated_at = now()
+       allowed_groups = $6::uuid[], scopes = $7, enabled = $8, home_url = $9, groups_claim = $10, updated_at = now()
 WHERE id = $1 RETURNING `+clientCols,
-			id, next.Name, next.RedirectURIs, next.PostLogoutURIs, next.BackchannelLogoutURI, next.AllowedGroups, next.Scopes, next.Enabled, next.HomeURL))
+			id, next.Name, next.RedirectURIs, next.PostLogoutURIs, next.BackchannelLogoutURI, next.AllowedGroups, next.Scopes, next.Enabled, next.HomeURL, next.GroupsClaim))
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return FieldErrors{"name": "taken"}

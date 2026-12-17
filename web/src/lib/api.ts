@@ -398,6 +398,16 @@ export interface SSOSettings {
 	running: boolean;
 }
 
+/** Groups sent in the "groups" claim of an application's tokens. */
+export type GroupsClaim = 'requested' | 'always' | 'allowed';
+
+/** ID token claims an application would receive for a user. */
+export interface SSOTokenPreview {
+	allowed: boolean;
+	scopes: string[];
+	claims: Record<string, unknown>;
+}
+
 export interface SSOClient {
 	id: string;
 	name: string;
@@ -407,6 +417,7 @@ export interface SSOClient {
 	backchannel_logout_uri: string;
 	home_url: string;
 	allowed_groups: string[];
+	groups_claim: GroupsClaim;
 	scopes: string[];
 	enabled: boolean;
 	secret_hint: string;

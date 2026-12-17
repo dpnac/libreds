@@ -15,6 +15,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -328,7 +329,7 @@ func TestSSOAPI(t *testing.T) {
 		t.Skip("LIBREDS_TEST_HYDRA not set: applications and OpenID Connect flows not tested")
 	}
 	env.waitHydra()
-	testSSOApps(t, env, admin, ro, login, newPass)
+	testSSOApps(t, env, admin, ro, uid, login, newPass)
 }
 
 // testLinkedAdminMFA covers a console administrator mirrored in the
@@ -398,7 +399,7 @@ func testLinkedAdminMFA(t *testing.T, env *testEnv, admin, u *client, uid, login
 
 // testSSOApps covers the applications, the service accounts and the
 // sign-in through Hydra.
-func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password string) {
+func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, password string) {
 	t.Helper()
 	// Applications.
 	f := fields(t, admin.do("POST", "/sso/clients", map[string]any{"name": "Wiki", "kind": "web", "redirect_uris": []string{"http://wiki.example.test/cb"}}))
@@ -423,6 +424,27 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 	admin.expectErr(422, "validation_failed", "PATCH", "/sso/clients/"+id, map[string]any{"kind": "spa"})
 	if p := admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"name": "Wiki interne"}); p["name"] != "Wiki interne" {
 		t.Errorf("patched = %v", p)
+	}
+
+	// Groups: the application asks only for openid, profile and email
+	// (like NetBird's embedded Dex) but receives the user's groups.
+	dn := admin.must(200, "GET", "/users/"+uid, nil)["dn"].(string)
+	var gids []string
+	for _, name := range []string{"Test SSO Wiki", "Test SSO Autre"} {
+		g := admin.must(201, "POST", "/groups", map[string]any{"name": name})
+		gid := g["id"].(string)
+		t.Cleanup(func() { admin.do("DELETE", "/groups/"+gid, nil) })
+		admin.must(200, "POST", "/groups/"+gid+"/members", map[string]any{"add": []string{dn}})
+		gids = append(gids, gid)
+	}
+	if f := fields(t, admin.do("PATCH", "/sso/clients/"+id, map[string]any{"groups_claim": "allowed"})); f["groups_claim"] != "allowed_groups_required" {
+		t.Errorf("allowed without allowed groups: %v", f)
+	}
+	if f := fields(t, admin.do("PATCH", "/sso/clients/"+id, map[string]any{"groups_claim": "toujours"})); f["groups_claim"] != "invalid" {
+		t.Errorf("unknown groups claim: %v", f)
+	}
+	if p := admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"groups_claim": "always"}); p["groups_claim"] != "always" {
+		t.Fatalf("groups claim = %v", p)
 	}
 
 	// Sign-in through Hydra: authorization code flow.
@@ -466,6 +488,10 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 	if d := discovery(t, br); d["issuer"] != ssoIssuer {
 		t.Errorf("discovery issuer = %q, want %q", d["issuer"], ssoIssuer)
 	}
+	if gs := strs(idTokenClaims(t, tok["id_token"].(string))["groups"]); !slices.Contains(gs, "Test SSO Wiki") || !slices.Contains(gs, "Test SSO Autre") {
+		t.Errorf("id_token groups = %v", gs)
+	}
+	testTokenPreview(t, admin, ro, id, uid, login, gids)
 	acc := br.must(200, "GET", "/account/apps", nil)
 	if apps := acc["apps"].([]any); len(apps) != 1 || apps[0].(map[string]any)["name"] != "Wiki interne" {
 		t.Errorf("my apps = %v", acc)
@@ -513,6 +539,12 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 	ro.expectErr(403, "forbidden", "PATCH", "/sso/clients/"+id, map[string]any{"enabled": false})
 	ro.expectErr(403, "forbidden", "DELETE", "/sso/clients/"+id, nil)
 
+	if f := fields(t, admin.do("PATCH", "/sso/clients/"+sid, map[string]any{"groups_claim": "always"})); f["groups_claim"] != "not_allowed" {
+		t.Errorf("service account groups claim: %v", f)
+	}
+	if f := fields(t, admin.do("GET", "/sso/clients/"+sid+"/token-preview?user="+url.QueryEscape(login), nil)); f["kind"] != "no_users" {
+		t.Errorf("service account preview: %v", f)
+	}
 	admin.must(204, "DELETE", "/sso/clients/"+sid, nil)
 	admin.must(204, "DELETE", "/sso/clients/"+id, nil)
 	admin.expectErr(404, "not_found", "GET", "/sso/clients/"+id, nil)
@@ -520,6 +552,49 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, login, password 
 		if ev := admin.must(200, "GET", "/audit?action="+a, nil)["events"].([]any); len(ev) == 0 {
 			t.Errorf("no %s audit entry", a)
 		}
+	}
+}
+
+// testTokenPreview covers the preview of an application's ID token: the
+// claims of the scopes, the groups choice and whether the user may sign in.
+func testTokenPreview(t *testing.T, admin, ro *client, id, uid, login string, gids []string) {
+	t.Helper()
+	preview := func(c *client, q string) map[string]any {
+		t.Helper()
+		return c.must(200, "GET", "/sso/clients/"+id+"/token-preview?"+q, nil)
+	}
+	p := preview(ro, "user="+url.QueryEscape(login))
+	cl := p["claims"].(map[string]any)
+	if p["allowed"] != true || cl["iss"] != ssoIssuer || cl["sub"] != uid || cl["preferred_username"] != login ||
+		cl["email"] == nil || strs(cl["aud"])[0] != id || strings.Join(strs(p["scopes"]), " ") != "openid profile email" {
+		t.Fatalf("preview = %v", p)
+	}
+	if gs := strs(cl["groups"]); !slices.Contains(gs, "Test SSO Wiki") || !slices.Contains(gs, "Test SSO Autre") {
+		t.Errorf("preview groups = %v", gs)
+	}
+	// Only the application's allowed groups.
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"allowed_groups": []string{gids[0]}, "groups_claim": "allowed"})
+	if gs := strs(preview(admin, "user="+url.QueryEscape(login))["claims"].(map[string]any)["groups"]); len(gs) != 1 || gs[0] != "Test SSO Wiki" {
+		t.Errorf("allowed groups only = %v", gs)
+	}
+	// Not a member of the allowed groups: not allowed.
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"groups_claim": "requested", "allowed_groups": []string{"00000000-0000-0000-0000-000000000001"}})
+	p = preview(admin, "user="+url.QueryEscape(login)+"&scope=openid")
+	if p["allowed"] != false || p["claims"].(map[string]any)["groups"] != nil || p["claims"].(map[string]any)["email"] != nil {
+		t.Errorf("preview not allowed = %v", p)
+	}
+	if gs := strs(preview(admin, "user="+url.QueryEscape(login)+"&scope=openid+groups")["claims"].(map[string]any)["groups"]); len(gs) < 2 {
+		t.Errorf("requested groups = %v", gs)
+	}
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"allowed_groups": []string{}})
+	if f := fields(t, admin.do("GET", "/sso/clients/"+id+"/token-preview?user=personne.inconnue", nil)); f["user"] != "not_found" {
+		t.Errorf("unknown user: %v", f)
+	}
+	if f := fields(t, admin.do("GET", "/sso/clients/"+id+"/token-preview?user="+url.QueryEscape(login)+"&scope=openid+admin", nil)); f["scope"] != "unknown_scope" {
+		t.Errorf("unknown scope: %v", f)
+	}
+	if f := fields(t, admin.do("GET", "/sso/clients/"+id+"/token-preview", nil)); f["user"] != "required" {
+		t.Errorf("no user: %v", f)
 	}
 }
 

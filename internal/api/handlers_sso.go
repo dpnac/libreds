@@ -108,6 +108,25 @@ func (s *Server) getSSOClient(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// previewSSOToken shows the ID token claims an application would receive
+// for a user.
+func (s *Server) previewSSOToken(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSSO(); err != nil {
+		return err
+	}
+	q := r.URL.Query()
+	user := strings.TrimSpace(q.Get("user"))
+	if user == "" {
+		return fieldErrors{"user": "required"}.err()
+	}
+	p, err := s.sso.PreviewToken(r.Context(), r.PathValue("id"), user, strings.Fields(q.Get("scope")))
+	if err != nil {
+		return ssoError(err)
+	}
+	writeJSON(w, http.StatusOK, p)
+	return nil
+}
+
 func (s *Server) createSSOClient(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
 		return err

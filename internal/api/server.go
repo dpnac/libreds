@@ -327,6 +327,7 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/sso/clients/{id}", access: full, perm: rbac.SSOWrite, handler: s.updateSSOClient},
 		{method: "DELETE", path: "/sso/clients/{id}", access: full, perm: rbac.SSOWrite, handler: s.deleteSSOClient},
 		{method: "POST", path: "/sso/clients/{id}/secret", access: full, perm: rbac.SSOWrite, handler: s.rotateSSOClient},
+		{method: "GET", path: "/sso/clients/{id}/token-preview", access: full, perm: rbac.SSORead, handler: s.previewSSOToken},
 		{method: "GET", path: "/users/{id}/sso", access: full, perm: rbac.UsersRead, handler: s.userSSO},
 		{method: "DELETE", path: "/users/{id}/sso/sessions", access: full, perm: rbac.UsersPassword, handler: s.revokeUserSessions},
 		{method: "DELETE", path: "/users/{id}/sso/mfa", access: full, perm: rbac.UsersMFA, handler: s.resetUserMFA},

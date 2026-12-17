@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Single sign-on: settings, OIDC applications and service accounts
 	// (OAuth 2.0 client credentials), served by Ory Hydra.
-	import { api, type ClientKind, type DirGroup, type SSOClient, type SSOSettings } from '#lib/api.ts';
+	import { api, type ClientKind, type DirGroup, type GroupsClaim, type SSOClient, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
 	import { clientKindLabel, clientKinds, formatDate, relative, scopeLabels } from '#lib/i18n.ts';
 	import { dirErrorText } from '#lib/directory.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -95,6 +95,7 @@
 	let dHome = $state('');
 	let dBackchannel = $state('');
 	let dGroups = $state<string[]>([]);
+	let dGroupsClaim = $state<GroupsClaim>('requested');
 	let dScopes = $state<string[]>([]);
 	let newRedirect = $state('');
 	let newPostLogout = $state('');
@@ -108,10 +109,43 @@
 		dHome = c.home_url;
 		dBackchannel = c.backchannel_logout_uri;
 		dGroups = [...c.allowed_groups];
+		dGroupsClaim = c.groups_claim ?? 'requested';
 		dScopes = [...c.scopes];
+		pUser = '';
+		pScopes = ['profile', 'email'];
+		preview = null;
+		pError = '';
 		newRedirect = newPostLogout = '';
 		dError = '';
 	}
+	// Token preview: the ID token claims an application would receive.
+	const previewScopes = ['profile', 'email', 'groups', 'offline_access'];
+	let pUser = $state('');
+	let pScopes = $state<string[]>(['profile', 'email']);
+	let preview = $state<SSOTokenPreview | null>(null);
+	let pError = $state('');
+	let pBusy = $state(false);
+	async function runPreview() {
+		const c = selected;
+		if (!c || !pUser.trim()) return;
+		pError = '';
+		pBusy = true;
+		try {
+			const q = new URLSearchParams({ user: pUser.trim(), scope: ['openid', ...pScopes].join(' ') });
+			preview = await api<SSOTokenPreview>('GET', `/sso/clients/${c.id}/token-preview?${q}`);
+		} catch (err) {
+			preview = null;
+			pError = dirErrorText(err);
+		} finally {
+			pBusy = false;
+		}
+	}
+	const groupsClaimLabels: Record<GroupsClaim, string> = {
+		requested: 'Si l’application demande la portée « groups » (tous les groupes)',
+		always: 'Toujours (tous les groupes)',
+		allowed: 'Toujours (seulement les groupes autorisés)'
+	};
+
 	function addTo(list: string[], value: string): string[] {
 		const v = value.trim();
 		return v && !list.includes(v) ? [...list, v] : list;
@@ -130,6 +164,7 @@
 			body.home_url = dHome.trim();
 			body.backchannel_logout_uri = dBackchannel.trim();
 			body.allowed_groups = dGroups;
+			body.groups_claim = dGroupsClaim;
 		}
 		try {
 			const u = await api<SSOClient>('PATCH', `/sso/clients/${c.id}`, body);
@@ -373,6 +408,16 @@
 							</select>
 						{/if}
 					</fieldset>
+					<label class="field"
+						>Groupes envoyés (revendication « groups »)
+						<select class="inp" bind:value={dGroupsClaim} disabled={!write}>
+							{#each Object.entries(groupsClaimLabels) as [v, label] (v)}<option value={v} disabled={v === 'allowed' && !dGroups.length}>{label}</option>{/each}
+						</select>
+						<span class="muted small"
+							>« Toujours » pour les applications qui ne demandent que openid, profile et email (NetBird par exemple). Les groupes autorisés
+							seulement : l’application ne voit pas les autres groupes de l’annuaire.</span
+						></label
+					>
 				{/if}
 				{#if dError}<div class="alert error">{dError}</div>{/if}
 				{#if write}
@@ -380,6 +425,46 @@
 						<button type="submit" class="btnp">Enregistrer</button>
 						<button type="button" class="btn danger" onclick={() => remove(c)}>Supprimer</button>
 					</div>
+				{/if}
+				{#if c.kind !== 'service'}
+					<fieldset class="field box stack" aria-label="Aperçu du jeton">
+						<legend>Aperçu du jeton</legend>
+						<span class="muted small">Ce que l’application reçoit pour un utilisateur (jeton d’identité et /userinfo), sans connexion ni jeton émis. Enregistrez d’abord vos changements.</span>
+						<div class="row" style="gap: 6px">
+							<input
+								class="inp"
+								style="flex: 1 1 200px"
+								bind:value={pUser}
+								placeholder="identifiant ou e-mail"
+								aria-label="Utilisateur"
+								onkeydown={(e) => {
+									if (e.key === 'Enter') {
+										e.preventDefault();
+										runPreview();
+									}
+								}}
+							/>
+							<button type="button" class="btn" disabled={!pUser.trim() || pBusy} onclick={runPreview}>Afficher</button>
+						</div>
+						<div class="row" style="gap: 10px">
+							<span class="muted small">openid +</span>
+							{#each previewScopes as sc (sc)}
+								<label class="small"
+									><input
+										type="checkbox"
+										checked={pScopes.includes(sc)}
+										onchange={(e) => (pScopes = e.currentTarget.checked ? [...pScopes, sc] : pScopes.filter((x) => x !== sc))}
+									/>
+									<span class="mono">{sc}</span></label
+								>
+							{/each}
+						</div>
+						{#if pError}<div class="alert error">{pError}</div>{/if}
+						{#if preview}
+							{#if !preview.allowed}<div class="alert error">Cet utilisateur ne peut pas se connecter à l’application (compte désactivé ou hors des groupes autorisés).</div>{/if}
+							<pre class="mono small claims">{JSON.stringify(preview.claims, null, 2)}</pre>
+						{/if}
+					</fieldset>
 				{/if}
 			</form>
 		{/if}
@@ -520,6 +605,7 @@
 	.box legend { padding: 0 4px; font-weight: 600; font-size: 13px; }
 	.uri { justify-content: space-between; flex-wrap: nowrap; }
 	.uri code { overflow-wrap: anywhere; font-size: 13px; }
+	.claims { margin: 0; padding: 10px; overflow-x: auto; background: var(--bg); border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
 	.scopes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; }
 	.x { border: 0; background: none; cursor: pointer; color: var(--muted); margin-left: 4px; padding: 0; }
 	.otp { font-size: 16px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: center; overflow-wrap: anywhere; word-break: break-all; }

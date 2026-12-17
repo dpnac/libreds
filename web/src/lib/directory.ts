@@ -129,7 +129,10 @@ const fieldLabels: Record<string, string> = {
 	home_url: 'Adresse d’accueil',
 	allowed_groups: 'Groupes autorisés',
 	scopes: 'Portées',
-	enabled: 'Activation'
+	enabled: 'Activation',
+	groups_claim: 'Groupes envoyés',
+	scope: 'Portées demandées',
+	user: 'Utilisateur'
 };
 const fieldCodes: Record<string, string> = {
 	required: 'obligatoire',
@@ -145,6 +148,8 @@ const fieldCodes: Record<string, string> = {
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone',
 	not_allowed: 'non applicable à ce type',
 	unknown_scope: 'portée inconnue',
+	allowed_groups_required: 'choisissez d’abord des groupes autorisés',
+	no_users: 'pas d’utilisateurs pour un compte de service',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)'
 };
 

@@ -197,4 +197,6 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Comptes de service : jeton Bearer sur l'API, portées = permissions (`rbac.Known`).
   Admin lié (`accounts.directory_guid`, actif, TOTP) : le SSO utilise le TOTP et les codes de secours de la
   console (`auth.LinkedMFA`/`VerifyLinkedCode`, `sso.SetLinkedMFA`, `mfa.console`), rejeu commun ; son propre
-  facteur SSO ne peut pas être configuré (`409 console_mfa`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.
+  facteur SSO ne peut pas être configuré (`409 console_mfa`). Groupes envoyés par application
+  (`sso_clients.groups_claim`, migration `0018` : `requested` | `always` | `allowed` = groupes autorisés seulement),
+  appliqués dans `sso.Service.Claims` ; aperçu `GET /sso/clients/{id}/token-preview` (`PreviewToken`). Test réel : `LIBREDS_TEST_HYDRA` (binaire Hydra) avec la base et Samba de test.

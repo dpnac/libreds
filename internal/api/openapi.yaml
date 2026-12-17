@@ -2752,6 +2752,32 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /sso/clients/{id}/token-preview:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [sso]
+      operationId: previewSsoToken
+      summary: The ID token claims an application would receive for a user
+      description: |
+        Nothing is signed in nor issued: the claims are computed as at the
+        sign-in, with the application's groups choice. Not for service
+        accounts (422 kind no_users).
+      x-permission: sso.read
+      parameters:
+        - { name: user, in: query, required: true, schema: { type: string }, description: "Login, UPN, e-mail address or identifier" }
+        - { name: scope, in: query, schema: { type: string }, description: "Space-separated scopes (openid profile email groups offline_access); default: openid profile email" }
+      responses:
+        "200":
+          description: Preview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSOTokenPreview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /users/{id}/sso:
     parameters:
       - $ref: "#/components/parameters/ObjectID"
@@ -3319,6 +3345,7 @@ components:
         backchannel_logout_uri: { type: string }
         home_url: { type: string }
         allowed_groups: { type: array, items: { type: string, format: uuid }, description: Empty means every user }
+        groups_claim: { $ref: "#/components/schemas/SSOGroupsClaim" }
         scopes: { type: array, items: { type: string }, description: Service accounts, LibreDS permissions }
         enabled: { type: boolean }
         secret_hint: { type: string, description: Last characters of the secret }
@@ -3338,8 +3365,33 @@ components:
         backchannel_logout_uri: { type: string }
         home_url: { type: string }
         allowed_groups: { type: array, items: { type: string, format: uuid } }
+        groups_claim: { $ref: "#/components/schemas/SSOGroupsClaim" }
         scopes: { type: array, items: { type: string } }
         enabled: { type: boolean }
+    SSOGroupsClaim:
+      type: string
+      enum: [requested, always, allowed]
+      default: requested
+      description: |
+        Groups in the `groups` claim of an application's tokens:
+        `requested`, every group of the user when the application asks for
+        the `groups` scope; `always`, every group even when it does not
+        ask (applications whose OpenID Connect client requests only
+        openid, profile and email); `allowed`, always, but only the
+        application's allowed groups the user belongs to, nested groups
+        included (requires allowed_groups: groups_claim
+        allowed_groups_required otherwise). Service accounts: requested.
+    SSOTokenPreview:
+      type: object
+      properties:
+        allowed: { type: boolean, description: The user may sign in to the application now }
+        scopes: { type: array, items: { type: string } }
+        claims:
+          type: object
+          additionalProperties: true
+          description: |
+            Claims of the ID token and /userinfo (iss, aud, sub and those of
+            the scopes), without the ones Hydra adds (exp, iat, jti, sid…).
     SSOApp:
       type: object
       properties:

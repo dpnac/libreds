@@ -353,7 +353,8 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 		return "", AppInfo{}, challengeErr(err)
 	}
 	app := s.appInfo(ctx, cr.Client.ClientID)
-	if _, err := s.allowed(ctx, cr.Client.ClientID, cr.Subject); err != nil {
+	client, err := s.allowed(ctx, cr.Client.ClientID, cr.Subject)
+	if err != nil {
 		return "", app, err
 	}
 	u, err := s.dir.User(ctx, cr.Subject)
@@ -369,7 +370,7 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 			scopes = append(scopes, sc)
 		}
 	}
-	claims, err := s.Claims(ctx, u, scopes)
+	claims, err := s.Claims(ctx, client, u, scopes)
 	if err != nil {
 		return "", app, err
 	}
@@ -384,40 +385,46 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 	return to, app, nil
 }
 
-// Claims returns the claims of a user for the granted scopes.
-func (s *Service) Claims(ctx context.Context, u directory.User, scopes []string) (map[string]any, error) {
-	c := map[string]any{}
+// Claims returns the claims of a user for the granted scopes. The
+// "groups" claim follows the application's choice (Client.GroupsClaim):
+// when it asks for the scope, always, or always with its allowed groups
+// only.
+func (s *Service) Claims(ctx context.Context, c Client, u directory.User, scopes []string) (map[string]any, error) {
+	claims := map[string]any{}
 	if slices.Contains(scopes, "profile") {
 		name := u.DisplayName
 		if name == "" {
 			name = strings.TrimSpace(u.GivenName + " " + u.FamilyName)
 		}
-		c["name"] = name
-		c["given_name"] = u.GivenName
-		c["family_name"] = u.FamilyName
-		c["preferred_username"] = u.Login
+		claims["name"] = name
+		claims["given_name"] = u.GivenName
+		claims["family_name"] = u.FamilyName
+		claims["preferred_username"] = u.Login
 		if u.UPN != "" {
-			c["upn"] = u.UPN
+			claims["upn"] = u.UPN
 		}
 	}
 	if slices.Contains(scopes, "email") && u.Mail != "" {
-		c["email"] = u.Mail
+		claims["email"] = u.Mail
 		// Addresses are set by administrators in the directory.
-		c["email_verified"] = true
+		claims["email_verified"] = true
 	}
-	if slices.Contains(scopes, "groups") {
+	if c.GroupsClaim == GroupsAlways || c.GroupsClaim == GroupsAllowed || slices.Contains(scopes, "groups") {
 		gs, err := s.dir.UserGroups(ctx, u)
 		if err != nil {
 			return nil, fmt.Errorf("load groups: %w", err)
 		}
 		names := make([]string, 0, len(gs))
 		for _, g := range gs {
+			if c.GroupsClaim == GroupsAllowed && !slices.Contains(c.AllowedGroups, strings.ToLower(g.GUID)) {
+				continue
+			}
 			names = append(names, g.Name)
 		}
 		slices.Sort(names)
-		c["groups"] = names
+		claims["groups"] = names
 	}
-	return c, nil
+	return claims, nil
 }
 
 // Logout answers an application's logout request: the LibreDS session
