@@ -15,15 +15,20 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/ssh/agent"
+
 	"github.com/dpnac/libreds/internal/sshcli"
 )
 
 var version = "dev"
 
 const usage = `usage:
-  libreds-cli ssh login [--url URL] [--ca-file FICHIER] [--files] [--key FICHIER]
-      demande un certificat SSH (validé dans Mon espace) et l'ajoute à ssh-agent,
-      ou l'écrit à côté d'une nouvelle clé (--files, ou sans ssh-agent)
+  libreds-cli ssh login [--url URL] [--ca-file FICHIER] [--files] [--key FICHIER] [--if-needed] [--no-browser]
+      demande un certificat SSH (validé dans Mon espace, ouvert dans le navigateur) et l'ajoute
+      à ssh-agent, ou l'écrit à côté d'une nouvelle clé (--files, ou sans ssh-agent) ;
+      --if-needed : rien à faire s'il en reste un valable plus d'une heure
+  libreds-cli ssh autostart [--remove]
+      lance « ssh login --if-needed » à chaque ouverture de session
   libreds-cli ssh known-hosts [--url URL] [--ca-file FICHIER] [--file FICHIER]
       fait confiance aux certificats d'hôte des serveurs du domaine (~/.ssh/known_hosts)
   libreds-cli version
@@ -53,6 +58,8 @@ func main() {
 			err = login(os.Args[3:])
 		case "known-hosts":
 			err = knownHosts(os.Args[3:])
+		case "autostart":
+			err = autostart(os.Args[3:])
 		default:
 			fmt.Fprint(os.Stderr, usage)
 			os.Exit(2)
@@ -131,14 +138,43 @@ func sshDir() (string, error) {
 	return filepath.Join(home, ".ssh"), nil
 }
 
+// renewBefore: with --if-needed, a certificate valid for longer is kept.
+const renewBefore = time.Hour
+
+// dialAgent connects to ssh-agent (SSH_AUTH_SOCK), nil when there is none.
+func dialAgent(ctx context.Context) (agent.ExtendedAgent, func()) {
+	sock := os.Getenv("SSH_AUTH_SOCK")
+	if sock == "" {
+		return nil, func() {}
+	}
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", sock) //nolint:gosec // G704: the user's own ssh-agent.
+	if err != nil {
+		return nil, func() {}
+	}
+	return agent.NewClient(conn), func() { _ = conn.Close() }
+}
+
+func defaultKey() (string, error) {
+	dir, err := sshDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "libreds_ed25519"), nil
+}
+
 func login(args []string) error {
 	fs := flag.NewFlagSet("ssh login", flag.ContinueOnError)
 	urlFlag := fs.String("url", "", "adresse de la console LibreDS (https://…)")
 	caFlag := fs.String("ca-file", "", "certificat de la CA de la console (PEM), si elle n'est pas reconnue par le système")
 	files := fs.Bool("files", false, "écrire la clé et le certificat dans des fichiers plutôt que dans ssh-agent")
 	keyFlag := fs.String("key", "", "fichier de la clé (défaut ~/.ssh/libreds_ed25519)")
+	ifNeeded := fs.Bool("if-needed", false, "ne rien demander si un certificat est encore valable plus d'une heure")
+	noBrowser := fs.Bool("no-browser", false, "ne pas ouvrir le navigateur")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag errors are explicit.
+	}
+	if err := checkUser(); err != nil {
+		return err
 	}
 	c, save, err := connect(*urlFlag, *caFlag)
 	if err != nil {
@@ -146,39 +182,96 @@ func login(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	key := *keyFlag
+	if key == "" {
+		if key, err = defaultKey(); err != nil {
+			return err
+		}
+	}
+	ag, closeAgent := dialAgent(ctx)
+	defer closeAgent()
+	useAgent := ag != nil && !*files && *keyFlag == ""
+	if *ifNeeded {
+		until := sshcli.FileCertUntil(key)
+		if useAgent {
+			if t := sshcli.AgentCertUntil(ag); t.After(until) {
+				until = t
+			}
+		}
+		if time.Until(until) > renewBefore {
+			fmt.Printf("Certificat SSH encore valable jusqu'au %s.\n", until.Local().Format("02/01/2006 15:04"))
+			return nil
+		}
+	}
 	host, _ := os.Hostname()
 	cred, err := c.Login(ctx, host, func(code, page string) {
 		fmt.Printf("Validez cette demande dans Mon espace :\n\n  %s\n\nCode à vérifier : %s\nEn attente de la validation…\n", page, code)
+		if !*noBrowser {
+			if err := openBrowser(page); err != nil {
+				fmt.Fprintln(os.Stderr, "(navigateur non ouvert : ouvrez l'adresse ci-dessus)")
+			}
+		}
 	})
 	if err != nil {
 		return err //nolint:wrapcheck // explicit.
 	}
 	save()
 	until := cred.ValidBefore.Local().Format("02/01/2006 15:04")
-	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" && !*files && *keyFlag == "" {
-		conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", sock) //nolint:gosec // G704: the user's own ssh-agent.
+	if useAgent {
+		err := sshcli.AddToAgent(ag, cred)
 		if err == nil {
-			defer conn.Close()
-			if err = sshcli.AddToAgent(conn, cred); err == nil {
-				fmt.Printf("Certificat ajouté à ssh-agent jusqu'au %s (comptes : %s).\n", until, strings.Join(cred.Principals, ", "))
-				return nil
-			}
+			fmt.Printf("Certificat ajouté à ssh-agent jusqu'au %s (comptes : %s).\n", until, strings.Join(cred.Principals, ", "))
+			return nil
 		}
 		fmt.Fprintln(os.Stderr, "ssh-agent indisponible, écriture dans des fichiers :", err)
-	}
-	key := *keyFlag
-	if key == "" {
-		dir, err := sshDir()
-		if err != nil {
-			return err
-		}
-		key = filepath.Join(dir, "libreds_ed25519")
 	}
 	if err := sshcli.WriteFiles(key, cred); err != nil {
 		return err //nolint:wrapcheck // explicit.
 	}
 	fmt.Printf("Clé et certificat écrits (%s, %s-cert.pub), valables jusqu'au %s (comptes : %s).\n", key, key, until, strings.Join(cred.Principals, ", "))
 	fmt.Printf("Connexion : ssh -i %s %s@serveur\n", key, firstOr(cred.Principals, "compte"))
+	return nil
+}
+
+func autostart(args []string) error {
+	fs := flag.NewFlagSet("ssh autostart", flag.ContinueOnError)
+	remove := fs.Bool("remove", false, "retirer le lancement à l'ouverture de session")
+	if err := fs.Parse(args); err != nil {
+		return err //nolint:wrapcheck // flag errors are explicit.
+	}
+	if err := checkUser(); err != nil {
+		return err
+	}
+	if *remove {
+		path, err := removeAutostart()
+		if err != nil {
+			return err
+		}
+		if path == "" {
+			fmt.Println("Aucun lancement automatique à retirer.")
+		} else {
+			fmt.Printf("Lancement automatique retiré (%s).\n", path)
+		}
+		return nil
+	}
+	// The console's address must be known: the login at the start of the
+	// session runs without options.
+	if _, _, err := connect("", ""); err != nil {
+		return errors.New("lancez d'abord « libreds-cli ssh login --url https://… » une fois")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("chemin de libreds-cli : %w", err)
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	path, err := installAutostart(exe)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("À chaque ouverture de session, libreds-cli demandera un certificat s'il n'en reste pas un valable\n"+
+		"(la page de validation s'ouvre dans le navigateur : cliquez Autoriser).\nFichier : %s\n", path)
 	return nil
 }
 

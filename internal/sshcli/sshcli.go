@@ -242,12 +242,12 @@ func (c *Client) Login(ctx context.Context, clientName string, prompt Prompt) (*
 
 // AddToAgent adds the key and its certificate to ssh-agent until the
 // certificate expires.
-func AddToAgent(conn io.ReadWriter, cred *Credential) error {
+func AddToAgent(ag agent.Agent, cred *Credential) error {
 	life := time.Until(cred.ValidBefore)
 	if life <= 0 {
 		return errors.New("certificat déjà expiré")
 	}
-	err := agent.NewClient(conn).Add(agent.AddedKey{PrivateKey: cred.Key, Certificate: cred.Cert,
+	err := ag.Add(agent.AddedKey{PrivateKey: cred.Key, Certificate: cred.Cert,
 		Comment: cred.Cert.KeyId, LifetimeSecs: uint32(life / time.Second)}) //nolint:gosec // at most a day.
 	if err != nil {
 		return fmt.Errorf("ssh-agent : %w", err)

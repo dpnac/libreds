@@ -34,8 +34,9 @@ la release GitHub pour macOS et Windows. Puis :
 libreds-cli ssh login --url https://sso.entreprise.fr
 ```
 
-La commande crée une nouvelle clé et affiche une adresse de Mon espace avec un code (`BCDF-GHJK`). Après
-validation dans le navigateur (connexion SSO et double authentification si besoin, vérification du code,
+La commande crée une nouvelle clé, affiche une adresse de Mon espace avec un code (`BCDF-GHJK`) et ouvre
+cette page dans le navigateur (`--no-browser` pour ne pas l'ouvrir ; sous Linux, seulement dans une session
+graphique). Après validation dans le navigateur (connexion SSO et double authentification si besoin, vérification du code,
 **Autoriser**), la clé et son certificat sont ajoutés à `ssh-agent` jusqu'à l'expiration du certificat.
 Sans `ssh-agent` (Windows en général), ou avec `--files`, ils sont écrits dans `~/.ssh/libreds_ed25519` et
 `~/.ssh/libreds_ed25519-cert.pub` :
@@ -44,8 +45,34 @@ Sans `ssh-agent` (Windows en général), ou avec `--files`, ils sont écrits dan
 ssh -i ~/.ssh/libreds_ed25519 emma.moreau@srv-web1.entreprise.lan
 ```
 
+Sous Windows, la clé est `%USERPROFILE%\.ssh\libreds_ed25519` (`C:\Users\<compte>\.ssh\libreds_ed25519`,
+affiché par `echo $env:USERPROFILE\.ssh\libreds_ed25519` dans PowerShell).
+
+Lancer `libreds-cli` **sans sudo** : le certificat est pour le compte de l'utilisateur, et les fichiers iraient
+dans le dossier de root (la commande refuse de s'exécuter sous sudo).
+
 L'adresse (`--url`) et la CA éventuelle (`--ca-file`, CA interne de la console) sont retenues dans
 `~/.config/libreds/cli.json` : les fois suivantes, `libreds-cli ssh login` suffit.
+
+### À l'ouverture de session
+
+```sh
+libreds-cli ssh autostart
+```
+
+À chaque ouverture de session, `libreds-cli ssh login --if-needed` est lancé : s'il reste un certificat
+valable plus d'une heure (dans `ssh-agent` ou à côté de la clé), rien n'est demandé ; sinon la page de
+validation s'ouvre dans le navigateur et il suffit de cliquer **Autoriser** (la session SSO du navigateur est
+en général déjà ouverte). Fichier créé :
+
+| Système | Fichier |
+|---|---|
+| Windows | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\libreds-ssh.cmd` |
+| Linux (bureau) | `~/.config/autostart/libreds-ssh.desktop` (dans un terminal) |
+| macOS | `~/Library/LaunchAgents/fr.dpnac.libreds-ssh.plist` |
+
+Lancer d'abord `libreds-cli ssh login --url …` une fois, pour que l'adresse soit retenue. Retirer :
+`libreds-cli ssh autostart --remove`.
 
 Une demande non validée expire après 10 minutes. **Refuser** dans Mon espace une demande que l'on n'a pas
 lancée soi-même : elle est tracée dans l'audit (`ssh.cli_denied`).

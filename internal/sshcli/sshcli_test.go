@@ -66,7 +66,8 @@ func TestWriteFilesAndAgent(t *testing.T) {
 	keyring := agent.NewKeyring()
 	a, b := net.Pipe()
 	go func() { _ = agent.ServeAgent(keyring, b) }()
-	if err := AddToAgent(a, cred); err != nil {
+	ag := agent.NewClient(a)
+	if err := AddToAgent(ag, cred); err != nil {
 		t.Fatal(err)
 	}
 	keys, err := keyring.List()
@@ -74,7 +75,7 @@ func TestWriteFilesAndAgent(t *testing.T) {
 		t.Fatalf("agent keys = %v, %v", keys, err)
 	}
 	cred.ValidBefore = time.Now().Add(-time.Minute)
-	if err := AddToAgent(a, cred); err == nil {
+	if err := AddToAgent(ag, cred); err == nil {
 		t.Error("expired certificate added")
 	}
 }
@@ -105,5 +106,38 @@ func TestUpdateKnownHosts(t *testing.T) {
 	fresh := filepath.Join(t.TempDir(), "sub", "known_hosts")
 	if ch, err := UpdateKnownHosts(fresh, line); err != nil || !ch {
 		t.Fatalf("new file: %v, %v", ch, err)
+	}
+}
+
+func TestCertUntil(t *testing.T) {
+	cred := credential(t)
+	base := filepath.Join(t.TempDir(), "libreds_ed25519")
+	if !FileCertUntil(base).IsZero() {
+		t.Fatal("expiry without files")
+	}
+	if err := WriteFiles(base, cred); err != nil {
+		t.Fatal(err)
+	}
+	if got := FileCertUntil(base); got.Unix() != cred.ValidBefore.Unix() {
+		t.Fatalf("file expiry = %v, want %v", got, cred.ValidBefore)
+	}
+	keyring := agent.NewKeyring()
+	a, b := net.Pipe()
+	go func() { _ = agent.ServeAgent(keyring, b) }()
+	ag := agent.NewClient(a)
+	if !AgentCertUntil(ag).IsZero() {
+		t.Fatal("expiry with an empty agent")
+	}
+	if err := AddToAgent(ag, cred); err != nil {
+		t.Fatal(err)
+	}
+	if got := AgentCertUntil(ag); got.Unix() != cred.ValidBefore.Unix() {
+		t.Fatalf("agent expiry = %v", got)
+	}
+	// Another certificate (not LibreDS's) does not count.
+	cred.Cert.KeyId = "autre"
+	_ = os.WriteFile(base+"-cert.pub", ssh.MarshalAuthorizedKey(cred.Cert), 0o644)
+	if !FileCertUntil(base).IsZero() {
+		t.Fatal("foreign certificate counted")
 	}
 }

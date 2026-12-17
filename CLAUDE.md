@@ -252,7 +252,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   (90 jours, renouvelé à 30 jours ou si clé/noms/CA changent, audit `ssh.host_cert`) ; `linuxagent/ssh.go` écrit
   `/etc/ssh/sshd_config.d/libreds.conf`, valide par `sshd -t`, recharge ssh ; `libreds-agent ssh-principals %u`
   (lancé en `nobody`) ne renvoie rien pour un compte de `/etc/passwd`. Client : `internal/sshcli` + `cmd/libreds-cli`
-  (ssh-agent ou fichiers, `known-hosts`). Test réel : `LIBREDS_TEST_SSHD=1` (+ `_USER` compte NSS hors
+  (ssh-agent ou fichiers, `known-hosts` ; 0.6.1 : navigateur ouvert, `login --if-needed` selon `AgentCertUntil` /
+  `FileCertUntil`, `ssh autostart` par fichiers `platform_<os>.go`, refus sous sudo). Test réel : `LIBREDS_TEST_SSHD=1` (+ `_USER` compte NSS hors
   `/etc/passwd`, `_LOCAL` compte local) lance `sshd` d'OpenSSH. Doc `docs/ssh.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
