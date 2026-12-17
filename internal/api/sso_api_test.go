@@ -304,6 +304,10 @@ func TestSSOAPI(t *testing.T) {
 	if us["mfa"].(map[string]any)["totp"] != true || len(us["sessions"].([]any)) != 1 {
 		t.Fatalf("user sso = %v", us)
 	}
+	// The console reads app_names: always a list.
+	if names, ok := us["sessions"].([]any)[0].(map[string]any)["app_names"].([]any); !ok || names == nil {
+		t.Fatalf("user sso sessions = %v", us["sessions"])
+	}
 	if b := admin.must(200, "DELETE", "/users/"+uid+"/sso/sessions", nil); b["revoked"] != float64(1) {
 		t.Fatalf("revoke = %v", b)
 	}

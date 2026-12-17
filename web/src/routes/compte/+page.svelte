@@ -469,7 +469,7 @@
 					{#each sessions as s (s.id)}
 						<div class="item">
 							<div style="flex: 1; min-width: 0">
-								<b>{s.app_names.length ? s.app_names.join(', ') : 'Mon espace'}</b>
+								<b>{s.app_names?.length ? s.app_names.join(', ') : 'Mon espace'}</b>
 								{#if s.current}<span class="chip accent" style="margin-left: 6px">Cette session</span>{/if}
 								<div class="muted small">{client(s.user_agent)} · {s.ip || '—'} · depuis le {formatDate(s.created_at)} · actif {relative(s.last_seen_at)}</div>
 							</div>

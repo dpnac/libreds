@@ -617,7 +617,7 @@
 						</div>
 						{#each userSessions as s (s.id)}
 							<div class="muted small">
-								{s.app_names.length ? s.app_names.join(', ') : 'Mon espace'} · {s.ip || '—'} · actif {relative(s.last_seen_at)}
+								{s.app_names?.length ? s.app_names.join(', ') : 'Mon espace'} · {s.ip || '—'} · actif {relative(s.last_seen_at)}
 							</div>
 						{:else}
 							<span class="muted small">Aucune session ouverte.</span>

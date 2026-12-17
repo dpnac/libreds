@@ -198,7 +198,11 @@ func (s *Server) userSSO(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	sessions, err := s.sso.Sessions(r.Context(), u.GUID)
+	list, err := s.sso.Sessions(r.Context(), u.GUID)
+	if err != nil {
+		return err
+	}
+	sessions, err := s.sessionViews(r.Context(), list, "")
 	if err != nil {
 		return err
 	}
@@ -677,34 +681,47 @@ func (s *Server) accountApps(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) accountSessions(w http.ResponseWriter, r *http.Request) error {
-	sess := userSessionFrom(r.Context())
-	list, err := s.sso.Sessions(r.Context(), sess.UserID)
+// sessionView is a sign-in session with the names of its applications
+// (always a list, possibly empty).
+type sessionView struct {
+	sso.UserSession
+	AppNames []string `json:"app_names"`
+}
+
+// sessionViews names the applications of sessions; current marks the
+// caller's own session ("" for an administrator).
+func (s *Server) sessionViews(ctx context.Context, list []sso.UserSession, current string) ([]sessionView, error) {
+	cs, err := s.sso.Clients(ctx)
 	if err != nil {
-		return err //nolint:wrapcheck // already wrapped.
-	}
-	cs, err := s.sso.Clients(r.Context())
-	if err != nil {
-		return err //nolint:wrapcheck // already wrapped.
+		return nil, err //nolint:wrapcheck // already wrapped.
 	}
 	names := map[string]string{}
 	for _, c := range cs {
 		names[c.ID] = c.Name
 	}
-	type view struct {
-		sso.UserSession
-		AppNames []string `json:"app_names"`
-	}
-	out := make([]view, 0, len(list))
+	out := make([]sessionView, 0, len(list))
 	for _, l := range list {
-		l.Current = l.ID == sess.ID
-		v := view{UserSession: l, AppNames: []string{}}
+		l.Current = current != "" && l.ID == current
+		v := sessionView{UserSession: l, AppNames: []string{}}
 		for _, a := range l.Apps {
 			if n, ok := names[a]; ok {
 				v.AppNames = append(v.AppNames, n)
 			}
 		}
 		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *Server) accountSessions(w http.ResponseWriter, r *http.Request) error {
+	sess := userSessionFrom(r.Context())
+	list, err := s.sso.Sessions(r.Context(), sess.UserID)
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	out, err := s.sessionViews(r.Context(), list, sess.ID)
+	if err != nil {
+		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
 	return nil
