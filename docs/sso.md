@@ -101,6 +101,12 @@ Portées et informations transmises à l'application :
   autorisés dont l'utilisateur est membre (appartenance imbriquée comprise), jamais les autres groupes
   de l'annuaire (Domain Admins…). Exige au moins un groupe autorisé.
 
+**Envoi du secret au point de jeton** (fiche d'une application web ou d'un compte de service) :
+*En-tête HTTP Basic* (`client_secret_basic`, par défaut) ou *Corps de la requête*
+(`client_secret_post`). Ne changez que si l'application ne sait pas utiliser l'en-tête : le journal
+de LibreDS l'indique (voir « Dépannage »). Les équipements prévus pour Microsoft Entra ID (certains
+pare-feu, par exemple) envoient souvent le secret dans le corps de la requête.
+
 **Aperçu du jeton** (fiche de l'application) : saisissez un identifiant ou une adresse e-mail et les
 portées, la console affiche les informations que l'application recevrait (jeton d'identité et
 `/userinfo`), et si l'utilisateur peut s'y connecter. Rien n'est émis ni journalisé comme connexion.
@@ -129,6 +135,42 @@ l'annuaire, puis selon le cas :
 - un nouveau mot de passe, si le sien est temporaire ou a expiré (appliqué dans l'annuaire) ;
 - la configuration de l'application d'authentification (QR code) et ses 10 codes de secours, si la
   double authentification est obligatoire et pas encore configurée.
+
+### Connexion Kerberos
+
+Sur un ordinateur joint au domaine, l'utilisateur déjà connecté à sa session Windows ou Linux peut
+se connecter **sans ressaisir son mot de passe** : la page de connexion propose « Utiliser la session
+de cet ordinateur ». Après une première réussite, le navigateur le tente automatiquement aux visites
+suivantes (et revient au formulaire en cas d'échec). La **double authentification reste demandée**
+selon la politique du SSO : le ticket Kerberos remplace le mot de passe, pas le second facteur
+(`amr` contient `wia`). Un mot de passe temporaire ou expiré doit être changé par le formulaire.
+
+Activation, page **Applications (SSO)**, carte « Connexion Kerberos (ordinateurs du domaine) » :
+
+1. **Activer la connexion Kerberos** : LibreDS crée dans l'annuaire le compte d'ordinateur
+   `LIBREDS-SSO$` (description « compte géré par LibreDS »), avec le nom de service
+   `HTTP/<nom du SSO>` (celui de l'émetteur, par exemple `HTTP/sso.entreprise.fr`), le chiffrement
+   AES uniquement et un mot de passe aléatoire de 64 caractères, chiffré dans la base. Si un autre
+   compte porte déjà ce nom de service, LibreDS refuse au lieu de le prendre.
+2. **Navigateurs** : `libreds-agent` (0.4.9 ou plus récent) ajoute le nom du SSO à la liste
+   d'authentification intégrée d'Edge et de Chrome (Windows : stratégie `AuthServerAllowlist` ;
+   Linux : `/etc/opt/chrome`, `/etc/chromium`, `/etc/opt/edge`) et à
+   `network.negotiate-auth.trusted-uris` de Firefox sous Linux (seulement si
+   `/etc/firefox/policies/policies.json` n'existe pas ou a été créé par l'agent). Les noms déjà
+   présents sont gardés. Sur un poste sans agent, faites la même chose par GPO. Firefox sous Windows :
+   stratégie `Authentication` → `SPNEGO` par GPO.
+3. Le nom du SSO doit être un **enregistrement A** (ou AAAA) : avec un CNAME, le navigateur demande
+   un ticket pour le nom final et le ticket est refusé.
+
+**Renouveler la clé** change le mot de passe du compte ; les tickets émis avec l'ancienne clé restent
+acceptés 12 h. **Mettre à jour le compte** apparaît si le nom du SSO a changé. **Désactiver** retire la
+connexion Kerberos (le compte reste) ; **Supprimer le compte** l'efface de l'annuaire. LibreDS ne
+modifie ni ne supprime jamais un compte qu'il n'a pas créé.
+
+Les tickets NTLM (navigateur hors domaine, nom absent de la liste) sont refusés : l'utilisateur
+retrouve le formulaire. Les tickets refusés sont limités par adresse ; les connexions Kerberos
+réussies, et celles d'un compte désactivé, sont dans l'audit (`sso.sign_in`).
+Permissions : `sso.read` pour voir l'état, `sso.write` pour le reste (audit `sso.kerberos.*`).
 
 ### Administrateurs de la console
 
@@ -193,6 +235,15 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
   répond `unauthorized_client` avec le bon secret (l'application n'a simplement pas droit à ce flux),
   `invalid_client` sinon. Après **Régénérer**, collez le nouveau secret dans l'application et
   redémarrez-la si elle garde sa configuration en mémoire.
+- **Refus de l'application sans détail** (« Jeton ClientID ou ClientSecret invalide »…) :
+  `journalctl -u libreds | grep 'SSO request refused'` donne la raison renvoyée par Hydra. Avec
+  « … but method 'client_secret_post' was requested », choisissez *Corps de la requête* dans
+  « Envoi du secret au point de jeton » ; avec `unauthorized_client`, l'application demande un flux
+  qu'elle n'a pas le droit d'utiliser.
+- **Connexion Kerberos refusée** (retour au formulaire) : sur le poste, `klist` doit montrer un ticket
+  `HTTP/<nom du SSO>` après l'essai. Sans ticket : nom absent de la liste du navigateur (agent pas
+  encore à jour, `chrome://policy`), ou nom du SSO en CNAME. Avec un ticket : comparez l'heure du
+  poste et du serveur (5 minutes d'écart au plus).
 - **Pas de groupes** dans l'application : choisissez *Toujours* dans « Groupes envoyés » si elle ne
   demande pas la portée `groups`, puis vérifiez avec l'aperçu du jeton.
 - **Erreur de redirection** dans l'application : l'URL de redirection doit être identique à celle

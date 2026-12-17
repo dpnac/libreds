@@ -229,7 +229,7 @@ func (s *Service) setKerberosKey(ctx context.Context, action string, enable bool
 		}
 		return KerberosStatus{}, fmt.Errorf("service account: %w", err)
 	}
-	plain, err := json.Marshal(sec)
+	plain, err := json.Marshal(sec) //nolint:gosec // sealed just below, never stored or logged in clear.
 	if err != nil {
 		return KerberosStatus{}, fmt.Errorf("encode kerberos secret: %w", err)
 	}
@@ -440,8 +440,11 @@ func (k *kerberosKeys) verifyNegotiate(header string) (string, error) {
 		return "", fmt.Errorf("%w: ticket for %s", ErrKerberosFailed, sname)
 	}
 	ok, creds, err := service.VerifyAPREQ(&req, k.settings)
-	if err != nil || !ok || creds == nil {
-		return "", fmt.Errorf("%w: %v", ErrKerberosFailed, err)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrKerberosFailed, err)
+	}
+	if !ok || creds == nil {
+		return "", fmt.Errorf("%w: ticket not valid", ErrKerberosFailed)
 	}
 	if !strings.EqualFold(creds.Domain(), k.realm) || strings.Contains(creds.UserName(), "/") || creds.UserName() == "" {
 		return "", fmt.Errorf("%w: principal %s@%s", ErrKerberosFailed, creds.UserName(), creds.Domain())

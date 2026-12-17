@@ -293,9 +293,9 @@ func (w *Windows) applyBrowsers(st *agent.State, hosts []string) error {
 			return fmt.Errorf("%s : %w", b.name, err)
 		}
 		list, mine := agent.MergeAllowlist(cur, hosts, st.Managed[managedKey])
-		switch {
-		case list == cur:
-		case list == "":
+		switch list {
+		case cur:
+		case "":
 			if err := w.Host.DeletePolicyValue(b.key, authAllowlist); err != nil {
 				return fmt.Errorf("%s : %w", b.name, err)
 			}

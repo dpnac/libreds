@@ -38,6 +38,65 @@
 		start();
 	});
 
+	// Kerberos: after a first success (explicit button), later visits try
+	// it at once. A refusal brings back the form and forgets the choice.
+	const krbKey = 'libreds.kerberos';
+	let krbBusy = $state(false);
+	function krbRemembered(): boolean {
+		try {
+			return localStorage.getItem(krbKey) === '1';
+		} catch {
+			return false;
+		}
+	}
+	function krbRemember(on: boolean) {
+		try {
+			if (on) localStorage.setItem(krbKey, '1');
+			else localStorage.removeItem(krbKey);
+		} catch {
+			// Private browsing: nothing kept.
+		}
+	}
+	async function kerberos(auto: boolean) {
+		error = '';
+		info = '';
+		krbBusy = true;
+		const ctl = new AbortController();
+		const timer = setTimeout(() => ctl.abort(), 8000);
+		try {
+			// The browser answers the Negotiate challenge itself, with the
+			// ticket of the session opened on the computer.
+			const res = await fetch('/api/v1/sign-in/kerberos', { method: 'POST', credentials: 'same-origin', signal: ctl.signal });
+			const data = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				const e = (data as { error?: { code?: string; message?: string } }).error ?? {};
+				throw new ApiError(res.status, e.code ?? 'internal', e.message ?? res.statusText);
+			}
+			krbRemember(true);
+			try {
+				login = (await api<UserSignIn>('GET', '/sign-in/session')).login;
+			} catch {
+				// The stage is enough to go on.
+			}
+			await proceed((data as UserStage).stage);
+		} catch (e) {
+			// Timeout (no answer to the challenge) or refusal: back to the
+			// form; anything else (disabled account…) is an error.
+			const aborted = e instanceof DOMException && e.name === 'AbortError';
+			const code = e instanceof ApiError ? e.code : '';
+			if (aborted || code === 'negotiate' || code === 'kerberos_failed' || code === 'kerberos_disabled') {
+				krbRemember(false);
+				if (!auto) info = errorMessage(aborted ? new ApiError(401, 'negotiate', '') : e);
+			} else {
+				error = errorMessage(e);
+			}
+			step = 'credentials';
+		} finally {
+			clearTimeout(timer);
+			krbBusy = false;
+		}
+	}
+
 	async function start() {
 		try {
 			status = await api<SSOStatus>('GET', '/sign-in');
@@ -62,8 +121,12 @@
 			login = s.login;
 			await proceed(s.stage);
 		} catch (e) {
-			if (e instanceof ApiError && e.status === 401) step = 'credentials';
-			else fail(e);
+			if (e instanceof ApiError && e.status === 401) {
+				if (status.kerberos && krbRemembered()) {
+					step = 'loading';
+					await kerberos(true);
+				} else step = 'credentials';
+			} else fail(e);
 		}
 	}
 
@@ -191,9 +254,16 @@
 					>Identifiant<input class="inp" bind:value={username} autocomplete="username" required placeholder="identifiant ou adresse e-mail" /></label
 				>
 				<label class="field">Mot de passe<input class="inp" type="password" bind:value={password} autocomplete="current-password" required /></label>
-				{#if info}<div class="alert ok">{info}</div>{/if}
+				{#if info}<div class="alert {status.kerberos ? 'info' : 'ok'}">{info}</div>{/if}
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
-				<button type="submit" class="btnp" disabled={busy}>Se connecter</button>
+				<button type="submit" class="btnp" disabled={busy || krbBusy}>Se connecter</button>
+				{#if status.kerberos}
+					<div class="muted small" style="text-align: center">ou</div>
+					<button type="button" class="btn" disabled={busy || krbBusy} onclick={() => kerberos(false)} aria-busy={krbBusy}
+						>{krbBusy ? 'Connexion…' : 'Utiliser la session de cet ordinateur'}</button
+					>
+					<p class="muted small" style="margin: 0">Pour un ordinateur du domaine : votre session Windows ou Linux vous connecte sans mot de passe.</p>
+				{/if}
 				<p class="muted small" style="margin: 0">Mot de passe oublié ? Contactez votre administrateur.</p>
 			</form>
 		{:else if step === 'mfa'}

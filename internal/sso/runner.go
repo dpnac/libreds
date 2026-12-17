@@ -312,6 +312,10 @@ func relayLogs(rd io.Reader, log *slog.Logger, tail *lineTail) {
 			Level string `json:"level"`
 			Msg   string `json:"msg"`
 			Error any    `json:"error"`
+			Req   struct {
+				Method string `json:"method"`
+				Path   string `json:"path"`
+			} `json:"http_request"`
 		}
 		if json.Unmarshal([]byte(line), &e) != nil || e.Msg == "" {
 			if strings.TrimSpace(line) != "" {
@@ -323,10 +327,17 @@ func relayLogs(rd io.Reader, log *slog.Logger, tail *lineTail) {
 		if e.Error != nil {
 			attrs = append(attrs, "error", e.Error)
 		}
-		switch e.Level {
-		case "error", "fatal", "panic":
+		switch {
+		case e.Msg == "access denied":
+			// A refused request (bad client secret, wrong token endpoint
+			// method, unknown grant…): the reason, never a secret.
+			if e.Req.Path != "" {
+				attrs = append(attrs, "request", e.Req.Method+" "+e.Req.Path)
+			}
+			log.Warn("SSO request refused", attrs...)
+		case e.Level == "error" || e.Level == "fatal" || e.Level == "panic":
 			log.Error(e.Msg, attrs...)
-		case "warning", "warn":
+		case e.Level == "warning" || e.Level == "warn":
 			log.Warn(e.Msg, attrs...)
 		default:
 			log.Debug(e.Msg, attrs...)
@@ -409,7 +420,9 @@ func hydraConfig(cfg *RunConfig, adminSock, publicSock string) ([]byte, error) {
 		"webfinger": map[string]any{
 			"oidc_discovery": map[string]any{"supported_scope": supportedScopes, "supported_claims": supportedClaims},
 		},
-		"log": map[string]any{"level": "warn", "format": "json"},
+		// info for the "access denied" lines (refused token requests),
+		// relayed as warnings; the rest of info stays at debug.
+		"log": map[string]any{"level": "info", "format": "json"},
 		"sqa": map[string]any{"opt_out": true},
 	}
 	out, err := yaml.Marshal(c)

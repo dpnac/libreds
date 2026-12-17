@@ -431,6 +431,9 @@ export interface SSOKerberos {
 /** Groups sent in the "groups" claim of an application's tokens. */
 export type GroupsClaim = 'requested' | 'always' | 'allowed';
 
+/** How an application sends its secret to the token endpoint. */
+export type TokenAuth = 'client_secret_basic' | 'client_secret_post';
+
 /** ID token claims an application would receive for a user. */
 export interface SSOTokenPreview {
 	allowed: boolean;
@@ -448,6 +451,7 @@ export interface SSOClient {
 	home_url: string;
 	allowed_groups: string[];
 	groups_claim: GroupsClaim;
+	token_auth: TokenAuth;
 	scopes: string[];
 	enabled: boolean;
 	secret_hint: string;
@@ -461,6 +465,8 @@ export interface SSOClient {
 
 export interface SSOStatus {
 	enabled: boolean;
+	/** Sign-in with the Kerberos ticket of a domain computer. */
+	kerberos?: boolean;
 	organization?: string;
 	domain?: string;
 }

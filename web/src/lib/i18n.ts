@@ -52,6 +52,9 @@ const errors: Record<string, string> = {
 	computer_exists: 'L’annuaire a déjà un compte d’ordinateur de ce nom.',
 	sso_disabled: 'L’authentification unique (SSO) n’est pas activée.',
 	kerberos_disabled: 'La connexion Kerberos n’est pas activée.',
+	kerberos_failed: 'La session de cet ordinateur n’a pas été reconnue : connectez-vous avec votre identifiant et votre mot de passe.',
+	negotiate:
+		'Le navigateur n’a pas transmis la session de cet ordinateur (ordinateur hors domaine ou navigateur non configuré) : connectez-vous avec votre identifiant et votre mot de passe.',
 	sso_unavailable: 'Le serveur d’authentification unique ne répond pas. Réessayez dans un instant.',
 	app_not_allowed: 'Votre compte n’a pas accès à cette application.',
 	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',

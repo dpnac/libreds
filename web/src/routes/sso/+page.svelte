@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Single sign-on: settings, OIDC applications and service accounts
 	// (OAuth 2.0 client credentials), served by Ory Hydra.
-	import { api, type ClientKind, type DirGroup, type GroupsClaim, type SSOClient, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
+	import { api, type ClientKind, type DirGroup, type GroupsClaim, type SSOClient, type TokenAuth, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
 	import { clientKindLabel, clientKinds, formatDate, relative, scopeLabels } from '#lib/i18n.ts';
 	import { dirErrorText } from '#lib/directory.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -98,6 +98,7 @@
 	let dGroups = $state<string[]>([]);
 	let dGroupsClaim = $state<GroupsClaim>('requested');
 	let dScopes = $state<string[]>([]);
+	let dTokenAuth = $state<TokenAuth>('client_secret_basic');
 	let newRedirect = $state('');
 	let newPostLogout = $state('');
 	let dError = $state('');
@@ -112,6 +113,7 @@
 		dGroups = [...c.allowed_groups];
 		dGroupsClaim = c.groups_claim ?? 'requested';
 		dScopes = [...c.scopes];
+		dTokenAuth = c.token_auth ?? 'client_secret_basic';
 		pUser = '';
 		pScopes = ['profile', 'email'];
 		preview = null;
@@ -156,6 +158,7 @@
 		const c = selected!;
 		dError = '';
 		const body: Record<string, unknown> = { name: dName.trim() };
+		if (c.kind !== 'spa') body.token_auth = dTokenAuth;
 		if (c.kind === 'service') {
 			body.scopes = dScopes;
 		} else {
@@ -418,6 +421,19 @@
 						<span class="muted small"
 							>« Toujours » pour les applications qui ne demandent que openid, profile et email (NetBird par exemple). Les groupes autorisés
 							seulement : l’application ne voit pas les autres groupes de l’annuaire.</span
+						></label
+					>
+				{/if}
+				{#if c.kind !== 'spa'}
+					<label class="field"
+						>Envoi du secret au point de jeton
+						<select class="inp" bind:value={dTokenAuth} disabled={!write}>
+							<option value="client_secret_basic">En-tête HTTP Basic (par défaut)</option>
+							<option value="client_secret_post">Corps de la requête (client_secret_post)</option>
+						</select>
+						<span class="muted small"
+							>À changer seulement si l’application ne sait pas utiliser l’en-tête : le journal de LibreDS indique alors
+							« SSO request refused » avec « client_secret_post was requested ».</span
 						></label
 					>
 				{/if}

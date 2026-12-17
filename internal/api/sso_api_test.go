@@ -519,6 +519,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 		t.Fatalf("service account = %v", sv)
 	}
 	at := tokenRequest(t, br, sid, ssecret, url.Values{"grant_type": {"client_credentials"}, "scope": {"sso.read"}})["access_token"].(string)
+	testTokenAuth(t, admin, br, sid, ssecret)
 	bot := env.client()
 	bot.hdr = []string{"Authorization", "Bearer " + at}
 	bot.must(200, "GET", "/sso/clients", nil)
@@ -617,6 +618,66 @@ func tokenRequest(t *testing.T, c *client, id, secret string, form url.Values) m
 		t.Fatalf("token: %d %v %v", res.StatusCode, out, err)
 	}
 	return out
+}
+
+// testTokenAuth switches a client to client_secret_post (secret in the
+// form, as some appliances send it) and back.
+func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
+	t.Helper()
+	if c := admin.must(200, "GET", "/sso/clients/"+id, nil); c["token_auth"] != "client_secret_basic" {
+		t.Errorf("default token_auth = %v", c["token_auth"])
+	}
+	if f := fields(t, admin.do("PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_jwt"})); f["token_auth"] != "invalid" {
+		t.Errorf("unknown token_auth: %v", f)
+	}
+	if f := fields(t, admin.do("POST", "/sso/clients", map[string]any{"name": "Navigateur", "kind": "spa",
+		"redirect_uris": []string{"https://spa.example.test/cb"}, "token_auth": "client_secret_post"})); f["token_auth"] != "not_allowed" {
+		t.Errorf("browser application with a secret method: %v", f)
+	}
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"sso.read"}}
+	if p := admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_post"}); p["token_auth"] != "client_secret_post" {
+		t.Fatalf("token_auth = %v", p)
+	}
+	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusOK || out["access_token"] == nil {
+		t.Errorf("client_secret_post: %d %v", code, out)
+	}
+	if code, out := rawToken(t, br, id, secret, form, true); code != http.StatusUnauthorized || out["error"] != "invalid_client" {
+		t.Errorf("basic on a post client: %d %v", code, out)
+	}
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_basic"})
+	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusUnauthorized {
+		t.Errorf("post on a basic client: %d %v", code, out)
+	}
+}
+
+// rawToken calls the token endpoint with the secret in the Basic header
+// or in the form, and returns the status and the body.
+func rawToken(t *testing.T, c *client, id, secret string, form url.Values, basic bool) (int, map[string]any) {
+	t.Helper()
+	f := url.Values{}
+	for k, v := range form {
+		f[k] = v
+	}
+	if !basic {
+		f.Set("client_id", id)
+		f.Set("client_secret", secret)
+	}
+	req, err := http.NewRequest(http.MethodPost, ssoIssuer+"/oauth2/token", strings.NewReader(f.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if basic {
+		req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))
+	}
+	res, err := c.hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(res.Body).Decode(&out)
+	return res.StatusCode, out
 }
 
 // idTokenClaims decodes the payload of a JWT (not verified).

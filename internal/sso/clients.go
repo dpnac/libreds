@@ -40,6 +40,14 @@ const (
 	GroupsAllowed = "allowed"
 )
 
+// How a client with a secret authenticates on the token endpoint.
+const (
+	// TokenAuthBasic: HTTP Basic header.
+	TokenAuthBasic = "client_secret_basic"
+	// TokenAuthPost: client_id and client_secret form fields.
+	TokenAuthPost = "client_secret_post"
+)
+
 // Client is an application or a service account.
 type Client struct {
 	ID                   string   `json:"id"`
@@ -52,16 +60,19 @@ type Client struct {
 	AllowedGroups        []string `json:"allowed_groups"`
 	// GroupsClaim: which groups go in the "groups" claim (GroupsRequested,
 	// GroupsAlways or GroupsAllowed).
-	GroupsClaim string     `json:"groups_claim"`
-	Scopes      []string   `json:"scopes"`
-	Enabled     bool       `json:"enabled"`
-	SecretHint  string     `json:"secret_hint"`
-	SecretLost  bool       `json:"secret_lost"`
-	CreatedAt   time.Time  `json:"created_at"`
-	CreatedBy   string     `json:"created_by"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
-	SyncError   string     `json:"sync_error,omitempty"`
+	GroupsClaim string `json:"groups_claim"`
+	// TokenAuth: how the secret is sent to the token endpoint
+	// (TokenAuthBasic or TokenAuthPost); unused by browser applications.
+	TokenAuth  string     `json:"token_auth"`
+	Scopes     []string   `json:"scopes"`
+	Enabled    bool       `json:"enabled"`
+	SecretHint string     `json:"secret_hint"`
+	SecretLost bool       `json:"secret_lost"`
+	CreatedAt  time.Time  `json:"created_at"`
+	CreatedBy  string     `json:"created_by"`
+	UpdatedAt  time.Time  `json:"updated_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	SyncError  string     `json:"sync_error,omitempty"`
 }
 
 // ClientInput creates (Kind required) or updates a client; nil fields
@@ -75,17 +86,18 @@ type ClientInput struct {
 	HomeURL              *string   `json:"home_url"`
 	AllowedGroups        *[]string `json:"allowed_groups"`
 	GroupsClaim          *string   `json:"groups_claim"`
+	TokenAuth            *string   `json:"token_auth"`
 	Scopes               *[]string `json:"scopes"`
 	Enabled              *bool     `json:"enabled"`
 }
 
 const clientCols = `id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups::text[],
-groups_claim, scopes, enabled, secret_hint, secret_lost, created_at, created_by, updated_at, last_used_at, sync_error`
+groups_claim, token_auth, scopes, enabled, secret_hint, secret_lost, created_at, created_by, updated_at, last_used_at, sync_error`
 
 func scanClient(row pgx.Row) (Client, error) {
 	var c Client
 	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.RedirectURIs, &c.PostLogoutURIs, &c.BackchannelLogoutURI, &c.HomeURL, &c.AllowedGroups,
-		&c.GroupsClaim, &c.Scopes, &c.Enabled, &c.SecretHint, &c.SecretLost, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastUsedAt, &c.SyncError)
+		&c.GroupsClaim, &c.TokenAuth, &c.Scopes, &c.Enabled, &c.SecretHint, &c.SecretLost, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastUsedAt, &c.SyncError)
 	return c, err //nolint:wrapcheck // wrapped by callers.
 }
 
@@ -276,6 +288,14 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 			fe["groups_claim"] = "invalid"
 		}
 	}
+	if in.TokenAuth != nil {
+		switch *in.TokenAuth {
+		case TokenAuthBasic, TokenAuthPost:
+			c.TokenAuth = *in.TokenAuth
+		default:
+			fe["token_auth"] = "invalid"
+		}
+	}
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
 	}
@@ -298,6 +318,10 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 			fe["scopes"] = "required"
 		}
 	} else {
+		if c.Kind == KindSPA && c.TokenAuth != TokenAuthBasic {
+			// No secret to send.
+			fe["token_auth"] = "not_allowed"
+		}
 		if len(c.Scopes) > 0 {
 			fe["scopes"] = "not_allowed"
 		}
@@ -326,7 +350,7 @@ func (c Client) desired() HydraClient {
 		h.GrantTypes = []string{"client_credentials"}
 		h.ResponseTypes = []string{}
 		h.Scope = strings.Join(c.Scopes, " ")
-		h.TokenEndpointAuthMethod = "client_secret_basic"
+		h.TokenEndpointAuthMethod = c.tokenAuth()
 	case KindSPA:
 		h.GrantTypes = []string{"authorization_code", "refresh_token"}
 		h.ResponseTypes = []string{"code"}
@@ -337,9 +361,17 @@ func (c Client) desired() HydraClient {
 		h.GrantTypes = []string{"authorization_code", "refresh_token"}
 		h.ResponseTypes = []string{"code"}
 		h.Scope = strings.Join(supportedScopes, " ")
-		h.TokenEndpointAuthMethod = "client_secret_basic"
+		h.TokenEndpointAuthMethod = c.tokenAuth()
 	}
 	return h
+}
+
+// tokenAuth is the token endpoint method of a client with a secret.
+func (c Client) tokenAuth() string {
+	if c.TokenAuth == TokenAuthPost {
+		return TokenAuthPost
+	}
+	return TokenAuthBasic
 }
 
 func nonNil(v []string) []string {
@@ -385,7 +417,7 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 	default:
 		return Client{}, "", FieldErrors{"kind": "invalid"}
 	}
-	c := Client{Kind: in.Kind, Enabled: true, RedirectURIs: []string{}, PostLogoutURIs: []string{}, AllowedGroups: []string{}, Scopes: []string{}, GroupsClaim: GroupsRequested}
+	c := Client{Kind: in.Kind, Enabled: true, RedirectURIs: []string{}, PostLogoutURIs: []string{}, AllowedGroups: []string{}, Scopes: []string{}, GroupsClaim: GroupsRequested, TokenAuth: TokenAuthBasic}
 	if err := in.clean(&c, true); err != nil {
 		return Client{}, "", err
 	}
@@ -415,9 +447,9 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 				return fmt.Errorf("savepoint: %w", err)
 			}
 			created, err = scanClient(tx.QueryRow(ctx, `
-INSERT INTO sso_clients (id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups, scopes, secret_hint, created_by, groups_claim)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10, $11, $12)
-RETURNING `+clientCols, id, c.Name, c.Kind, c.RedirectURIs, c.PostLogoutURIs, c.BackchannelLogoutURI, c.HomeURL, c.AllowedGroups, c.Scopes, c.SecretHint, actor, c.GroupsClaim))
+INSERT INTO sso_clients (id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups, scopes, secret_hint, created_by, groups_claim, token_auth)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid[], $9, $10, $11, $12, $13)
+RETURNING `+clientCols, id, c.Name, c.Kind, c.RedirectURIs, c.PostLogoutURIs, c.BackchannelLogoutURI, c.HomeURL, c.AllowedGroups, c.Scopes, c.SecretHint, actor, c.GroupsClaim, c.TokenAuth))
 			var pe *pgconn.PgError
 			if errors.As(err, &pe) && pe.Code == "23505" {
 				if _, rerr := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT pick`); rerr != nil {
@@ -472,9 +504,9 @@ func (s *Service) UpdateClient(ctx context.Context, id string, in ClientInput) (
 		}
 		after, err = scanClient(tx.QueryRow(ctx, `
 UPDATE sso_clients SET name = $2, redirect_uris = $3, post_logout_uris = $4, backchannel_logout_uri = $5,
-       allowed_groups = $6::uuid[], scopes = $7, enabled = $8, home_url = $9, groups_claim = $10, updated_at = now()
+       allowed_groups = $6::uuid[], scopes = $7, enabled = $8, home_url = $9, groups_claim = $10, token_auth = $11, updated_at = now()
 WHERE id = $1 RETURNING `+clientCols,
-			id, next.Name, next.RedirectURIs, next.PostLogoutURIs, next.BackchannelLogoutURI, next.AllowedGroups, next.Scopes, next.Enabled, next.HomeURL, next.GroupsClaim))
+			id, next.Name, next.RedirectURIs, next.PostLogoutURIs, next.BackchannelLogoutURI, next.AllowedGroups, next.Scopes, next.Enabled, next.HomeURL, next.GroupsClaim, next.TokenAuth))
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {
 			return FieldErrors{"name": "taken"}
