@@ -164,6 +164,15 @@
 	let sshCert = $state<SSHUserCert | null>(null);
 	let sshError = $state('');
 	let sshCopied = $state('');
+	// PowerShell: install libreds-cli for the user, sign in, then at each session.
+	const winCommands = [
+		'$d = "$env:LOCALAPPDATA\\Programs\\libreds"',
+		'New-Item -ItemType Directory -Force $d | Out-Null',
+		'Move-Item -Force "$env:USERPROFILE\\Downloads\\libreds-cli.exe" $d',
+		'Unblock-File "$d\\libreds-cli.exe"',
+		`& "$d\\libreds-cli.exe" ssh login --url ${origin}`,
+		'& "$d\\libreds-cli.exe" ssh autostart'
+	].join('\n');
 	async function signKey(e: SubmitEvent) {
 		e.preventDefault();
 		sshError = '';
@@ -405,11 +414,26 @@
 						<div class="item">
 							<div>
 								<b>Avec libreds-cli (recommandé)</b>
-								<div class="muted small">Une nouvelle clé, validée ici par un code, ajoutée à ssh-agent jusqu’à l’expiration du certificat.</div>
+								<div class="muted small">Une nouvelle clé, validée ici par un code, ajoutée à ssh-agent jusqu’à l’expiration du certificat.
+									Ensuite, <code>libreds-cli ssh autostart</code> la redemande à chaque ouverture de session : il suffit de cliquer « Autoriser ».</div>
 								<div class="code-row"><code class="mono">libreds-cli ssh login --url {origin}</code>
 									<button type="button" class="btn sm" onclick={() => sshCopy('cmd', `libreds-cli ssh login --url ${origin}`)}>{sshCopied === 'cmd' ? 'Copié' : 'Copier'}</button></div>
+								<div class="muted small" style="margin-top: 6px">Linux : <code>sudo apt install libreds-cli</code> (dépôt LibreDS), sans <code>sudo</code> ensuite.</div>
 							</div>
 						</div>
+						{#if ssh.cli_windows}
+							{@const cw = ssh.cli_windows}
+							<div class="item">
+								<div class="stack" style="gap: 6px">
+									<b>Sur Windows</b>
+									<div class="muted small">Téléchargez libreds-cli (version {cw.version}, {Math.round(cw.size / 1048576)} Mo), puis lancez ces commandes dans PowerShell (sans l’exécuter en administrateur).</div>
+									<div><a class="btn" href="/api/v1/account/ssh/cli/windows" download="libreds-cli.exe">Télécharger libreds-cli.exe</a></div>
+									<div class="code-row"><code class="mono multi">{winCommands}</code>
+										<button type="button" class="btn sm" onclick={() => sshCopy('win', winCommands)}>{sshCopied === 'win' ? 'Copié' : 'Copier'}</button></div>
+									<div class="muted small">SHA-256 : <span class="mono key">{cw.sha256}</span></div>
+								</div>
+							</div>
+						{/if}
 						<form class="item" onsubmit={signKey}>
 							<div class="stack" style="gap: 8px">
 								<b>Avec votre clé</b>
@@ -528,5 +552,6 @@
 	.code-row { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
 	.code-row code { flex: 1; min-width: 0; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; }
 	.key { word-break: break-all; }
+	.multi { white-space: pre-wrap; }
 	@media (max-width: 640px) { .top, .body { padding: 12px; } .top .muted { display: none; } .kv { grid-template-columns: 1fr; gap: 2px; } .kv dd { margin-bottom: 6px; } }
 </style>

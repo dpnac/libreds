@@ -56,6 +56,7 @@ code, .mono { font-family: var(--mono); }
 	border-radius: 8px; padding: 10px 16px; cursor: pointer;
 }
 .btnp:hover { background: var(--primary-hover); }
+a.btn, a.btnp { display: inline-block; text-decoration: none; }
 .btn:disabled, .btnp:disabled { opacity: .55; cursor: not-allowed; }
 .lnk { font: inherit; border: 0; background: none; padding: 0; cursor: pointer; color: var(--link); font-weight: 500; }
 .lnk:hover { text-decoration: underline; }

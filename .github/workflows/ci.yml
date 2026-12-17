@@ -89,6 +89,7 @@ jobs:
         run: |
           dpkg-deb -c dist/libreds_*_amd64.deb
           dpkg-deb -c dist/libreds_*_amd64.deb | grep -q libreds-agent-windows-amd64.msi
+          dpkg-deb -c dist/libreds_*_amd64.deb | grep -q libreds-cli-windows-amd64.exe
       - name: Paquet libreds-hydra (amd64, arm64)
         run: |
           for a in amd64 arm64; do

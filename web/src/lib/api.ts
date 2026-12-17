@@ -618,6 +618,8 @@ export interface SSHCA {
 export interface AccountSSH {
 	enabled: boolean;
 	ca?: SSHCA;
+	/** libreds-cli for Windows served by the console (absent: not installed). */
+	cli_windows?: { sha256: string; size: number; version: string };
 }
 
 /** A user certificate. */

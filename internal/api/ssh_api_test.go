@@ -4,6 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -109,11 +113,34 @@ func TestSSHAPI(t *testing.T) {
 	if b := u.must(200, "POST", "/sign-in/password", map[string]string{"current_password": temp, "new_password": "Nouveau-passw0rd-SSH"}); b["stage"] != sso.StageFull {
 		t.Fatalf("stage = %v", b)
 	}
+	// libreds-cli for Windows: absent, then served with its SHA-256.
+	env.server.cliWindows = newAgentFile(t.TempDir(), "libreds-cli-windows-amd64.exe")
+	u.expectErr(404, "not_found", "GET", "/account/ssh/cli/windows", nil)
 	acc := u.must(200, "GET", "/account/ssh", nil)
 	principals := []string{strings.ToLower(login), strings.ToLower(login) + "@" + domain}
-	if acc["enabled"] != true || !slices.Equal(strs(acc["ca"].(map[string]any)["principals"]), principals) {
+	if acc["enabled"] != true || !slices.Equal(strs(acc["ca"].(map[string]any)["principals"]), principals) || acc["cli_windows"] != nil {
 		t.Fatalf("account = %v", acc)
 	}
+	exe := []byte("MZ exécutable fictif")
+	if err := os.WriteFile(env.server.cliWindows.path, exe, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exeSum := sha256.Sum256(exe)
+	cw, _ := u.must(200, "GET", "/account/ssh", nil)["cli_windows"].(map[string]any)
+	if cw["sha256"] != hex.EncodeToString(exeSum[:]) || cw["size"] != float64(len(exe)) || cw["version"] != env.server.version {
+		t.Fatalf("cli_windows = %v", cw)
+	}
+	res, err := u.hc.Get(env.srv.URL + apiPrefix + "/account/ssh/cli/windows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != 200 || string(dl) != string(exe) || res.Header.Get("X-Checksum-Sha256") != cw["sha256"] ||
+		!strings.Contains(res.Header.Get("Content-Disposition"), `filename="libreds-cli.exe"`) {
+		t.Fatalf("download = %d %q %v", res.StatusCode, dl, res.Header)
+	}
+	env.client().expectErr(401, "unauthorized", "GET", "/account/ssh/cli/windows", nil)
 
 	// Certificate from Mon espace.
 	if f := fields(t, u.do("POST", "/account/ssh/certificate", map[string]any{"public_key": "ssh-dss AAAA"})); f["public_key"] != "invalid" {

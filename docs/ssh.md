@@ -28,7 +28,12 @@ règles d'accès (HBAC) s'appliquent comme pour un mot de passe.
 ### Avec libreds-cli (recommandé)
 
 Installer `libreds-cli` : paquet du dépôt APT (`sudo apt install libreds-cli`), paquet `.rpm` ou archive de
-la release GitHub pour macOS et Windows. Puis :
+la release GitHub pour macOS et Windows. Sous Windows, le plus simple est Mon espace, carte **Accès SSH**,
+**Télécharger libreds-cli.exe** (même version que la console, servi par `GET /api/v1/account/ssh/cli/windows`) :
+la carte donne les commandes PowerShell, adresse de la console comprise, qui l'installent dans
+`%LOCALAPPDATA%\Programs\libreds`, demandent le premier certificat et activent le lancement à l'ouverture de
+session. L'exécutable n'est pas signé : Edge ou SmartScreen peuvent demander de confirmer le téléchargement
+(comparer l'empreinte SHA-256 affichée avec `Get-FileHash`). Puis :
 
 ```sh
 libreds-cli ssh login --url https://sso.entreprise.fr
@@ -143,6 +148,7 @@ série, expiration ; jamais le certificat), `ssh.host_cert`, `ssh.cli_denied`.
 | `POST /api/v1/ssh/device`, `POST /api/v1/ssh/device/token` | public (libreds-cli) |
 | `GET /api/v1/account/ssh`, `POST /api/v1/account/ssh/certificate` | session Mon espace |
 | `GET /api/v1/account/ssh/device/{code}`, `POST …/approve`, `POST …/deny` | session Mon espace |
+| `GET /api/v1/account/ssh/cli/windows` | session Mon espace (libreds-cli.exe, empreinte dans `X-Checksum-Sha256`) |
 
 Les routes publiques et celles de Mon espace sont aussi servies sur un point d'entrée réservé au SSO.
 

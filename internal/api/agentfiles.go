@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// defaultAgentDir holds the agent installers in the libreds package.
+// defaultAgentDir holds the agent installers and libreds-cli for Windows
+// in the libreds package.
 const defaultAgentDir = "/usr/share/libreds/agent"
 
 // agentFile is an installer the console serves, with its SHA-256 (put in
@@ -61,21 +62,31 @@ func (f *agentFile) sum() (string, os.FileInfo, error) {
 
 // agentWindowsMSI serves the Windows agent installer.
 func (s *Server) agentWindowsMSI(w http.ResponseWriter, r *http.Request) error {
-	sum, st, err := s.agentMSI.sum()
+	return serveAgentFile(w, r, s.agentMSI, "application/x-msi", "libreds-agent.msi")
+}
+
+// accountSSHCLIWindows serves libreds-cli for Windows to the users (Mon
+// espace): the same version as the console, without GitHub.
+func (s *Server) accountSSHCLIWindows(w http.ResponseWriter, r *http.Request) error {
+	return serveAgentFile(w, r, s.cliWindows, "application/vnd.microsoft.portable-executable", "libreds-cli.exe")
+}
+
+func serveAgentFile(w http.ResponseWriter, r *http.Request, f *agentFile, contentType, name string) error {
+	sum, st, err := f.sum()
 	if errors.Is(err, os.ErrNotExist) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
-	in, err := os.Open(s.agentMSI.path)
+	in, err := os.Open(f.path)
 	if err != nil {
-		return fmt.Errorf("open installer: %w", err)
+		return fmt.Errorf("open %s: %w", name, err)
 	}
 	defer in.Close()
-	w.Header().Set("Content-Type", "application/x-msi")
-	w.Header().Set("Content-Disposition", `attachment; filename="libreds-agent.msi"`)
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	w.Header().Set("X-Checksum-Sha256", sum)
-	http.ServeContent(w, r, "libreds-agent.msi", st.ModTime(), in)
+	http.ServeContent(w, r, name, st.ModTime(), in)
 	return nil
 }

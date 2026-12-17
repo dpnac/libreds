@@ -3686,7 +3686,29 @@ paths:
                 properties:
                   enabled: { type: boolean }
                   ca: { $ref: "#/components/schemas/SSHCA" }
+                  cli_windows:
+                    description: libreds-cli for Windows served by the console (absent when not installed)
+                    type: object
+                    properties:
+                      sha256: { type: string }
+                      size: { type: integer }
+                      version: { type: string }
         "401": { $ref: "#/components/responses/Error" }
+  /account/ssh/cli/windows:
+    get:
+      tags: [account]
+      operationId: getAccountSSHCLIWindows
+      summary: Download libreds-cli for Windows (amd64), the console's version
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: The executable (SHA-256 in X-Checksum-Sha256)
+          content:
+            application/vnd.microsoft.portable-executable:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /account/ssh/certificate:
     post:
       tags: [account]

@@ -159,7 +159,11 @@ func (s *Server) accountSSH(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ca.Principals = sshca.Principals(req.Login, req.Domain)
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "ca": ca})
+	out := map[string]any{"enabled": true, "ca": ca}
+	if sum, st, err := s.cliWindows.sum(); err == nil {
+		out["cli_windows"] = map[string]any{"sha256": sum, "size": st.Size(), "version": s.version}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

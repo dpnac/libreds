@@ -75,8 +75,8 @@ type Options struct {
 	SSH *sshca.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
-	// AgentDir holds the agent installers the console serves
-	// (default /usr/share/libreds/agent).
+	// AgentDir holds the agent installers and libreds-cli for Windows,
+	// served by the console (default /usr/share/libreds/agent).
 	AgentDir string
 	// SSO manages the single sign-on (nil: not available).
 	SSO *sso.Service
@@ -110,10 +110,12 @@ type Server struct {
 	devices  *devices.Service
 	ssh      *sshca.Service
 	agentMSI *agentFile
-	sso      *sso.Service
-	ssoProxy http.Handler
-	ssoHosts *ssoHostCache
-	branding *branding.Service
+	// cliWindows: libreds-cli for Windows, offered in Mon espace.
+	cliWindows *agentFile
+	sso        *sso.Service
+	ssoProxy   http.Handler
+	ssoHosts   *ssoHostCache
+	branding   *branding.Service
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
 	checkUserFail *limiter
@@ -130,16 +132,17 @@ func New(o Options) (*Server, error) {
 	s := &Server{
 		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, ep: o.Endpoints, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
 		version: o.Version, started: time.Now(), updates: o.Updates,
-		origins:  map[string]bool{},
-		authRate: newLimiter(20, 10),
-		apppass:  o.AppPasswords,
-		devices:  o.Devices,
-		ssh:      o.SSH,
-		agentMSI: newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
-		sso:      o.SSO,
-		ssoProxy: o.SSOProxy,
-		ssoHosts: &ssoHostCache{load: o.SSOHosts},
-		branding: branding.New(o.Pool),
+		origins:    map[string]bool{},
+		authRate:   newLimiter(20, 10),
+		apppass:    o.AppPasswords,
+		devices:    o.Devices,
+		ssh:        o.SSH,
+		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
+		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
+		sso:        o.SSO,
+		ssoProxy:   o.SSOProxy,
+		ssoHosts:   &ssoHostCache{load: o.SSOHosts},
+		branding:   branding.New(o.Pool),
 
 		// Directory password failures behind /auth/check: 5, then one a
 		// minute per account and address (Dovecot's own delay after a
@@ -390,6 +393,7 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/account/sessions/revoke-others", access: user, userStages: userFull, handler: s.accountRevokeOthers},
 		{method: "POST", path: "/account/recovery-codes", access: user, userStages: userFull, handler: s.accountRecoveryCodes},
 		{method: "GET", path: "/account/ssh", access: user, userStages: userFull, handler: s.accountSSH},
+		{method: "GET", path: "/account/ssh/cli/windows", access: user, userStages: userFull, handler: s.accountSSHCLIWindows},
 		{method: "POST", path: "/account/ssh/certificate", access: user, userStages: userFull, limited: true, handler: s.accountSSHCertificate},
 		{method: "GET", path: "/account/ssh/device/{code}", access: user, userStages: userFull, limited: true, handler: s.accountSSHDevice},
 		{method: "POST", path: "/account/ssh/device/{code}/approve", access: user, userStages: userFull, limited: true, handler: s.accountSSHDeviceApprove},

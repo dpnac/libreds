@@ -68,6 +68,10 @@ builds:
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{ .Version }}"]
+    hooks:
+      # Windows amd64 copy shipped in the libreds package (Mon espace).
+      post:
+        - sh packaging/windows/copy-cli.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
 
 archives:
   - id: libreds
@@ -110,6 +114,10 @@ nfpms:
       # Windows agent installer, served by the console (Appareils).
       - src: dist/windows/libreds-agent-windows-amd64.msi
         dst: /usr/share/libreds/agent/libreds-agent-windows-amd64.msi
+        file_info: {mode: 0644}
+      # libreds-cli for Windows, offered in Mon espace (Accès SSH).
+      - src: dist/windows/libreds-cli-windows-amd64.exe
+        dst: /usr/share/libreds/agent/libreds-cli-windows-amd64.exe
         file_info: {mode: 0644}
       - src: LICENSE
         dst: /usr/share/doc/libreds/copyright
