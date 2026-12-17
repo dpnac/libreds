@@ -337,6 +337,7 @@ func TestRadiusAPI(t *testing.T) {
 		actions = append(actions, a)
 	}
 	rows.Close()
+	slices.Sort(actions) // the database collation may ignore punctuation
 	want := []string{"radius.client_create", "radius.client_delete", "radius.client_secret", "radius.client_update", "radius.rule_create",
 		"radius.rule_delete", "radius.rule_update", "radius.rules_order", "radius.server_cert", "radius.settings_update"}
 	if leaks != 0 || !slices.Equal(actions, want) {
