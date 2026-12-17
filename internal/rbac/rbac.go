@@ -36,9 +36,12 @@ const (
 	DNSWrite      Permission = "dns.write"
 	// Devices: servers joined by libreds-agent, enrollment tokens;
 	// policies: who may log in and use sudo on them.
-	DevicesRead   Permission = "devices.read"
-	DevicesWrite  Permission = "devices.write"
-	PoliciesWrite Permission = "policies.write"
+	DevicesRead  Permission = "devices.read"
+	DevicesWrite Permission = "devices.write"
+	// DevicesSecrets shows and changes the local administrator
+	// passwords (LAPS).
+	DevicesSecrets Permission = "devices.secrets"
+	PoliciesWrite  Permission = "policies.write"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.
@@ -54,7 +57,7 @@ func Known() []Permission {
 	return []Permission{
 		SystemRead, AuditRead, TasksRead, TasksWrite, AdminsRead, RolesRead,
 		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
-		DevicesRead, DevicesWrite, PoliciesWrite, SSORead,
+		DevicesRead, DevicesWrite, DevicesSecrets, PoliciesWrite, SSORead,
 	}
 }
 
@@ -84,7 +87,7 @@ func Builtin() []Role {
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
 			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
 		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
-			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", "devices.secrets", PoliciesWrite, UsersRead, AuditRead}},
+			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", DevicesSecrets, PoliciesWrite, UsersRead, AuditRead}},
 		{ID: "app_admin", Name: "Administrateur des applications", Description: "Applications SSO, comptes de service et réglages de l’authentification unique.", Builtin: true,
 			Permissions: []Permission{SSORead, SSOWrite, UsersRead, AuditRead}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,

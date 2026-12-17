@@ -220,6 +220,15 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   étranger), clé dérivée avec le sel `host/<nom>.<domaine>@ROYAUME`, ancienne clé gardée 12 h ; `POST /sign-in/kerberos`
   (401 `negotiate` + `WWW-Authenticate`, NTLM refusé, `amr` `wia`, MFA selon `nextStage`) ; noms du SSO poussés aux
   agents (`Policy.IntegratedAuthHosts`, `agent.MergeAllowlist`) ; test réel avec le client gokrb5 contre le KDC de test.
+- LAPS (`internal/devices/laps.go`, migration `0024`, table `device_laps`, réglages dans `device_settings`) :
+  le serveur demande un changement dans `SyncResponse.LAPS` (nonce ; raisons `initial`, `age`, `read`, `manual`,
+  nouvel essai 1 h après un échec) si la plateforme est activée et que l'agent annonce `Facts.Features` `laps`.
+  L'agent (`internal/agent/laps.go`) tire le mot de passe, l'écrit dans `State.LAPSPending` **avant** de
+  l'appliquer, le renvoie dans `SyncRequest.LAPS` jusqu'au `LAPSAck` puis l'oublie. Application :
+  `agent.AdminPasswordSetter` (`linuxagent` : `chpasswd` sur l'entrée standard ; `winagent` :
+  `Host.SetBuiltinAdminPassword`, RID 500 par `NetUserEnum`/`NetUserSetInfo`). Stockage scellé
+  (`Box.Seal`, données associées `laps:<id>`), précédent gardé ; affichage et renouvellement : permission
+  `devices.secrets` ; seul le premier affichage depuis le changement compte pour `laps_after_read_hours`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

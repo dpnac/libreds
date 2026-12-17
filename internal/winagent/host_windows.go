@@ -24,6 +24,8 @@ var (
 	procNetJoinDomain           = netapi32.NewProc("NetJoinDomain")
 	procNetLocalGroupAddMembers = netapi32.NewProc("NetLocalGroupAddMembers")
 	procNetLocalGroupDelMembers = netapi32.NewProc("NetLocalGroupDelMembers")
+	procNetUserEnum             = netapi32.NewProc("NetUserEnum")
+	procNetUserSetInfo          = netapi32.NewProc("NetUserSetInfo")
 )
 
 // NetJoinDomain flags (lmjoin.h).
@@ -286,4 +288,95 @@ func (systemHost) DeletePolicyValue(key, name string) error {
 		return fmt.Errorf("delete %s\\%s: %w", key, name, err)
 	}
 	return nil
+}
+
+// Local accounts (lmaccess.h).
+const (
+	filterNormalAccount   = 0x0002
+	maxPreferredLength    = 0xFFFFFFFF
+	errorMoreData         = 234
+	ufScript              = 0x0001
+	ufAccountDisable      = 0x0002
+	ufLockout             = 0x0010
+	nerrPasswordTooShort  = 2245
+	domainUserRIDAdmin    = 500
+	userInfoLevelPassword = 1003
+	userInfoLevelFlags    = 1008
+)
+
+// userInfo20 is USER_INFO_20.
+type userInfo20 struct {
+	name, fullName, comment *uint16
+	flags, userID           uint32
+}
+
+// builtinAdmin finds the account whose RID is 500 (renamed or translated:
+// Administrateur, Administrator…) and returns its name and flags.
+func builtinAdmin() (string, uint32, error) {
+	var resume uint32
+	for {
+		var buf *byte
+		var read, total uint32
+		r, _, _ := procNetUserEnum.Call(0, 20, filterNormalAccount, uintptr(unsafe.Pointer(&buf)), maxPreferredLength, //nolint:gosec // G103: Win32 call.
+			uintptr(unsafe.Pointer(&read)), uintptr(unsafe.Pointer(&total)), uintptr(unsafe.Pointer(&resume))) //nolint:gosec // G103: Win32 call.
+		if r != 0 && r != errorMoreData {
+			return "", 0, fmt.Errorf("NetUserEnum: %w", syscall.Errno(r))
+		}
+		if buf != nil {
+			users := unsafe.Slice((*userInfo20)(unsafe.Pointer(buf)), read) //nolint:gosec // G103: Win32 buffer.
+			for _, u := range users {
+				if u.userID == domainUserRIDAdmin {
+					name := windows.UTF16PtrToString(u.name)
+					flags := u.flags
+					_ = windows.NetApiBufferFree(buf)
+					return name, flags, nil
+				}
+			}
+			_ = windows.NetApiBufferFree(buf)
+		}
+		if r != errorMoreData {
+			return "", 0, errors.New("compte Administrateur intégré (RID 500) introuvable")
+		}
+	}
+}
+
+func netUserSetInfo(name *uint16, level uint32, info unsafe.Pointer) error {
+	var parm uint32
+	r, _, _ := procNetUserSetInfo.Call(0, uintptr(unsafe.Pointer(name)), uintptr(level), uintptr(info), uintptr(unsafe.Pointer(&parm))) //nolint:gosec // G103: Win32 call.
+	switch r {
+	case 0:
+		return nil
+	case nerrPasswordTooShort:
+		return errors.New("mot de passe refusé par la stratégie de mot de passe de l'ordinateur (longueur, complexité, historique)") //nolint:misspell // French.
+	}
+	return fmt.Errorf("NetUserSetInfo (niveau %d) : %w", level, syscall.Errno(r))
+}
+
+func (systemHost) SetBuiltinAdminPassword(password string) (string, error) {
+	name, flags, err := builtinAdmin()
+	if err != nil {
+		return "", err
+	}
+	n, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return "", fmt.Errorf("account name: %w", err)
+	}
+	pw, err := windows.UTF16FromString(password)
+	if err != nil {
+		return "", errors.New("mot de passe invalide")
+	}
+	defer clear(pw)
+	info := struct{ password *uint16 }{&pw[0]}
+	if err := netUserSetInfo(n, userInfoLevelPassword, unsafe.Pointer(&info)); err != nil { //nolint:gosec // G103: Win32 struct.
+		return "", err
+	}
+	// Enabled and unlocked: the account is there for when the domain is
+	// out of reach.
+	if want := (flags | ufScript) &^ (ufAccountDisable | ufLockout); want != flags {
+		f := struct{ flags uint32 }{want}
+		if err := netUserSetInfo(n, userInfoLevelFlags, unsafe.Pointer(&f)); err != nil { //nolint:gosec // G103: Win32 struct.
+			return "", fmt.Errorf("activation du compte : %w", err)
+		}
+	}
+	return name, nil
 }

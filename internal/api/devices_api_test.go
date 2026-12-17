@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/directory"
 )
@@ -176,6 +177,8 @@ func TestDevicesAPI(t *testing.T) {
 		t.Fatalf("policy = %v", p3)
 	}
 
+	testLAPS(t, env, admin, agent, devID, facts)
+
 	// Removal: the computer account goes, the secret stops working, rules
 	// forget the device.
 	admin.must(204, "DELETE", "/devices/"+devID, nil)
@@ -208,4 +211,150 @@ func TestDevicesAPI(t *testing.T) {
 	if strings.Contains(audit, secret[len(secret)-12:]) || strings.Contains(audit, en["one_time_password"].(string)) {
 		t.Error("a secret is in the audit log")
 	}
+}
+
+// testLAPS covers the local administrator password: off by default, asked
+// of agents that support it, stored sealed, shown with an audit entry,
+// changed on demand, failures retried later.
+func testLAPS(t *testing.T, env *testEnv, admin, agent *client, devID string, facts map[string]any) {
+	t.Helper()
+	lapsFacts := map[string]any{}
+	for k, v := range facts {
+		lapsFacts[k] = v
+	}
+	lapsFacts["features"] = []string{"laps"}
+	device := func() map[string]any {
+		for _, d := range admin.must(200, "GET", "/devices", nil)["devices"].([]any) {
+			if d.(map[string]any)["id"] == devID {
+				return d.(map[string]any)["laps"].(map[string]any)
+			}
+		}
+		t.Fatal("device not listed")
+		return nil
+	}
+	sync := func(f map[string]any, rep map[string]any) map[string]any {
+		body := map[string]any{"facts": f}
+		if rep != nil {
+			body["laps"] = rep
+		}
+		return agent.must(200, "POST", "/agent/sync", body)
+	}
+
+	// Off by default.
+	if r := sync(lapsFacts, nil); r["laps"] != nil {
+		t.Fatalf("LAPS asked while off: %v", r)
+	}
+	if l := device(); l["enabled"] != false || l["supported"] != true {
+		t.Fatalf("laps = %v", l)
+	}
+	admin.expectErr(409, "laps_disabled", "POST", "/devices/"+devID+"/laps/rotate", nil)
+	admin.expectErr(404, "laps_not_set", "POST", "/devices/"+devID+"/laps/reveal", nil)
+	admin.expectErr(422, "validation_failed", "PUT", "/devices/settings", map[string]any{"laps_max_age_days": 0})
+	st := admin.must(200, "PUT", "/devices/settings", map[string]any{"laps_linux": true})
+	if st["laps_linux"] != true || st["laps_windows"] != false || st["laps_max_age_days"].(float64) != 30 || st["laps_after_read_hours"].(float64) != 8 || st["short_names"] != false {
+		t.Fatalf("settings = %v", st)
+	}
+
+	// An agent older than 0.5.0 is asked nothing.
+	if r := sync(facts, nil); r["laps"] != nil {
+		t.Fatalf("LAPS asked of an old agent: %v", r)
+	}
+	admin.expectErr(409, "laps_unsupported", "POST", "/devices/"+devID+"/laps/rotate", nil)
+
+	// First password.
+	n1 := sync(lapsFacts, nil)["laps"].(map[string]any)["nonce"].(string)
+	if again := sync(lapsFacts, nil)["laps"].(map[string]any)["nonce"]; again != n1 {
+		t.Fatalf("request changed: %v then %v", n1, again)
+	}
+	if l := device(); l["pending"] != true || l["pending_reason"] != "initial" {
+		t.Fatalf("laps = %v", l)
+	}
+	const pw1, pw2 = "Fictif-Mdp-0001-AbCdEfGh", "Fictif-Mdp-0002-IjKlMnOp"
+	r := sync(lapsFacts, map[string]any{"nonce": n1, "account": "root", "password": pw1, "set_at": time.Now().UTC().Format(time.RFC3339)})
+	if r["laps_ack"] != n1 || r["laps"] != nil {
+		t.Fatalf("report = %v", r)
+	}
+	// Sent again (acknowledgement lost): acknowledged, stored once.
+	if r := sync(lapsFacts, map[string]any{"nonce": n1, "account": "root", "password": pw1}); r["laps_ack"] != n1 || r["laps"] != nil {
+		t.Fatalf("report again = %v", r)
+	}
+	l := device()
+	if l["account"] != "root" || l["pending"] != false || l["set_at"] == nil || l["next_change"] == nil || l["has_previous"] != false {
+		t.Fatalf("laps = %v", l)
+	}
+	var sealed []byte
+	if err := env.pool.QueryRow(context.Background(), `SELECT password FROM device_laps WHERE device_id = $1`, devID).Scan(&sealed); err != nil || strings.Contains(string(sealed), pw1) {
+		t.Fatalf("stored password: %v", err)
+	}
+
+	// Shown: by device administrators only, with an audit entry.
+	ro := env.client()
+	pass := admin.must(201, "POST", "/admins", map[string]any{"username": "lecture1", "roles": []string{"read_only"}})["initial_password"].(string)
+	ro.must(200, "POST", "/auth/login", map[string]string{"username": "lecture1", "password": pass})
+	ro.enroll()
+	ro.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Lecture-passw0rd"})
+	ro.expectErr(403, "forbidden", "POST", "/devices/"+devID+"/laps/reveal", nil)
+	ro.expectErr(403, "forbidden", "POST", "/devices/"+devID+"/laps/rotate", nil)
+	if l := ro.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any)["laps"].(map[string]any); l["account"] != "root" {
+		t.Fatalf("read-only laps = %v", l)
+	}
+	sec := admin.do("POST", "/devices/"+devID+"/laps/reveal", nil)
+	if sec.status != 200 || sec.body["password"] != pw1 || sec.body["account"] != "root" || sec.body["changes_at"] == nil || sec.header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("reveal = %d %v", sec.status, sec.body)
+	}
+	first := device()
+	if first["revealed_at"] == nil || first["revealed_by"] != adminUser {
+		t.Fatalf("laps = %v", first)
+	}
+	// Showing it again does not postpone the change.
+	time.Sleep(10 * time.Millisecond)
+	if again := admin.must(200, "POST", "/devices/"+devID+"/laps/reveal", nil); again["changes_at"] != sec.body["changes_at"] {
+		t.Fatalf("second reveal moved the change: %v then %v", sec.body["changes_at"], again["changes_at"])
+	}
+	if l := device(); l["revealed_at"] != first["revealed_at"] {
+		t.Fatalf("second reveal = %v", l)
+	}
+
+	// Changed on demand; a failure is shown and asked again later.
+	if l := admin.must(200, "POST", "/devices/"+devID+"/laps/rotate", nil); l["pending"] != true || l["pending_reason"] != "manual" {
+		t.Fatalf("rotate = %v", l)
+	}
+	n2 := sync(lapsFacts, nil)["laps"].(map[string]any)["nonce"].(string)
+	if n2 == n1 {
+		t.Fatal("same nonce")
+	}
+	if r := sync(lapsFacts, map[string]any{"nonce": n2, "error": "chpasswd: échec fictif"}); r["laps_ack"] != n2 || r["laps"] != nil {
+		t.Fatalf("failure report = %v", r)
+	}
+	if l := device(); l["error"] != "chpasswd: échec fictif" || l["pending"] != false {
+		t.Fatalf("laps = %v", l)
+	}
+	if r := sync(lapsFacts, nil); r["laps"] != nil {
+		t.Fatalf("asked again at once after a failure: %v", r)
+	}
+	admin.must(200, "POST", "/devices/"+devID+"/laps/rotate", nil)
+	n3 := sync(lapsFacts, nil)["laps"].(map[string]any)["nonce"].(string)
+	sync(lapsFacts, map[string]any{"nonce": n3, "account": "root", "password": pw2})
+	sec2 := admin.must(200, "POST", "/devices/"+devID+"/laps/reveal", nil)
+	if sec2["password"] != pw2 || sec2["previous"].(map[string]any)["password"] != pw1 {
+		t.Fatalf("reveal = %v", sec2)
+	}
+	if l := device(); l["error"] != nil || l["has_previous"] != true {
+		t.Fatalf("laps = %v", l)
+	}
+
+	// Audit: changes, reveals and requests, never a password.
+	raw := admin.do("GET", "/audit?limit=200", nil).raw
+	for _, a := range []string{"device.laps_change", "device.laps_reveal", "device.laps_rotate"} {
+		if !strings.Contains(raw, a) {
+			t.Errorf("no %s in the audit", a)
+		}
+	}
+	if strings.Contains(raw, pw1) || strings.Contains(raw, pw2) {
+		t.Error("a password in the audit")
+	}
+	if n := strings.Count(admin.do("GET", "/audit?action=device.laps_change&limit=50", nil).raw, `"action":"device.laps_change"`); n != 2 {
+		t.Errorf("laps_change entries = %d", n)
+	}
+	admin.must(200, "PUT", "/devices/settings", map[string]any{"laps_linux": false})
 }

@@ -1133,6 +1133,41 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /devices/{id}/laps/reveal:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [devices]
+      operationId: revealLAPS
+      summary: Show the local administrator password (recorded in the audit; it changes some hours later)
+      x-permission: devices.secrets
+      responses:
+        "200":
+          description: Password
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LAPSSecret" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /devices/{id}/laps/rotate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [devices]
+      operationId: rotateLAPS
+      summary: Ask the agent for a new local administrator password at its next sync
+      x-permission: devices.secrets
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LAPSStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /devices/tokens:
     get:
       tags: [devices]
@@ -1467,6 +1502,15 @@ paths:
                 facts: { $ref: "#/components/schemas/DeviceFacts" }
                 applied_revision: { type: string }
                 error: { type: string }
+                laps:
+                  type: object
+                  description: Outcome of a local administrator password change, sent until acknowledged (laps_ack)
+                  properties:
+                    nonce: { type: string }
+                    account: { type: string }
+                    password: { type: string, description: The new password; empty when error says why it was not changed }
+                    set_at: { type: string, format: date-time }
+                    error: { type: string }
       responses:
         "200":
           description: Current policy
@@ -1477,6 +1521,12 @@ paths:
                 properties:
                   policy: { $ref: "#/components/schemas/DevicePolicy" }
                   interval: { type: integer, description: Seconds until the next sync }
+                  laps:
+                    type: object
+                    description: Asks for a new local administrator password (agents 0.5.0 and later)
+                    properties:
+                      nonce: { type: string }
+                  laps_ack: { type: string, description: Nonce of the stored report; the agent forgets that password }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -3757,6 +3807,35 @@ components:
         joined: { type: boolean, description: "The agent applied a policy at least once (false: join not completed)" }
         up_to_date: { type: boolean, description: The server applied the current policy }
         last_error: { type: string }
+        laps: { $ref: "#/components/schemas/LAPSStatus" }
+    LAPSStatus:
+      type: object
+      description: Local administrator password of the computer (never the password)
+      properties:
+        enabled: { type: boolean, description: The password of this kind of computer is managed }
+        supported: { type: boolean, description: The agent can change it (0.5.0 and later) }
+        account: { type: string, example: Administrateur }
+        set_at: { type: string, format: date-time }
+        has_previous: { type: boolean }
+        pending: { type: boolean, description: A change was asked and not reported yet }
+        pending_reason: { type: string, enum: [initial, age, read, manual] }
+        requested_at: { type: string, format: date-time }
+        revealed_at: { type: string, format: date-time }
+        revealed_by: { type: string }
+        next_change: { type: string, format: date-time }
+        error: { type: string }
+    LAPSSecret:
+      type: object
+      properties:
+        account: { type: string }
+        password: { type: string }
+        set_at: { type: string, format: date-time }
+        previous:
+          type: object
+          properties:
+            password: { type: string }
+            set_at: { type: string, format: date-time }
+        changes_at: { type: string, format: date-time, description: The password changes then because it was shown }
     DeviceFacts:
       type: object
       properties:
@@ -3770,6 +3849,7 @@ components:
         arch: { type: string }
         agent_version: { type: string }
         addresses: { type: array, items: { type: string } }
+        features: { type: array, items: { type: string, enum: [laps] }, description: What the agent supports }
     DeviceToken:
       type: object
       properties:
@@ -3785,6 +3865,10 @@ components:
       type: object
       properties:
         short_names: { type: boolean, description: "Accounts are known on servers by their name alone (alice), not alice@domain" }
+        laps_windows: { type: boolean, description: Manage the password of the built-in Administrator of Windows computers }
+        laps_linux: { type: boolean, description: Manage the root password of Linux servers }
+        laps_max_age_days: { type: integer, minimum: 1, maximum: 365, default: 30 }
+        laps_after_read_hours: { type: integer, minimum: 0, maximum: 168, default: 8, description: "Hours after the password was shown before it changes; 0: never" }
     ControllerPolicy:
       type: object
       required: [netbios, sudo]

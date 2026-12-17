@@ -310,6 +310,8 @@ func (s *Server) routes() []route {
 
 		{method: "GET", path: "/devices", access: full, perm: rbac.DevicesRead, handler: s.listDevices},
 		{method: "DELETE", path: "/devices/{id}", access: full, perm: rbac.DevicesWrite, handler: s.deleteDevice},
+		{method: "POST", path: "/devices/{id}/laps/reveal", access: full, perm: rbac.DevicesSecrets, handler: s.revealLAPS},
+		{method: "POST", path: "/devices/{id}/laps/rotate", access: full, perm: rbac.DevicesSecrets, handler: s.rotateLAPS},
 		{method: "GET", path: "/devices/tokens", access: full, perm: rbac.DevicesRead, handler: s.listDeviceTokens},
 		{method: "POST", path: "/devices/tokens", access: full, perm: rbac.DevicesWrite, handler: s.createDeviceToken},
 		{method: "DELETE", path: "/devices/tokens/{id}", access: full, perm: rbac.DevicesWrite, handler: s.deleteDeviceToken},

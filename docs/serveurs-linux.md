@@ -124,6 +124,10 @@ La page **Ordinateurs** indique pour chaque serveur : « À jour » (règles act
 « Jonction non terminée » (la commande `join` s'est arrêtée avant la fin : la relancer) ou « Erreur »
 avec le message de l'agent.
 
+## Mot de passe root (LAPS)
+
+Depuis l'agent 0.5.0, le mot de passe de `root` peut être géré par LibreDS : voir [laps.md](laps.md).
+
 ## Retirer un serveur
 
 **Supprimer** dans la console supprime son compte d'ordinateur : plus aucun compte du domaine ne peut s'y

@@ -43,6 +43,12 @@ type fakeHost struct {
 	lookErr error
 	roots   map[string]bool   // SHA-256 of LocalMachine\Root certificates
 	reg     map[string]string // HKLM key\\name → string value
+	adminPW string            // password of the built-in Administrator
+}
+
+func (h *fakeHost) SetBuiltinAdminPassword(pw string) (string, error) {
+	h.adminPW = pw
+	return "Administrateur", nil
 }
 
 func (h *fakeHost) ComputerName() (string, error) { return h.name, nil }
@@ -423,5 +429,15 @@ func TestApplyBrowsers(t *testing.T) {
 	}
 	if _, ok := h.reg[edge]; ok || h.reg[chrome] != "intranet.example.test" || st.Managed["allowlist:Chrome"] != nil {
 		t.Fatalf("registry %v, managed %v", h.reg, st.Managed)
+	}
+}
+
+var _ agent.AdminPasswordSetter = (*Windows)(nil)
+
+func TestSetAdminPassword(t *testing.T) {
+	w, h, _ := newTest(t)
+	name, err := w.SetAdminPassword(context.Background(), "Fictif-Mdp-0001")
+	if err != nil || name != "Administrateur" || h.adminPW != "Fictif-Mdp-0001" {
+		t.Fatalf("SetAdminPassword = %q, %v (host %q)", name, err, h.adminPW)
 	}
 }

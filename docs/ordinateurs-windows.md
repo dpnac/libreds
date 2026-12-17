@@ -122,6 +122,11 @@ s'y connecter. Pour le réinscrire : le sortir du domaine avec un compte adminis
 `C:\ProgramData\LibreDS\agent\state.json`, puis relancer le script avec un nouveau jeton.
 Désinstaller « LibreDS Agent » (Paramètres → Applications) retire le service.
 
+## Administrateur local (LAPS)
+
+Depuis l'agent 0.5.0, le mot de passe du compte Administrateur intégré peut être géré par LibreDS :
+voir [laps.md](laps.md).
+
 ## Mettre à jour l'agent
 
 Réinstaller le MSI servi par la console : le service est arrêté, remplacé puis redémarré, l'inscription
@@ -136,4 +141,4 @@ msiexec /i "$env:TEMP\libreds-agent.msi" /qn
 ## Limites
 
 - Installateur x64 seulement, non signé.
-- L'agent ne gère pas encore les GPO, LAPS, BitLocker ni l'inventaire logiciel.
+- L'agent ne gère pas encore les GPO, BitLocker ni l'inventaire logiciel.

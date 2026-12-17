@@ -85,6 +85,8 @@ export function ouTree(ous: DirOU[], base: string): { ou: DirOU; depth: number }
 }
 
 const fieldLabels: Record<string, string> = {
+	laps_max_age_days: 'Durée de validité',
+	laps_after_read_hours: 'Changement après affichage',
 	given_name: 'Prénom',
 	family_name: 'Nom',
 	login: 'Identifiant',
@@ -147,6 +149,7 @@ const fieldLabels: Record<string, string> = {
 	background: 'Image de fond'
 };
 const fieldCodes: Record<string, string> = {
+	out_of_range: 'valeur hors limites',
 	required: 'obligatoire',
 	invalid: 'invalide',
 	taken: 'déjà utilisé',

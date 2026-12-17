@@ -24,3 +24,4 @@ func (systemHost) RemoveRootCA(string) error                         { return er
 func (systemHost) PolicyString(string, string) (string, bool, error) { return "", false, errNotWindows }
 func (systemHost) SetPolicyString(string, string, string) error      { return errNotWindows }
 func (systemHost) DeletePolicyValue(string, string) error            { return errNotWindows }
+func (systemHost) SetBuiltinAdminPassword(string) (string, error)    { return "", errNotWindows }

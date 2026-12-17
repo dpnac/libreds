@@ -137,6 +137,23 @@ func TestAgentJoin(t *testing.T) {
 	if d := admin.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any); d["up_to_date"] != true || d["last_error"] != nil {
 		t.Errorf("device = %v", d)
 	}
+	// Local administrator password: asked, set with chpasswd, reported
+	// at once and shown in the console.
+	admin.must(200, "PUT", "/devices/settings", map[string]any{"laps_linux": true})
+	if _, err := a.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pw, ok := strings.CutPrefix(strings.TrimSuffix(otpInput, "\n"), "root:")
+	if !ok || len(pw) != 24 || !slices.ContainsFunc(calls, func(c string) bool { return strings.HasPrefix(c, "chpasswd") && !strings.Contains(c, pw) }) {
+		t.Fatalf("chpasswd input %q, calls %v", otpInput, calls)
+	}
+	if sec := admin.must(200, "POST", "/devices/"+devID+"/laps/reveal", nil); sec["password"] != pw || sec["account"] != "root" {
+		t.Fatalf("reveal = %v", sec)
+	}
+	raw, _ = os.ReadFile(filepath.Join(a.StateDir, "state.json"))
+	if strings.Contains(string(raw), pw) {
+		t.Error("password kept by the agent after the acknowledgement")
+	}
 	// Removed in the console: the agent is refused, the computer goes.
 	admin.must(204, "DELETE", "/devices/"+devID, nil)
 	if _, err := a.Sync(ctx); err == nil {

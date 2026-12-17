@@ -54,6 +54,10 @@ type State struct {
 	// PasswordRotated: the machine password set at the join was
 	// replaced (Windows).
 	PasswordRotated bool `json:"password_rotated,omitempty"`
+	// LAPSPending is a local administrator password not acknowledged by
+	// the console yet; LAPSDone the last change asked (its nonce).
+	LAPSPending *LAPSPending `json:"laps_pending,omitempty"`
+	LAPSDone    string       `json:"laps_done,omitempty"`
 }
 
 // System is what differs between platforms.
@@ -82,6 +86,9 @@ type Agent struct {
 	// lastError the last failure, both reported at the next sync.
 	applied   string
 	lastError string
+	// lapsFailure is a failed password change, reported until
+	// acknowledged.
+	lapsFailure *agentproto.LAPSReport
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.StateDir, "state.json") }
@@ -111,7 +118,7 @@ func (a *Agent) LoadState() error {
 // State returns the current state (without secrets).
 func (a *Agent) State() State {
 	s := a.state
-	s.Secret, s.OneTimePassword = "", ""
+	s.Secret, s.OneTimePassword, s.LAPSPending = "", "", nil
 	return s
 }
 
@@ -335,6 +342,7 @@ func (a *Agent) report(ctx context.Context, err error) error {
 func (a *Agent) Facts() agentproto.Facts {
 	f := a.System.Facts(&a.state)
 	f.AgentVersion = a.Version
+	f.Features = a.features()
 	if f.Addresses == nil {
 		f.Addresses = []string{}
 	}
@@ -347,12 +355,22 @@ func (a *Agent) Sync(ctx context.Context) (int, error) { return a.sync(ctx, true
 
 func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 	req := agentproto.SyncRequest{Facts: a.Facts(), AppliedRevision: a.applied, Error: a.lastError}
+	if a.state.Joined {
+		req.LAPS = a.lapsReport(ctx)
+	}
 	var resp agentproto.SyncResponse
 	if err := a.call(ctx, "/agent/sync", true, req, &resp); err != nil {
 		return 0, err
 	}
+	a.lapsAck(resp.LAPSAck)
 	if !apply || !a.state.Joined {
 		return resp.Interval, nil
+	}
+	// A new local administrator password is reported at once.
+	if a.lapsRotate(ctx, resp.LAPS) {
+		if _, err := a.sync(ctx, false); err != nil {
+			a.Log.Warn("nouveau mot de passe de l'administrateur local non transmis, nouvel essai à la prochaine synchronisation", "err", err)
+		}
 	}
 	changed := resp.Policy.Revision != a.state.Policy.Revision
 	a.state.Policy = resp.Policy

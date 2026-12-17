@@ -78,6 +78,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	queue := tasks.New(pool, log)
 	dcSvc := dc.NewService(pool, box, queue)
 	ep := endpoints.New(pool, box, queue, log)
+	devSvc := devices.New(pool, func(ctx context.Context) (devices.Directory, error) { return dcSvc.Directory(ctx) }, dcSvc.AgentDomain)
+	devSvc.Box = box
 	aps := apppass.New(pool)
 	dir := dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount)
 	dir.SetRevoker(aps)
@@ -85,7 +87,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
-		Devices: devices.New(pool, func(ctx context.Context) (devices.Directory, error) { return dcSvc.Directory(ctx) }, dcSvc.AgentDomain),
+		Devices: devSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

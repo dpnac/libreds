@@ -356,6 +356,31 @@ export interface DeviceFacts {
 	arch: string;
 	agent_version: string;
 	addresses: string[] | null;
+	features?: string[];
+}
+
+/** Local administrator password of a computer (never the password). */
+export interface LAPSStatus {
+	enabled: boolean;
+	supported: boolean;
+	account?: string;
+	set_at?: string;
+	has_previous: boolean;
+	pending: boolean;
+	pending_reason?: 'initial' | 'age' | 'read' | 'manual';
+	requested_at?: string;
+	revealed_at?: string;
+	revealed_by?: string;
+	next_change?: string;
+	error?: string;
+}
+
+export interface LAPSSecret {
+	account: string;
+	password: string;
+	set_at: string;
+	previous?: { password: string; set_at: string };
+	changes_at?: string;
 }
 
 export interface Device {
@@ -370,6 +395,7 @@ export interface Device {
 	joined: boolean;
 	up_to_date: boolean;
 	last_error?: string;
+	laps: LAPSStatus;
 }
 
 export interface DeviceToken {
@@ -385,6 +411,10 @@ export interface DeviceToken {
 
 export interface DeviceSettings {
 	short_names: boolean;
+	laps_windows: boolean;
+	laps_linux: boolean;
+	laps_max_age_days: number;
+	laps_after_read_hours: number;
 }
 
 export interface AccessRule {

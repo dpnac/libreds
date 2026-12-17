@@ -1,0 +1,240 @@
+<script lang="ts">
+	// Local administrator passwords (LAPS): settings, state per computer,
+	// showing a password (audited, changed some hours later) and asking for
+	// a new one.
+	import { onMount } from 'svelte';
+	import { api, type Device, type DeviceSettings, type LAPSSecret, type LAPSStatus } from '#lib/api.ts';
+	import { formatDate, relative } from '#lib/i18n.ts';
+	import { can } from '#lib/session.svelte.ts';
+	import { toast } from '#lib/toast.svelte.ts';
+	import { dirErrorText } from '#lib/directory.ts';
+	import Modal from '#lib/components/Modal.svelte';
+
+	let devices = $state<Device[] | null>(null);
+	let settings = $state<DeviceSettings | null>(null);
+	let error = $state('');
+	const canSecrets = $derived(can('devices.secrets'));
+	const canPolicies = $derived(can('policies.write'));
+
+	async function load() {
+		try {
+			const [d, s] = await Promise.all([api<{ devices: Device[] | null }>('GET', '/devices'), api<DeviceSettings>('GET', '/devices/settings')]);
+			devices = d.devices ?? [];
+			settings = s;
+			error = '';
+		} catch (err) {
+			error = dirErrorText(err);
+		}
+	}
+	onMount(() => {
+		load();
+		const timer = setInterval(load, 30000);
+		return () => clearInterval(timer);
+	});
+
+	// ------------------------------------------------------- settings
+	let maxAge = $state(30);
+	let afterRead = $state(8);
+	$effect(() => {
+		if (settings) {
+			maxAge = settings.laps_max_age_days;
+			afterRead = settings.laps_after_read_hours;
+		}
+	});
+	async function save(patch: Partial<DeviceSettings>, done: string) {
+		try {
+			settings = await api<DeviceSettings>('PUT', '/devices/settings', patch);
+			toast(done);
+		} catch (err) {
+			error = dirErrorText(err);
+			await load();
+		}
+	}
+	const readOptions = [
+		[0, 'jamais'],
+		[1, 'après 1 heure'],
+		[2, 'après 2 heures'],
+		[4, 'après 4 heures'],
+		[8, 'après 8 heures'],
+		[24, 'après 24 heures'],
+		[72, 'après 3 jours']
+	] as const;
+
+	// ------------------------------------------------------- state
+	const reasons: Record<string, string> = {
+		initial: 'premier mot de passe',
+		age: 'durée de validité atteinte',
+		read: 'affiché dans la console',
+		manual: 'demandé dans la console'
+	};
+	function lapsState(l: LAPSStatus): [string, string, string] {
+		if (!l.enabled) return ['Non géré', '', 'Activez la gestion pour ce type d’ordinateur dans les réglages ci-dessus.'];
+		if (!l.supported) return ['Agent à mettre à jour', 'warn', 'L’agent de cet ordinateur est antérieur à la version 0.5.0 : mettez-le à jour.'];
+		if (l.error) return ['Erreur', 'bad', l.error];
+		if (l.pending) return ['Changement en cours', 'warn', `Demandé ${relative(l.requested_at)} (${reasons[l.pending_reason ?? ''] ?? ''}) : appliqué à la prochaine synchronisation de l’agent.`];
+		return ['Géré', 'ok', 'Le mot de passe est connu de LibreDS et changé automatiquement.'];
+	}
+	const isWindows = (d: Device) => d.facts.platform === 'windows';
+	const shown = $derived((devices ?? []).filter((d) => d.laps.enabled || d.laps.set_at));
+	const hidden = $derived((devices?.length ?? 0) - shown.length);
+
+	// ------------------------------------------------------- reveal
+	let secret = $state<{ device: Device; s: LAPSSecret } | null>(null);
+	let visible = $state(false);
+	let showPrevious = $state(false);
+	let copied = $state('');
+	async function reveal(d: Device) {
+		try {
+			secret = { device: d, s: await api<LAPSSecret>('POST', `/devices/${d.id}/laps/reveal`) };
+			visible = false;
+			showPrevious = false;
+			copied = '';
+			await load();
+		} catch (err) {
+			error = dirErrorText(err);
+		}
+	}
+	function closeSecret() {
+		secret = null;
+		copied = '';
+	}
+	async function copy(what: string, text: string) {
+		await navigator.clipboard.writeText(text);
+		copied = what;
+	}
+	async function rotate(d: Device) {
+		if (!window.confirm(`Demander un nouveau mot de passe pour ${d.laps.account || 'l’administrateur local'} sur ${d.name} ? Le mot de passe actuel cesse de fonctionner dès que l’agent l’a changé (une minute au plus).`))
+			return;
+		try {
+			await api<LAPSStatus>('POST', `/devices/${d.id}/laps/rotate`);
+			toast(`Nouveau mot de passe demandé pour ${d.name}`);
+			await load();
+		} catch (err) {
+			error = dirErrorText(err);
+		}
+	}
+</script>
+
+<svelte:head><title>Administrateurs locaux — LibreDS</title></svelte:head>
+
+<div class="page-head">
+	<div>
+		<div class="muted small">Appareils / Administrateurs locaux</div>
+		<h1>Administrateurs locaux (LAPS)</h1>
+		<p>
+			L’agent donne au compte <b>Administrateur</b> intégré de chaque ordinateur Windows, et à <b>root</b> sur les serveurs Linux, un mot de passe
+			aléatoire propre à la machine, conservé chiffré par LibreDS et changé régulièrement. Il sert quand le domaine est injoignable ; chaque
+			affichage est tracé dans le <a href="/audit">journal d’audit</a>.
+		</p>
+	</div>
+</div>
+
+{#if error}<div class="alert error" style="margin-bottom: 12px">{error}</div>{/if}
+
+{#if settings}
+	<section class="card pad stack" style="margin-bottom: 16px">
+		<h2>Réglages</h2>
+		<label class="row check">
+			<input type="checkbox" checked={settings.laps_windows} disabled={!canPolicies}
+				onchange={(e) => save({ laps_windows: e.currentTarget.checked }, e.currentTarget.checked ? 'Mot de passe de l’Administrateur intégré géré sur Windows' : 'Gestion arrêtée sur Windows')} />
+			<span><b>Ordinateurs Windows</b> — compte Administrateur intégré (quel que soit son nom), activé s’il était désactivé</span>
+		</label>
+		<label class="row check">
+			<input type="checkbox" checked={settings.laps_linux} disabled={!canPolicies}
+				onchange={(e) => save({ laps_linux: e.currentTarget.checked }, e.currentTarget.checked ? 'Mot de passe root géré sur les serveurs Linux' : 'Gestion arrêtée sur Linux')} />
+			<span><b>Serveurs Linux</b> — compte root (la connexion SSH de root reste celle de la configuration du serveur)</span>
+		</label>
+		<div class="row" style="gap: 16px; flex-wrap: wrap; align-items: flex-end">
+			<label class="field" style="width: 200px">
+				Changement tous les (jours)
+				<input class="inp" type="number" min="1" max="365" bind:value={maxAge} disabled={!canPolicies}
+					onchange={() => maxAge !== settings?.laps_max_age_days && save({ laps_max_age_days: maxAge }, `Mot de passe changé tous les ${maxAge} jours`)} />
+			</label>
+			<label class="field" style="width: 240px">
+				Changement après affichage
+				<select class="inp" bind:value={afterRead} disabled={!canPolicies}
+					onchange={() => save({ laps_after_read_hours: afterRead }, afterRead ? 'Mot de passe changé après chaque affichage' : 'Plus de changement après affichage')}>
+					{#each readOptions as [v, label] (v)}<option value={v}>{label}</option>{/each}
+				</select>
+			</label>
+		</div>
+		<p class="muted small" style="margin: 0">
+			Arrêter la gestion ne change pas le mot de passe : le dernier reste affichable ici. L’agent 0.5.0 ou plus récent est nécessaire.
+		</p>
+	</section>
+{/if}
+
+{#if devices}
+	<section class="card">
+		<div class="row" style="justify-content: space-between; padding: 14px 20px">
+			<h2>{shown.length} ordinateur{shown.length > 1 ? 's' : ''}</h2>
+			{#if hidden}<span class="muted small">{hidden} ordinateur{hidden > 1 ? 's' : ''} non géré{hidden > 1 ? 's' : ''}</span>{/if}
+		</div>
+		<div style="overflow-x: auto">
+			<table class="t" style="min-width: 760px">
+				<thead>
+					<tr><th>Ordinateur</th><th>Compte</th><th>Changé</th><th>Prochain changement</th><th>État</th>{#if canSecrets}<th></th>{/if}</tr>
+				</thead>
+				<tbody>
+					{#each shown as d (d.id)}
+						{@const [label, cls, help] = lapsState(d.laps)}
+						<tr>
+							<td><b class="mono nowrap">{d.dns_host_name || d.name}</b><div class="muted small"><span class="chip">{isWindows(d) ? 'Windows' : 'Linux'}</span> agent {d.facts.agent_version || '?'}</div></td>
+							<td class="mono small">{d.laps.account || '—'}</td>
+							<td class="small">{d.laps.set_at ? formatDate(d.laps.set_at) : '—'}{#if d.laps.revealed_at}<div class="muted">affiché {relative(d.laps.revealed_at)} par {d.laps.revealed_by}</div>{/if}</td>
+							<td class="small">{d.laps.next_change ? formatDate(d.laps.next_change) : '—'}</td>
+							<td><span class="chip {cls}" title={help}>{label}</span>{#if cls === 'bad'}<div class="small bad-t err">{d.laps.error}</div>{/if}</td>
+							{#if canSecrets}
+								<td style="text-align: right" class="nowrap">
+									{#if d.laps.set_at}<button type="button" class="btn sm" onclick={() => reveal(d)}>Afficher</button>{/if}
+									{#if d.laps.enabled && d.laps.supported}<button type="button" class="lnk" onclick={() => rotate(d)}>Renouveler</button>{/if}
+								</td>
+							{/if}
+						</tr>
+					{:else}
+						<tr><td colspan="6" class="muted small">Aucun ordinateur géré : activez la gestion ci-dessus ; chaque agent transmet son mot de passe à sa synchronisation suivante.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</section>
+{/if}
+
+{#if secret}
+	{@const s = secret.s}
+	<Modal title="{s.account} sur {secret.device.dns_host_name || secret.device.name}" onclose={closeSecret}>
+		<div class="stack">
+			<div class="pw-row">
+				<input class="inp mono pw" readonly value={visible ? s.password : '•'.repeat(s.password.length)} aria-label="Mot de passe" />
+				<button type="button" class="btn" onclick={() => (visible = !visible)}>{visible ? 'Masquer' : 'Afficher'}</button>
+				<button type="button" class="btnp" onclick={() => copy('pw', s.password)}>{copied === 'pw' ? 'Copié' : 'Copier'}</button>
+			</div>
+			<p class="muted small" style="margin: 0">
+				Défini le {formatDate(s.set_at)}.
+				{#if s.changes_at}Il sera changé vers le <b>{formatDate(s.changes_at)}</b>, parce qu’il a été affiché.{/if}
+				Cet affichage est enregistré dans le journal d’audit.
+			</p>
+			{#if s.previous}
+				{#if showPrevious}
+					<div class="pw-row">
+						<input class="inp mono pw" readonly value={s.previous.password} aria-label="Mot de passe précédent" />
+						<button type="button" class="btn" onclick={() => copy('prev', s.previous?.password ?? '')}>{copied === 'prev' ? 'Copié' : 'Copier'}</button>
+					</div>
+					<p class="muted small" style="margin: 0">Mot de passe précédent, défini le {formatDate(s.previous.set_at)} : pour un ordinateur restauré depuis une sauvegarde antérieure.</p>
+				{:else}
+					<div><button type="button" class="lnk" onclick={() => (showPrevious = true)}>Mot de passe précédent</button></div>
+				{/if}
+			{/if}
+			<div class="row" style="justify-content: flex-end"><button type="button" class="btn" onclick={closeSecret}>Fermer</button></div>
+		</div>
+	</Modal>
+{/if}
+
+<style>
+	.check { align-items: flex-start; gap: 10px; flex-wrap: nowrap; }
+	.pw-row { display: flex; gap: 8px; }
+	.pw { flex: 1; font-size: 16px; letter-spacing: 0.04em; }
+	.err { max-width: 280px; overflow-wrap: anywhere; margin-top: 4px; }
+	.bad-t { color: var(--danger); }
+	.nowrap { white-space: nowrap; }
+</style>

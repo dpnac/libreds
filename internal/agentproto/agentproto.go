@@ -34,7 +34,12 @@ type Facts struct {
 	Arch         string   `json:"arch"`
 	AgentVersion string   `json:"agent_version"`
 	Addresses    []string `json:"addresses"`
+	// Features the agent supports (FeatureLAPS).
+	Features []string `json:"features,omitempty"`
 }
+
+// FeatureLAPS means the agent changes the local administrator password.
+const FeatureLAPS = "laps"
 
 // EnrollRequest is sent once, with a token from the console.
 type EnrollRequest struct {
@@ -105,10 +110,37 @@ type SyncRequest struct {
 	AppliedRevision string `json:"applied_revision"`
 	// Error is the last failure applying the policy, empty when it applied.
 	Error string `json:"error"`
+	// LAPS reports a change of the local administrator password, sent
+	// until the console acknowledges it (SyncResponse.LAPSAck).
+	LAPS *LAPSReport `json:"laps,omitempty"`
 }
 
 // SyncResponse carries the current policy.
 type SyncResponse struct {
 	Policy   Policy `json:"policy"`
 	Interval int    `json:"interval"` // seconds until the next sync
+	// LAPS asks for a new local administrator password (agents 0.5.0 and
+	// later); nil when none is due.
+	LAPS *LAPSRequest `json:"laps,omitempty"`
+	// LAPSAck is the nonce of the report the console stored: the agent
+	// forgets that password.
+	LAPSAck string `json:"laps_ack,omitempty"`
+}
+
+// LAPSRequest asks the agent to give the local administrator account
+// (Windows: the built-in Administrator, RID 500; Linux: root) a new
+// random password.
+type LAPSRequest struct {
+	Nonce string `json:"nonce"`
+}
+
+// LAPSReport is the outcome of a LAPSRequest.
+type LAPSReport struct {
+	Nonce   string `json:"nonce"`
+	Account string `json:"account,omitempty"`
+	// Password is the new password, empty when Error says why it could
+	// not be changed.
+	Password string `json:"password,omitempty"`
+	SetAt    string `json:"set_at,omitempty"` // RFC 3339
+	Error    string `json:"error,omitempty"`
 }

@@ -39,7 +39,7 @@ export const nav: NavGroup[] = [
 			{ path: '/device-groups', label: 'Groupes d’appareils', phase: 4 },
 			{ path: '/apps', label: 'Applications', phase: 4 },
 			{ path: '/shares', label: 'Partages & imprimantes', phase: 4 },
-			{ path: '/laps', label: 'Secrets (LAPS, chiffrement)', phase: 5 }
+			{ path: '/laps', label: 'Administrateurs locaux (LAPS)', phase: 1, perm: 'devices.read' }
 		]
 	},
 	{

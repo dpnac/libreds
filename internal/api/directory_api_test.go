@@ -47,6 +47,7 @@ func (e *testEnv) useTestDirectory() {
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
 	e.server.dir.SetRevoker(e.server.apppass)
 	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
+	box := e.server.devices.Box
 	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },
 		func(context.Context) (agentproto.Domain, error) {
 			return agentproto.Domain{
@@ -54,6 +55,7 @@ func (e *testEnv) useTestDirectory() {
 				Controllers: []agentproto.Controller{{Hostname: os.Getenv("LIBREDS_TEST_SAMBA_HOSTNAME") + "." + domain, Address: addr}},
 			}, nil
 		})
+	e.server.devices.Box = box
 	// Leftovers of an interrupted run.
 	cleanup := func() {
 		us, _ := d.Users(ctx)

@@ -26,6 +26,12 @@ func deviceError(err error) error {
 		return errorf(http.StatusConflict, "device_exists", "a device with this name is already enrolled")
 	case errors.Is(err, devices.ErrComputerExists):
 		return errorf(http.StatusConflict, "computer_exists", "a computer account with this name already exists in the directory")
+	case errors.Is(err, devices.ErrLAPSDisabled):
+		return errorf(http.StatusConflict, "laps_disabled", "the local administrator password of this kind of computer is not managed")
+	case errors.Is(err, devices.ErrLAPSUnsupported):
+		return errorf(http.StatusConflict, "laps_unsupported", "the agent of this computer is too old to change the local administrator password")
+	case errors.Is(err, devices.ErrLAPSNotSet):
+		return errorf(http.StatusNotFound, "laps_not_set", "no local administrator password was reported yet")
 	case errors.Is(err, devices.ErrNameTaken):
 		return errorf(http.StatusConflict, "name_taken", "this name is already used")
 	}
@@ -48,6 +54,25 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) error {
 		return deviceError(err)
 	}
 	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (s *Server) revealLAPS(w http.ResponseWriter, r *http.Request) error {
+	sec, err := s.devices.RevealLAPS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return deviceError(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, sec)
+	return nil
+}
+
+func (s *Server) rotateLAPS(w http.ResponseWriter, r *http.Request) error {
+	st, err := s.devices.RotateLAPS(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, st)
 	return nil
 }
 
@@ -139,13 +164,13 @@ func (s *Server) deviceSettings(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) updateDeviceSettings(w http.ResponseWriter, r *http.Request) error {
-	var in devices.Settings
+	var in devices.SettingsInput
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
 	st, err := s.devices.UpdateSettings(r.Context(), in)
 	if err != nil {
-		return err
+		return deviceError(err)
 	}
 	writeJSON(w, http.StatusOK, st)
 	return nil
@@ -255,10 +280,11 @@ func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
-	p, err := s.devices.Sync(r.Context(), deviceFrom(r.Context()), req, clientIP(r.Context()))
+	res, err := s.devices.Sync(r.Context(), deviceFrom(r.Context()), req, clientIP(r.Context()))
 	if err != nil {
 		return deviceError(err)
 	}
-	writeJSON(w, http.StatusOK, agentproto.SyncResponse{Policy: p, Interval: agentproto.SyncInterval})
+	writeJSON(w, http.StatusOK, agentproto.SyncResponse{Policy: res.Policy, Interval: agentproto.SyncInterval,
+		LAPS: res.LAPS, LAPSAck: res.LAPSAck})
 	return nil
 }

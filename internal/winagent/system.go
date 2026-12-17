@@ -99,6 +99,10 @@ type Host interface {
 	SetPolicyString(key, name, value string) error
 	// DeletePolicyValue deletes a value; a missing one is no error.
 	DeletePolicyValue(key, name string) error
+	// SetBuiltinAdminPassword sets the password of the built-in
+	// Administrator account (RID 500, whatever its name), enables it, and
+	// returns its name.
+	SetBuiltinAdminPassword(password string) (account string, err error)
 }
 
 // browserPolicies are the registry keys of the browsers' policies that
@@ -618,4 +622,14 @@ func StateDir() string {
 // New returns the Windows system.
 func New(log *slog.Logger) *Windows {
 	return &Windows{Log: log, Run: ExecRunner, Host: systemHost{}, TempDir: StateDir()}
+}
+
+// SetAdminPassword implements agent.AdminPasswordSetter: the built-in
+// Administrator account (LAPS).
+func (w *Windows) SetAdminPassword(_ context.Context, password string) (string, error) {
+	name, err := w.Host.SetBuiltinAdminPassword(password)
+	if err != nil {
+		return "", fmt.Errorf("compte Administrateur intégré : %w", err)
+	}
+	return name, nil
 }

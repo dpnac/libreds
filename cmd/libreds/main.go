@@ -216,6 +216,8 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc := devices.New(e.pool, func(ctx context.Context) (devices.Directory, error) {
 		return dcSvc.Directory(ctx)
 	}, dcSvc.AgentDomain)
+	// Local administrator passwords (LAPS) are sealed with the master key.
+	devSvc.Box = box
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 
 	// Single sign-on: Hydra runs on the primary only, next to the console.

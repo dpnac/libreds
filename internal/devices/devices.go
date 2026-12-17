@@ -34,6 +34,7 @@ import (
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/samba"
+	"github.com/dpnac/libreds/internal/secretbox"
 )
 
 // Directory is what the service needs from the directory connector.
@@ -104,6 +105,8 @@ type Service struct {
 	// IntegratedAuthHosts returns the names browsers may send Kerberos
 	// tickets to (agentproto.Policy.IntegratedAuthHosts); nil: none.
 	IntegratedAuthHosts func(ctx context.Context) ([]string, error)
+	// Box seals the local administrator passwords (LAPS). Set before use.
+	Box *secretbox.Box
 }
 
 // New returns a Service.
@@ -356,6 +359,8 @@ type Device struct {
 	// UpToDate tells whether the server applied the current policy.
 	UpToDate  bool   `json:"up_to_date"`
 	LastError string `json:"last_error,omitempty"`
+	// LAPS describes the local administrator password.
+	LAPS LAPSStatus `json:"laps"`
 
 	appliedRevision string
 }
@@ -397,8 +402,13 @@ func (s *Service) List(ctx context.Context) ([]Device, error) {
 	if err != nil {
 		return nil, err
 	}
+	laps, err := s.lapsStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for i := range ds {
 		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID).Revision
+		ds[i].LAPS = in.settings.status(laps[ds[i].ID], ds[i].Facts)
 	}
 	return ds, nil
 }
@@ -562,13 +572,20 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Device, error
 	return d, nil
 }
 
+// SyncResult is the answer to an agent's sync.
+type SyncResult struct {
+	Policy  agentproto.Policy
+	LAPS    *agentproto.LAPSRequest
+	LAPSAck string
+}
+
 // Sync records what a device reports and returns its policy.
-func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest, ip string) (agentproto.Policy, error) {
+func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest, ip string) (SyncResult, error) {
 	facts := req.Facts
 	facts.Hostname = d.Name
 	factsJSON, err := json.Marshal(facts)
 	if err != nil {
-		return agentproto.Policy{}, fmt.Errorf("encode facts: %w", err)
+		return SyncResult{}, fmt.Errorf("encode facts: %w", err)
 	}
 	msg := strings.ToValidUTF8(req.Error, "?")
 	if len(msg) > maxErrorLen {
@@ -582,13 +599,17 @@ func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest
 	// it applied before stays in place (files, groups) until it does.
 	if _, err := s.pool.Exec(ctx, `UPDATE devices SET facts = $2, last_seen_at = now(), last_seen_ip = $3,
 applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 WHERE id = $1`, d.ID, factsJSON, ip, rev, msg); err != nil {
-		return agentproto.Policy{}, fmt.Errorf("update device: %w", err)
+		return SyncResult{}, fmt.Errorf("update device: %w", err)
 	}
 	in, err := s.policyInputs(ctx, s.pool)
 	if err != nil {
-		return agentproto.Policy{}, err
+		return SyncResult{}, err
 	}
-	return in.policy(d.ID), nil
+	res := SyncResult{Policy: in.policy(d.ID)}
+	if res.LAPS, res.LAPSAck, err = s.syncLAPS(ctx, d, facts, req.LAPS, in.settings); err != nil {
+		return SyncResult{}, err
+	}
+	return res, nil
 }
 
 // ------------------------------------------------------------ settings
@@ -597,6 +618,24 @@ applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 W
 type Settings struct {
 	// ShortNames: accounts are known by their name alone on servers.
 	ShortNames bool `json:"short_names"`
+	// LAPSWindows and LAPSLinux: the agent manages the password of the
+	// built-in administrator (Windows) or of root (Linux).
+	LAPSWindows bool `json:"laps_windows"`
+	LAPSLinux   bool `json:"laps_linux"`
+	// LAPSMaxAgeDays: the password changes after this many days.
+	LAPSMaxAgeDays int `json:"laps_max_age_days"`
+	// LAPSAfterReadHours: the password changes this many hours after it
+	// was shown in the console; 0: it does not.
+	LAPSAfterReadHours int `json:"laps_after_read_hours"`
+}
+
+// SettingsInput changes some settings; nil fields are kept.
+type SettingsInput struct {
+	ShortNames         *bool `json:"short_names"`
+	LAPSWindows        *bool `json:"laps_windows"`
+	LAPSLinux          *bool `json:"laps_linux"`
+	LAPSMaxAgeDays     *int  `json:"laps_max_age_days"`
+	LAPSAfterReadHours *int  `json:"laps_after_read_hours"`
 }
 
 // Settings returns the server settings.
@@ -606,28 +645,57 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 
 func readSettings(ctx context.Context, q db.Querier) (Settings, error) {
 	var st Settings
-	if err := q.QueryRow(ctx, `SELECT short_names FROM device_settings`).Scan(&st.ShortNames); err != nil {
+	if err := q.QueryRow(ctx, `SELECT short_names, laps_windows, laps_linux, laps_max_age_days, laps_after_read_hours FROM device_settings`).
+		Scan(&st.ShortNames, &st.LAPSWindows, &st.LAPSLinux, &st.LAPSMaxAgeDays, &st.LAPSAfterReadHours); err != nil {
 		return st, fmt.Errorf("read device settings: %w", err)
 	}
 	return st, nil
 }
 
 // UpdateSettings changes the server settings.
-func (s *Service) UpdateSettings(ctx context.Context, in Settings) (Settings, error) {
+func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Settings, error) {
+	var after Settings
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := readSettings(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE device_settings SET short_names = $1, updated_at = now()`, in.ShortNames); err != nil {
+		after = before
+		set := func(dst *bool, v *bool) {
+			if v != nil {
+				*dst = *v
+			}
+		}
+		set(&after.ShortNames, in.ShortNames)
+		set(&after.LAPSWindows, in.LAPSWindows)
+		set(&after.LAPSLinux, in.LAPSLinux)
+		fe := FieldErrors{}
+		if in.LAPSMaxAgeDays != nil {
+			if *in.LAPSMaxAgeDays < 1 || *in.LAPSMaxAgeDays > 365 {
+				fe["laps_max_age_days"] = "out_of_range"
+			}
+			after.LAPSMaxAgeDays = *in.LAPSMaxAgeDays
+		}
+		if in.LAPSAfterReadHours != nil {
+			if *in.LAPSAfterReadHours < 0 || *in.LAPSAfterReadHours > 168 {
+				fe["laps_after_read_hours"] = "out_of_range"
+			}
+			after.LAPSAfterReadHours = *in.LAPSAfterReadHours
+		}
+		if len(fe) > 0 {
+			return fe
+		}
+		if _, err := tx.Exec(ctx, `UPDATE device_settings SET short_names = $1, laps_windows = $2, laps_linux = $3,
+laps_max_age_days = $4, laps_after_read_hours = $5, updated_at = now()`,
+			after.ShortNames, after.LAPSWindows, after.LAPSLinux, after.LAPSMaxAgeDays, after.LAPSAfterReadHours); err != nil {
 			return fmt.Errorf("update device settings: %w", err)
 		}
-		return s.record(ctx, tx, audit.Entry{Action: "device_settings.update", TargetType: TargetSettings, TargetName: "servers", Before: before, After: in})
+		return s.record(ctx, tx, audit.Entry{Action: "device_settings.update", TargetType: TargetSettings, TargetName: "servers", Before: before, After: after})
 	})
 	if err != nil {
 		return Settings{}, err //nolint:wrapcheck // wrapped inside.
 	}
-	return in, nil
+	return after, nil
 }
 
 // ------------------------------------------------------------ policy
