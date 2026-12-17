@@ -402,7 +402,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	if s.ssoProxy != nil {
 		for _, p := range []string{"/oauth2/", "/.well-known/openid-configuration", "/.well-known/jwks.json", "/userinfo"} {
-			mux.Handle(p, s.ssoProxy)
+			mux.Handle(p, s.silentAuth(s.ssoProxy))
 		}
 	}
 	mux.Handle("/", s.console)

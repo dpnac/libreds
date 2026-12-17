@@ -297,17 +297,29 @@ func (s *Server) authenticateUser(r *http.Request) (*sso.UserSession, error) {
 	return &sess, nil
 }
 
+// setUserCookie sets the session cookie of a directory user. It is Lax,
+// like Hydra's: an application redirecting to the SSO is a cross-site
+// navigation, and the session must be seen there (silentAuth).
 func (s *Server) setUserCookie(w http.ResponseWriter, token string) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see setSessionCookie.
 		Name: sso.SessionCookie, Value: token, Path: "/",
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// renewUserCookie sets the session cookie again: sessions opened before
+// 0.4.13 have a SameSite=Strict cookie, which a browser does not send
+// when an application redirects to the SSO.
+func (s *Server) renewUserCookie(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sso.SessionCookie); err == nil {
+		s.setUserCookie(w, c.Value)
+	}
 }
 
 func (s *Server) clearUserCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows the deployment, see setSessionCookie.
 		Name: sso.SessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode,
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -450,6 +462,7 @@ func (s *Server) removeKerberos(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) userSession(w http.ResponseWriter, r *http.Request) error {
 	sess := userSessionFrom(r.Context())
+	s.renewUserCookie(w, r)
 	resp := map[string]any{"stage": sess.Stage, "expires_at": sess.ExpiresAt, "login": sess.Login}
 	if u, err := s.sso.SessionUser(r.Context(), *sess); err == nil {
 		resp["display_name"] = u.DisplayName
@@ -614,6 +627,7 @@ func (s *Server) sessionUser(r *http.Request) (directory.User, *sso.UserSession,
 }
 
 func (s *Server) account(w http.ResponseWriter, r *http.Request) error {
+	s.renewUserCookie(w, r)
 	u, _, err := s.sessionUser(r)
 	if err != nil {
 		return err

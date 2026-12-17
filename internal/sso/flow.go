@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -285,6 +286,9 @@ func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserS
 		return "", ErrChallenge
 	}
 	if _, err := s.allowed(ctx, lr.Client.ClientID, sess.UserID); err != nil {
+		if errors.Is(err, ErrAppNotAllowed) && silent(lr.RequestURL) {
+			return refuseSilent(ctx, h.RejectLogin, challenge)
+		}
 		return "", err
 	}
 	amr := slices.Clone(sess.Methods)
@@ -305,6 +309,27 @@ UPDATE user_sessions SET hydra_sid = CASE WHEN $2 <> '' THEN $2 ELSE hydra_sid E
        apps = CASE WHEN $3 = ANY(apps) THEN apps ELSE array_append(apps, $3) END
 WHERE id = $1`, sess.ID, lr.SessionID, lr.Client.ClientID); err != nil {
 		s.log.Warn("sso: record application sign-in", "err", err)
+	}
+	return to, nil
+}
+
+// SilentParam marks an authorization request that came with prompt=none
+// and was let through to the sign-in page because the user is signed in
+// to LibreDS (see silentAuth in the API): a refusal must then go back to
+// the application, which shows nothing to the user.
+const SilentParam = "libreds_silent"
+
+func silent(requestURL string) bool {
+	u, err := url.Parse(requestURL)
+	return err == nil && u.Query().Get(SilentParam) == "1"
+}
+
+// refuseSilent rejects a silent request with access_denied and returns
+// where to send the browser: back to the application.
+func refuseSilent(ctx context.Context, reject func(context.Context, string, Rejection) (string, error), challenge string) (string, error) {
+	to, err := reject(ctx, challenge, Rejection{Error: "access_denied", Description: "The user may not use this application."})
+	if err != nil {
+		return "", challengeErr(err)
 	}
 	return to, nil
 }
@@ -359,6 +384,10 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 	}
 	app := s.appInfo(ctx, cr.Client.ClientID)
 	client, err := s.allowed(ctx, cr.Client.ClientID, cr.Subject)
+	if errors.Is(err, ErrAppNotAllowed) && silent(cr.RequestURL) {
+		to, err := refuseSilent(ctx, h.RejectConsent, challenge)
+		return to, app, err
+	}
 	if err != nil {
 		return "", app, err
 	}
@@ -367,6 +396,10 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 		return "", app, fmt.Errorf("load user: %w", err)
 	}
 	if !usable(u, s.now()) {
+		if silent(cr.RequestURL) {
+			to, err := refuseSilent(ctx, h.RejectConsent, challenge)
+			return to, app, err
+		}
 		return "", app, ErrAccountDisabled
 	}
 	var scopes []string

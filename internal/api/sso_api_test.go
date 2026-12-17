@@ -478,7 +478,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	}
 	tok := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://wiki.example.test/cb"}})
 	testClientCredentials(t, env, admin, br, id, secret)
-	testSilentSignIn(t, br, id, secret)
+	testSilentSignIn(t, env, admin, br, id, secret)
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
@@ -654,7 +654,7 @@ func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
 
 // testSilentSignIn: an application already used asks again with
 // prompt=none (no page shown to the user), as some appliances do.
-func testSilentSignIn(t *testing.T, br *client, id, secret string) {
+func testSilentSignIn(t *testing.T, env *testEnv, admin, br *client, id, secret string) {
 	t.Helper()
 	q := url.Values{"client_id": {id}, "response_type": {"code"}, "scope": {"openid profile"}, "prompt": {"none"},
 		"redirect_uri": {"https://wiki.example.test/cb"}, "state": {"silencieux-0123"}, "nonce": {"nonce-silencieux"}}
@@ -677,6 +677,75 @@ func testSilentSignIn(t *testing.T, br *client, id, secret string) {
 		"redirect_uri": {"https://wiki.example.test/cb"}}); tok["id_token"] == nil {
 		t.Errorf("silent sign-in tokens = %v", tok)
 	}
+
+	// The session cookie is Lax (sent when an application redirects to
+	// the SSO), and re-sent as such to sessions opened before.
+	if r := br.do("GET", "/sign-in/session", nil); r.status != http.StatusOK || !strings.Contains(r.header.Get("Set-Cookie"), "SameSite=Lax") {
+		t.Errorf("session cookie: %d %q", r.status, r.header.Get("Set-Cookie"))
+	}
+	silentURL := ssoIssuer + "/oauth2/auth?" + q.Encode()
+	// Signed in nowhere: Hydra answers login_required to the application.
+	if loc := env.browserClient().follow(silentURL); loc.Host != "wiki.example.test" || loc.Query().Get("error") != "login_required" {
+		t.Errorf("silent sign-in without any session = %s", loc)
+	}
+	// Signed in to LibreDS (Mon espace, Kerberos…) but not to Hydra: the
+	// request goes to the sign-in page, which accepts it.
+	lds := sessionOnly(t, env, br)
+	loc = lds.follow(silentURL)
+	challenge = loc.Query().Get("login_challenge")
+	if loc.Path != sso.LoginPath || challenge == "" {
+		t.Fatalf("silent sign-in with a LibreDS session, login = %s", loc)
+	}
+	loc = lds.follow(lds.must(200, "POST", "/sign-in/login", map[string]string{"challenge": challenge})["redirect_to"].(string))
+	consent = loc.Query().Get("consent_challenge")
+	if loc.Path != sso.ConsentPath || consent == "" {
+		t.Fatalf("silent sign-in with a LibreDS session, consent = %s", loc)
+	}
+	loc = lds.follow(lds.must(200, "POST", "/sign-in/consent", map[string]string{"challenge": consent})["redirect_to"].(string))
+	if loc.Host != "wiki.example.test" || loc.Query().Get("code") == "" {
+		t.Fatalf("silent sign-in with a LibreDS session, back to the application = %s", loc)
+	}
+	// An application the user may not use: an error for the application,
+	// not a page.
+	g := admin.must(201, "POST", "/groups", map[string]any{"name": "Test SSO Vide"})
+	gid := g["id"].(string)
+	t.Cleanup(func() { admin.do("DELETE", "/groups/"+gid, nil) })
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"allowed_groups": []string{gid}})
+	defer admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"allowed_groups": []string{}})
+	lds = sessionOnly(t, env, br)
+	loc = lds.follow(silentURL)
+	challenge = loc.Query().Get("login_challenge")
+	if loc.Path != sso.LoginPath || challenge == "" {
+		t.Fatalf("silent sign-in, not allowed, login = %s", loc)
+	}
+	loc = lds.follow(lds.must(200, "POST", "/sign-in/login", map[string]string{"challenge": challenge})["redirect_to"].(string))
+	if loc.Host != "wiki.example.test" || loc.Query().Get("error") != "access_denied" {
+		t.Errorf("silent sign-in, not allowed = %s", loc)
+	}
+	// Without prompt=none, the same refusal is shown on the sign-in page.
+	q2 := url.Values{}
+	for k, v := range q {
+		q2[k] = v
+	}
+	q2.Del("prompt")
+	loc = lds.follow(ssoIssuer + "/oauth2/auth?" + q2.Encode())
+	lds.expectErr(403, "app_not_allowed", "POST", "/sign-in/login", map[string]string{"challenge": loc.Query().Get("login_challenge")})
+}
+
+// sessionOnly returns a browser holding only the LibreDS session of br,
+// without Hydra's cookies.
+func sessionOnly(t *testing.T, env *testEnv, br *client) *client {
+	t.Helper()
+	u, _ := url.Parse(ssoIssuer)
+	c := env.browserClient()
+	for _, ck := range br.hc.Jar.Cookies(u) {
+		if ck.Name == sso.SessionCookie {
+			c.hc.Jar.SetCookies(u, []*http.Cookie{{Name: ck.Name, Value: ck.Value, Path: "/"}})
+			return c
+		}
+	}
+	t.Fatal("no LibreDS session cookie")
+	return nil
 }
 
 // testClientCredentials lets a web application get a token without a

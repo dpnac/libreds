@@ -269,6 +269,11 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
 - **`consent_required`** (« Prompt 'none' was requested ») avec LibreDS 0.4.10 ou plus ancien :
   l'application demande une connexion silencieuse ; passez en 0.4.11, puis connectez-vous une fois
   normalement.
+- **`login_required`** (« Prompt 'none' was requested, but no existing login session was found ») :
+  l'application demande une connexion silencieuse alors que le navigateur n'a aucune session SSO.
+  Depuis la 0.4.13, une session ouverte dans Mon espace ou par Kerberos suffit ; sinon c'est la réponse
+  attendue, et l'application doit proposer une connexion normale. Après la mise à jour, une session
+  ouverte avant compte dès que l'utilisateur rouvre Mon espace ou une page de connexion du SSO.
 - **`invalid_state`** (« 'state' must be at least 8 characters ») : l'application envoie un paramètre
   `state` trop court, refusé par Hydra (minimum non réglable). Certains équipements le font seulement
   depuis leur bouton de test de configuration : essayez une vraie connexion.

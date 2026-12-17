@@ -222,6 +222,7 @@ type ConsentRequest struct {
 	Client                       HydraClient `json:"client"`
 	RequestedScope               []string    `json:"requested_scope"`
 	RequestedAccessTokenAudience []string    `json:"requested_access_token_audience"`
+	RequestURL                   string      `json:"request_url"`
 }
 
 // LogoutRequest is the part of a Hydra logout request LibreDS reads.
