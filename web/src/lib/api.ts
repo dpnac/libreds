@@ -452,6 +452,7 @@ export interface SSOClient {
 	allowed_groups: string[];
 	groups_claim: GroupsClaim;
 	token_auth: TokenAuth;
+	client_credentials: boolean;
 	scopes: string[];
 	enabled: boolean;
 	secret_hint: string;

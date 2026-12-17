@@ -132,6 +132,7 @@ const fieldLabels: Record<string, string> = {
 	enabled: 'Activation',
 	groups_claim: 'Groupes envoyés',
 	token_auth: 'Envoi du secret',
+	client_credentials: 'Jetons sans utilisateur',
 	scope: 'Portées demandées',
 	user: 'Utilisateur',
 	account: 'Compte de service'

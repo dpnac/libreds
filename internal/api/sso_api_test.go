@@ -477,6 +477,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 		t.Fatalf("back to the application = %s", loc)
 	}
 	tok := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://wiki.example.test/cb"}})
+	testClientCredentials(t, env, admin, br, id, secret)
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
@@ -647,6 +648,40 @@ func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
 	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_basic"})
 	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusUnauthorized {
 		t.Errorf("post on a basic client: %d %v", code, out)
+	}
+}
+
+// testClientCredentials lets a web application get a token without a
+// user (appliances that check their secret this way): refused by default,
+// and the token never opens the LibreDS API.
+func testClientCredentials(t *testing.T, env *testEnv, admin, br *client, id, secret string) {
+	t.Helper()
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"openid"}}
+	if code, out := rawToken(t, br, id, secret, form, true); code != http.StatusBadRequest || out["error"] != "unauthorized_client" {
+		t.Errorf("client credentials by default: %d %v", code, out)
+	}
+	if f := fields(t, admin.do("POST", "/sso/clients", map[string]any{"name": "Robot bis", "kind": "service",
+		"scopes": []string{"sso.read"}, "client_credentials": true})); f["client_credentials"] != "not_allowed" {
+		t.Errorf("client_credentials on a service account: %v", f)
+	}
+	if p := admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"client_credentials": true}); p["client_credentials"] != true {
+		t.Fatalf("client_credentials = %v", p)
+	}
+	code, out := rawToken(t, br, id, secret, form, true)
+	if code != http.StatusOK || out["access_token"] == nil {
+		t.Fatalf("client credentials allowed: %d %v", code, out)
+	}
+	if code, out := rawToken(t, br, id, "mauvais-secret", form, true); code != http.StatusUnauthorized || out["error"] != "invalid_client" {
+		t.Errorf("wrong secret: %d %v", code, out)
+	}
+	bot := env.client()
+	bot.hdr = []string{"Authorization", "Bearer " + out["access_token"].(string)}
+	if r := bot.do("GET", "/sso/clients", nil); r.status != http.StatusUnauthorized {
+		t.Errorf("API with an application token: %d", r.status)
+	}
+	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"client_credentials": false})
+	if code, _ := rawToken(t, br, id, secret, form, true); code != http.StatusBadRequest {
+		t.Errorf("client credentials after turning it off: %d", code)
 	}
 }
 

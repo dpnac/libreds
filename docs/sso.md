@@ -107,6 +107,11 @@ Portées et informations transmises à l'application :
 de LibreDS l'indique (voir « Dépannage »). Les équipements prévus pour Microsoft Entra ID (certains
 pare-feu, par exemple) envoient souvent le secret dans le corps de la requête.
 
+**Autoriser les jetons sans utilisateur (client credentials)** (fiche d'une application web,
+désactivé par défaut) : l'application peut obtenir un jeton avec son seul identifiant et son secret.
+Ces mêmes équipements testent souvent leur configuration ainsi. Le jeton ne contient aucun
+utilisateur et n'ouvre pas l'API LibreDS (réservée aux comptes de service).
+
 **Aperçu du jeton** (fiche de l'application) : saisissez un identifiant ou une adresse e-mail et les
 portées, la console affiche les informations que l'application recevrait (jeton d'identité et
 `/userinfo`), et si l'utilisateur peut s'y connecter. Rien n'est émis ni journalisé comme connexion.
@@ -239,7 +244,8 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
   `journalctl -u libreds | grep 'SSO request refused'` donne la raison renvoyée par Hydra. Avec
   « … but method 'client_secret_post' was requested », choisissez *Corps de la requête* dans
   « Envoi du secret au point de jeton » ; avec `unauthorized_client`, l'application demande un flux
-  qu'elle n'a pas le droit d'utiliser.
+  qu'elle n'a pas le droit d'utiliser : avec « authorization grant 'client_credentials' », cochez
+  « Autoriser les jetons sans utilisateur » si l'équipement teste ainsi sa configuration.
 - **Connexion Kerberos refusée** (retour au formulaire) : sur le poste, `klist` doit montrer un ticket
   `HTTP/<nom du SSO>` après l'essai. Sans ticket : nom absent de la liste du navigateur (agent pas
   encore à jour, `chrome://policy`), ou nom du SSO en CNAME. Avec un ticket : comparez l'heure du

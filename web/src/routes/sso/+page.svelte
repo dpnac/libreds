@@ -99,6 +99,7 @@
 	let dGroupsClaim = $state<GroupsClaim>('requested');
 	let dScopes = $state<string[]>([]);
 	let dTokenAuth = $state<TokenAuth>('client_secret_basic');
+	let dClientCreds = $state(false);
 	let newRedirect = $state('');
 	let newPostLogout = $state('');
 	let dError = $state('');
@@ -114,6 +115,7 @@
 		dGroupsClaim = c.groups_claim ?? 'requested';
 		dScopes = [...c.scopes];
 		dTokenAuth = c.token_auth ?? 'client_secret_basic';
+		dClientCreds = c.client_credentials ?? false;
 		pUser = '';
 		pScopes = ['profile', 'email'];
 		preview = null;
@@ -169,6 +171,7 @@
 			body.backchannel_logout_uri = dBackchannel.trim();
 			body.allowed_groups = dGroups;
 			body.groups_claim = dGroupsClaim;
+			if (c.kind === 'web') body.client_credentials = dClientCreds;
 		}
 		try {
 			const u = await api<SSOClient>('PATCH', `/sso/clients/${c.id}`, body);
@@ -436,6 +439,17 @@
 							« SSO request refused » avec « client_secret_post was requested ».</span
 						></label
 					>
+				{/if}
+				{#if c.kind === 'web'}
+					<div class="stack" style="gap: 4px">
+						<label class="row small" style="flex-wrap: nowrap"
+							><input type="checkbox" bind:checked={dClientCreds} disabled={!write} /> Autoriser les jetons sans utilisateur (client credentials)</label
+						>
+						<span class="muted small"
+							>Pour les équipements qui vérifient leur identifiant et leur secret de cette façon (pare-feu prévus pour Microsoft
+							Entra ID, par exemple). Le jeton obtenu ne contient aucun utilisateur et ne donne pas accès à l’API LibreDS.</span
+						>
+					</div>
 				{/if}
 				{#if dError}<div class="alert error">{dError}</div>{/if}
 				{#if write}

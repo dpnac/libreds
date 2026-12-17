@@ -3505,6 +3505,13 @@ components:
         allowed_groups: { type: array, items: { type: string, format: uuid }, description: Empty means every user }
         groups_claim: { $ref: "#/components/schemas/SSOGroupsClaim" }
         token_auth: { $ref: "#/components/schemas/SSOTokenAuth" }
+        client_credentials:
+          type: boolean
+          description: |
+            Web applications: may also get a token without a user (client
+            credentials grant), for appliances that check their secret this
+            way. The token gives no access to the LibreDS API. Other kinds:
+            false (client_credentials not_allowed otherwise).
         scopes: { type: array, items: { type: string }, description: Service accounts, LibreDS permissions }
         enabled: { type: boolean }
         secret_hint: { type: string, description: Last characters of the secret }
@@ -3526,6 +3533,13 @@ components:
         allowed_groups: { type: array, items: { type: string, format: uuid } }
         groups_claim: { $ref: "#/components/schemas/SSOGroupsClaim" }
         token_auth: { $ref: "#/components/schemas/SSOTokenAuth" }
+        client_credentials:
+          type: boolean
+          description: |
+            Web applications: may also get a token without a user (client
+            credentials grant), for appliances that check their secret this
+            way. The token gives no access to the LibreDS API. Other kinds:
+            false (client_credentials not_allowed otherwise).
         scopes: { type: array, items: { type: string } }
         enabled: { type: boolean }
     SSOGroupsClaim:
