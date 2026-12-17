@@ -21,6 +21,7 @@ const usage = `usage:
   libreds-agent join --url URL --token JETON [--ca-sha256 EMPREINTE | --ca-file FICHIER] [--dns ADRESSE] [--no-dns] [--no-ntp]
   libreds-agent run        synchronise avec la console (service libreds-agent)
   libreds-agent status     état de l'inscription
+  libreds-agent ssh-principals COMPTE   principaux SSH acceptés pour un compte (lancé par sshd)
   libreds-agent version
 `
 
@@ -39,6 +40,12 @@ func main() {
 		err = run()
 	case "status":
 		err = status()
+	case "ssh-principals":
+		if len(os.Args) != 3 {
+			fmt.Fprint(os.Stderr, usage)
+			os.Exit(2)
+		}
+		err = sshPrincipals(os.Args[2])
 	case "help", "-h", "--help":
 		fmt.Print(usage)
 	default:

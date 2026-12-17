@@ -44,3 +44,6 @@ func runService() error {
 	runLoop(ctx, newAgent(consoleLog()))
 	return nil
 }
+
+// sshPrincipals answers sshd's AuthorizedPrincipalsCommand.
+func sshPrincipals(user string) error { return linuxagent.SSHPrincipals(os.Stdout, user) } //nolint:wrapcheck // explicit.

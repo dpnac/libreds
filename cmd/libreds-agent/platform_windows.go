@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -185,3 +186,6 @@ func (l *logFile) Close() error {
 }
 
 var _ io.WriteCloser = (*logFile)(nil)
+
+// sshPrincipals: Windows servers do not use the SSH authority.
+func sshPrincipals(string) error { return errors.New("ssh-principals : Linux uniquement") }

@@ -117,7 +117,13 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 			return fmt.Errorf("SSSD : %w", err)
 		}
 	}
-	return a.applySudo(ctx, p)
+	if err := a.applySudo(ctx, p); err != nil {
+		return err
+	}
+	if err := a.applySSH(ctx, p.SSH, false); err != nil {
+		return fmt.Errorf("SSH : %w", err)
+	}
+	return nil
 }
 
 // applyTrust installs the policy's root authorities in the system's trust

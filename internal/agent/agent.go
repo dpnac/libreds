@@ -358,11 +358,13 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 	if a.state.Joined {
 		req.LAPS = a.laps().Report(ctx)
 	}
+	req.SSHHost = a.sshHost()
 	var resp agentproto.SyncResponse
 	if err := a.call(ctx, "/agent/sync", true, req, &resp); err != nil {
 		return 0, err
 	}
 	a.laps().Ack(resp.LAPSAck)
+	a.installSSHHostCertificate(ctx, resp.SSHHostCertificate)
 	if !apply || !a.state.Joined {
 		return resp.Interval, nil
 	}
@@ -406,6 +408,12 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 			"connexion", strings.Join(resp.Policy.LoginGroups, ", "), "noms_courts", resp.Policy.ShortNames)
 	}
 	a.lastError, a.applied = "", resp.Policy.Revision
+	// The SSH authority was just enabled: the host certificate at once.
+	if req.SSHHost == nil && a.sshHost() != nil {
+		if _, err := a.sync(ctx, false); err != nil {
+			a.Log.Warn("certificat d'hôte SSH non demandé, nouvel essai à la prochaine synchronisation", "err", err)
+		}
+	}
 	return resp.Interval, nil
 }
 
