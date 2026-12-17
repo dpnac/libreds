@@ -21,7 +21,7 @@ func radiusError(err error) error {
 	case errors.Is(err, radius.ErrNotFound):
 		return errNotFound
 	case errors.Is(err, radius.ErrConflict):
-		return errorf(http.StatusConflict, "exists", "a client with this name or address already exists")
+		return errorf(http.StatusConflict, "radius_client_exists", "a client with this name or address already exists")
 	case errors.Is(err, radius.ErrInUse):
 		return errorf(http.StatusConflict, "radius_client_in_use", "a rule names this client")
 	}

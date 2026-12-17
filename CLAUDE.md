@@ -44,7 +44,7 @@ lues par SSSD (`sudo_provider = ad`).
 ## Packaging et distribution
 
 - Paquets : `libreds`, `libreds-hydra`, `libreds-dc` (métapaquet → `samba-ad-dc`, `chrony`,
-  `krb5-user`, `ldb-tools`, `rsync`), `libreds-agent` (.deb/.rpm/.msi), `libreds-archive-keyring`, `libreds-cli`.
+  `krb5-user`, `ldb-tools`, `rsync`, `winbind` ; suggère `freeradius`), `libreds-agent` (.deb/.rpm/.msi), `libreds-archive-keyring`, `libreds-cli`.
 - Cible : Debian 13 (trixie). Utilisateur système `libreds`, config `/etc/libreds/`,
   données `/var/lib/libreds/`, logs journald, unités `libreds*.service`.
 - Build : GoReleaser + nfpm (`.goreleaser.yaml`). Release sur tag `vX.Y.Z` ;
@@ -79,6 +79,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 2. **RADIUS / 802.1X** : FreeRADIUS piloté par LibreDS sur les contrôleurs ; clients RADIUS
    (bornes, commutateurs, VPN) avec secret partagé chiffré, accès par groupe, attribution de VLAN,
    PEAP-MSCHAPv2 contre l'AD puis EAP-TLS avec les certificats machines ; journal des authentifications.
+   Choix retenus (0.7.0) : PEAP-MSCHAPv2 et PAP / MS-CHAP d'abord (EAP-TLS ensuite), FreeRADIUS sur les
+   deux contrôleurs, certificat serveur signé par la CA interne (auto-signé sinon), MAB plus tard.
 3. **Autorité SSH** (0.6.0) : certificats SSH courts (utilisateurs après connexion SSO, depuis Mon espace ou
    `libreds-cli ssh login`, hôtes signés via l'agent) par une **autorité intégrée** (Go, `x/crypto/ssh`, clés
    Ed25519 scellées avec la clé maîtresse, pas step-ca) ; principaux = nom du compte, accès décidé par HBAC ;
@@ -256,6 +258,20 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `FileCertUntil`, `ssh autostart` par fichiers `platform_<os>.go`, refus sous sudo ; 0.6.2 : `libreds-cli-windows-amd64.exe` copié
   par `packaging/windows/copy-cli.sh` dans le paquet `libreds`, servi à Mon espace par `GET /account/ssh/cli/windows`). Test réel : `LIBREDS_TEST_SSHD=1` (+ `_USER` compte NSS hors
   `/etc/passwd`, `_LOCAL` compte local) lance `sshd` d'OpenSSH. Doc `docs/ssh.md`.
+- RADIUS (`internal/radius`, migration `0027`, tables `radius_settings`, `radius_clients`, `radius_rules`,
+  `radius_events`, `radius_controllers`) : clients IPv4 (adresse ou CIDR) à secret scellé (`Box.Seal`, données
+  associées `radius-client:<id>`, affiché une fois, `secret_hint`) ; politiques ordonnées (groupes validés contre
+  l'annuaire, développés en membres actifs, « Domain Users » = tous ; clients vides = tous ; VLAN). `radius.Sync`,
+  appelé par `POST /dc/policy`, renvoie `dcproto.Policy.RADIUS` seulement si le compagnon annonce la fonction
+  `radius` ; il enregistre `PolicyRequest.RADIUS` (état, événements, demande de certificat signée par
+  `selftls.Sign` au nom `radius.<domaine>` + FQDN, renouvelée à 30 jours). Compagnon (`internal/dcagent/radius.go`,
+  `radiusauth.go`, `ntlm.go`) : installe `freeradius`, `ntlm auth = mschapv2-and-ntlmv2-only` dans `smb.conf`,
+  écrit `mods|sites-available/libreds` (liens Debian `eap`, `default`, `inner-tunnel` retirés et notés dans
+  `State.RADIUSRemoved`), `freeradius -XC` puis retour arrière si erreur. FreeRADIUS appelle `libreds-dc
+  radius-helper` (socket `/run/libreds-dc/radius.sock`, 0660 `freerad`) ; mots de passe vérifiés par `ntlm_auth`
+  (PAP converti en réponse NTLM), première politique correspondante → attributs VLAN ; événements bufferisés
+  (1000) et acquittés. Test réel : `LIBREDS_TEST_FREERADIUS=1` + `LIBREDS_TEST_SAMBA_CONF` (radclient, eapol_test).
+  Doc `docs/radius.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

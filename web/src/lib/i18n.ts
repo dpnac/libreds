@@ -55,6 +55,8 @@ const errors: Record<string, string> = {
 	laps_not_set: 'L’agent n’a pas encore transmis de mot de passe pour cet ordinateur.',
 	sso_disabled: 'L’authentification unique (SSO) n’est pas activée.',
 	ssh_disabled: 'L’autorité de certification SSH n’est pas activée.',
+	radius_client_exists: 'Un client RADIUS porte déjà ce nom ou cette adresse.',
+	radius_client_in_use: 'Une politique RADIUS nomme ce client : retirez-le d’abord de la politique.',
 	ssh_login_refused: 'Ce compte ne peut pas recevoir de certificat SSH.',
 	ssh_code_unknown: 'Ce code est inconnu, expiré ou déjà utilisé : relancez « libreds-cli ssh login ».',
 	kerberos_disabled: 'La connexion Kerberos n’est pas activée.',
@@ -151,6 +153,16 @@ export const actionLabels: Record<string, string> = {
 	'ssh.user_cert': 'Certificat SSH délivré',
 	'ssh.host_cert': 'Certificat d’hôte SSH délivré',
 	'ssh.cli_denied': 'Demande de certificat SSH refusée',
+	'radius.settings_update': 'RADIUS activé ou désactivé',
+	'radius.client_create': 'Client RADIUS ajouté',
+	'radius.client_update': 'Client RADIUS modifié',
+	'radius.client_secret': 'Secret d’un client RADIUS renouvelé',
+	'radius.client_delete': 'Client RADIUS supprimé',
+	'radius.rule_create': 'Politique RADIUS créée',
+	'radius.rule_update': 'Politique RADIUS modifiée',
+	'radius.rule_delete': 'Politique RADIUS supprimée',
+	'radius.rules_order': 'Ordre des politiques RADIUS modifié',
+	'radius.server_cert': 'Certificat RADIUS d’un contrôleur signé',
 	'hbac_rule.create': 'Règle d’accès créée',
 	'hbac_rule.update': 'Règle d’accès modifiée',
 	'hbac_rule.delete': 'Règle d’accès supprimée',
@@ -309,3 +321,16 @@ export const clientKinds: { key: 'web' | 'spa' | 'service'; label: string; help:
 	{ key: 'service', label: 'Compte de service', help: 'Script, agent ou API : client credentials, portées = permissions LibreDS.' }
 ];
 export const clientKindLabel = (k: string) => clientKinds.find((x) => x.key === k)?.label ?? k;
+
+// RADIUS: why an authentication was refused, and how it was made.
+export const radiusReasons: Record<string, string> = {
+	bad_password: 'mot de passe incorrect',
+	account_disabled: 'compte désactivé',
+	account_locked: 'compte verrouillé',
+	password_expired: 'mot de passe expiré',
+	account_expired: 'compte expiré',
+	no_rule: 'aucune politique',
+	unknown_user: 'compte inconnu',
+	error: 'erreur'
+};
+export const radiusMethods: Record<string, string> = { peap: 'PEAP-MSCHAPv2', mschap: 'MS-CHAP', pap: 'PAP' };

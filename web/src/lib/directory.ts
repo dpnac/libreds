@@ -146,7 +146,12 @@ const fieldLabels: Record<string, string> = {
 	footer: 'Pied de page',
 	links: 'Liens',
 	logo: 'Logo',
-	background: 'Image de fond'
+	background: 'Image de fond',
+	secret: 'Secret partagé',
+	description: 'Description',
+	vlan: 'VLAN',
+	clients: 'Clients RADIUS',
+	ids: 'Ordre'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',
@@ -154,6 +159,8 @@ const fieldCodes: Record<string, string> = {
 	invalid: 'invalide',
 	taken: 'déjà utilisé',
 	not_found: 'introuvable',
+	unknown: 'introuvable dans l’annuaire',
+	ipv4_only: 'adresse ou réseau IPv4 attendu (FreeRADIUS n’écoute qu’en IPv4)',
 	empty: 'aucune ligne valide (format : prenom;nom;ou)',
 	too_many_rows: 'trop de lignes (500 au plus)',
 	cname_conflict: 'un alias (CNAME) ne peut pas coexister avec un autre enregistrement de même nom',

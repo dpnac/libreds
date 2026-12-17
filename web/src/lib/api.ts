@@ -641,3 +641,72 @@ export interface SSHDeviceRequest {
 	created_at: string;
 	expires_at: string;
 }
+
+/** State of FreeRADIUS on a domain controller. */
+export interface RadiusController {
+	controller_id: string;
+	hostname: string;
+	installed: boolean;
+	running: boolean;
+	version: string;
+	revision: string;
+	error?: string;
+	cert_not_after?: string;
+	cert_sha256: string;
+	self_signed: boolean;
+	reported_at: string;
+}
+
+/** RADIUS settings and what the RADIUS page shows on top. */
+export interface RadiusOverview {
+	enabled: boolean;
+	updated_at: string;
+	updated_by?: string;
+	controllers: RadiusController[];
+	server_name: string;
+	ca_sha256?: string;
+}
+
+/** A RADIUS client: access point, switch or VPN gateway. */
+export interface RadiusClient {
+	id: string;
+	name: string;
+	address: string;
+	description: string;
+	enabled: boolean;
+	secret_hint: string;
+	created_at: string;
+	created_by?: string;
+	updated_at: string;
+	last_seen_at?: string;
+}
+
+/** A RADIUS rule: groups allowed through some clients, with a VLAN. */
+export interface RadiusRule {
+	id: string;
+	name: string;
+	position: number;
+	groups: string[];
+	clients: string[];
+	vlan: string;
+	enabled: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+/** An authentication reported by a controller. */
+export interface RadiusEvent {
+	id: number;
+	at: string;
+	controller_id?: string;
+	controller: string;
+	client_id?: string;
+	client: string;
+	username: string;
+	mac: string;
+	method: string;
+	result: 'accept' | 'reject';
+	reason: string;
+	rule: string;
+	vlan: string;
+}

@@ -4497,7 +4497,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        address: { type: string, description: IP address or network (CIDR) }
+        address: { type: string, description: IPv4 address or network (CIDR); IPv6 is refused (ipv4_only) }
         description: { type: string }
         enabled: { type: boolean }
         secret_hint: { type: string, description: Last characters of the secret }
@@ -4509,7 +4509,7 @@ components:
       type: object
       properties:
         name: { type: string, maxLength: 64 }
-        address: { type: string }
+        address: { type: string, description: IPv4 address or network (CIDR) }
         description: { type: string, maxLength: 256 }
         enabled: { type: boolean }
         secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote or backslash" }

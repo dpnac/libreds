@@ -93,8 +93,8 @@ func TestRadiusAPI(t *testing.T) {
 			t.Errorf("create %v = %d %s", tc.body, r.status, r.raw)
 		}
 	}
-	admin.expectErr(409, "exists", "POST", "/radius/clients", map[string]any{"name": "borne accueil", "address": "192.0.2.11"})
-	admin.expectErr(409, "exists", "POST", "/radius/clients", map[string]any{"name": "Borne étage", "address": "192.0.2.10"})
+	admin.expectErr(409, "radius_client_exists", "POST", "/radius/clients", map[string]any{"name": "borne accueil", "address": "192.0.2.11"})
+	admin.expectErr(409, "radius_client_exists", "POST", "/radius/clients", map[string]any{"name": "Borne étage", "address": "192.0.2.10"})
 	list := admin.do("GET", "/radius/clients", nil)
 	if list.status != 200 || strings.Contains(list.raw, secret1) || strings.Contains(list.raw, "Secret-Partage-Fictif-01") || len(list.body["clients"].([]any)) != 2 {
 		t.Fatalf("list = %d %s", list.status, list.raw)
