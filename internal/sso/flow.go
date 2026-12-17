@@ -340,6 +340,11 @@ func (s *Service) allowed(ctx context.Context, clientID, userID string) (Client,
 	return c, ErrAppNotAllowed
 }
 
+// consentRemember is how long Hydra keeps an accepted consent (30 days,
+// like refresh tokens); signing out everywhere or a departure revoke it
+// sooner, and access is checked again at each sign-in anyway.
+const consentRemember = 30 * 24 * 3600
+
 // Consent answers an application's consent request: the user's claims
 // go in the tokens. Applications are declared by administrators, so the
 // user is never asked to consent.
@@ -374,8 +379,12 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 	if err != nil {
 		return "", app, err
 	}
+	// Remembered so that a silent sign-in (prompt=none) works: Hydra
+	// still sends every consent here (skip), so access and claims are
+	// checked again each time.
 	to, err := h.AcceptConsent(ctx, challenge, ConsentAccept{
 		GrantScope: scopes, GrantAudience: []string{},
+		Remember: true, RememberFor: consentRemember,
 		Session: ConsentSession{IDToken: claims},
 	})
 	if err != nil {

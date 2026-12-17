@@ -246,6 +246,12 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
   « Envoi du secret au point de jeton » ; avec `unauthorized_client`, l'application demande un flux
   qu'elle n'a pas le droit d'utiliser : avec « authorization grant 'client_credentials' », cochez
   « Autoriser les jetons sans utilisateur » si l'équipement teste ainsi sa configuration.
+- **`consent_required`** (« Prompt 'none' was requested ») avec LibreDS 0.4.10 ou plus ancien :
+  l'application demande une connexion silencieuse ; passez en 0.4.11, puis connectez-vous une fois
+  normalement.
+- **`invalid_state`** (« 'state' must be at least 8 characters ») : l'application envoie un paramètre
+  `state` trop court, refusé par Hydra (minimum non réglable). Certains équipements le font seulement
+  depuis leur bouton de test de configuration : essayez une vraie connexion.
 - **Connexion Kerberos refusée** (retour au formulaire) : sur le poste, `klist` doit montrer un ticket
   `HTTP/<nom du SSO>` après l'essai. Sans ticket : nom absent de la liste du navigateur (agent pas
   encore à jour, `chrome://policy`), ou nom du SSO en CNAME. Avec un ticket : comparez l'heure du

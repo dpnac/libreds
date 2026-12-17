@@ -288,6 +288,7 @@ type ConsentAccept struct {
 	GrantScope    []string       `json:"grant_scope"`
 	GrantAudience []string       `json:"grant_access_token_audience"`
 	Remember      bool           `json:"remember"`
+	RememberFor   int64          `json:"remember_for"`
 	Session       ConsentSession `json:"session"`
 }
 

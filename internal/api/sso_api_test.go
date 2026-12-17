@@ -478,6 +478,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	}
 	tok := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://wiki.example.test/cb"}})
 	testClientCredentials(t, env, admin, br, id, secret)
+	testSilentSignIn(t, br, id, secret)
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
@@ -648,6 +649,33 @@ func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
 	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_basic"})
 	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusUnauthorized {
 		t.Errorf("post on a basic client: %d %v", code, out)
+	}
+}
+
+// testSilentSignIn: an application already used asks again with
+// prompt=none (no page shown to the user), as some appliances do.
+func testSilentSignIn(t *testing.T, br *client, id, secret string) {
+	t.Helper()
+	q := url.Values{"client_id": {id}, "response_type": {"code"}, "scope": {"openid profile"}, "prompt": {"none"},
+		"redirect_uri": {"https://wiki.example.test/cb"}, "state": {"silencieux-0123"}, "nonce": {"nonce-silencieux"}}
+	loc := br.follow(ssoIssuer + "/oauth2/auth?" + q.Encode())
+	challenge := loc.Query().Get("login_challenge")
+	if loc.Path != sso.LoginPath || challenge == "" {
+		t.Fatalf("silent sign-in, login = %s", loc)
+	}
+	loc = br.follow(br.must(200, "POST", "/sign-in/login", map[string]string{"challenge": challenge})["redirect_to"].(string))
+	consent := loc.Query().Get("consent_challenge")
+	if loc.Path != sso.ConsentPath || consent == "" {
+		t.Fatalf("silent sign-in, consent = %s (error %q)", loc, loc.Query().Get("error"))
+	}
+	loc = br.follow(br.must(200, "POST", "/sign-in/consent", map[string]string{"challenge": consent})["redirect_to"].(string))
+	code := loc.Query().Get("code")
+	if loc.Host != "wiki.example.test" || code == "" || loc.Query().Get("state") != "silencieux-0123" {
+		t.Fatalf("silent sign-in, back to the application = %s", loc)
+	}
+	if tok := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"authorization_code"}, "code": {code},
+		"redirect_uri": {"https://wiki.example.test/cb"}}); tok["id_token"] == nil {
+		t.Errorf("silent sign-in tokens = %v", tok)
 	}
 }
 

@@ -210,7 +210,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Méthode d'envoi du secret par client (`sso_clients.token_auth`, migration `0021` : `client_secret_basic` |
   `client_secret_post`, pas pour les applications navigateur) ; jetons sans utilisateur pour une application web
   (`sso_clients.client_credentials`, migration `0022`, grant `client_credentials` dans Hydra ; `AuthenticateToken`
-  n'accepte que les comptes de service). Hydra tourne en `log.level: info` ; ses lignes
+  n'accepte que les comptes de service). Consentements mémorisés 30 jours (`consentRemember`) pour `prompt=none` ;
+  Hydra repasse par `Consent` (skip), qui revérifie l'accès. Hydra tourne en `log.level: info` ; ses lignes
   « access denied » sont relayées en avertissement « SSO request refused » (raison + chemin), le reste en debug.
   Connexion Kerberos (`internal/sso/kerberos.go`, migration `0020`, table `sso_kerberos` à une ligne) :
   compte d'ordinateur `LIBREDS-SSO$` (`samba.SetServiceAccount`, marqueur de description, jamais un compte
