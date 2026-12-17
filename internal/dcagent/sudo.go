@@ -130,7 +130,7 @@ func (a *Agent) syncPolicy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = a.applySudo(ctx, p)
+	err = errors.Join(a.applySudo(ctx, p), a.applyRADIUS(ctx, p.RADIUS, p.NetBIOS))
 	// A new root password is reported at once.
 	if a.laps().Rotate(ctx, p.LAPS) {
 		if _, rerr := a.fetchPolicy(ctx); rerr != nil {
@@ -140,10 +140,12 @@ func (a *Agent) syncPolicy(ctx context.Context) error {
 	return err
 }
 
-// fetchPolicy sends the LAPS report and returns the controllers' policy.
+// fetchPolicy sends the LAPS and RADIUS reports and returns the
+// controllers' policy.
 func (a *Agent) fetchPolicy(ctx context.Context) (dcproto.Policy, error) {
 	l := a.laps()
-	req := dcproto.PolicyRequest{Features: l.Features(), LAPS: l.Report(ctx)}
+	rep := a.radiusReport(ctx)
+	req := dcproto.PolicyRequest{Features: append(l.Features(), dcproto.FeatureRADIUS), LAPS: l.Report(ctx), RADIUS: rep}
 	var p dcproto.Policy
 	if _, err := a.call(ctx, "/dc/policy", true, req, &p); err != nil {
 		var ae *apiError
@@ -153,6 +155,7 @@ func (a *Agent) fetchPolicy(ctx context.Context) (dcproto.Policy, error) {
 		return p, err
 	}
 	l.Ack(p.LAPSAck)
+	a.ackRADIUSEvents(len(rep.Events))
 	return p, nil
 }
 

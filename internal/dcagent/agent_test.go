@@ -81,6 +81,9 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
  {"NC dn": "DC=entreprise,DC=lan", "DSA": "Default-First-Site-Name\\DC2", "last attempt message": "was successful", "consecutive failures": 0, "last success": "Sat Dec  6 05:46:40 2025 UTC", "is deleted": false},
  {"NC dn": "CN=Configuration,DC=entreprise,DC=lan", "DSA": "Default-First-Site-Name\\DC2", "last attempt message": "WERR_BADFILE", "consecutive failures": 3, "last success": "NTTIME(0)", "is deleted": false}
 ]}`, nil
+	case strings.HasPrefix(line, "apt-get install -y -q freeradius"):
+		must(f.t, os.WriteFile(filepath.Join(f.paths.FreeRADIUS, "radiusd.conf"), nil, 0o640))
+		return "Setting up freeradius", nil
 	case strings.HasPrefix(line, "rsync "):
 		return ">f+++++++++ entreprise.lan/Policies/gpt.ini\n", nil
 	}
@@ -116,6 +119,7 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 		Krb5Conf: filepath.Join(root, "etc/krb5.conf"), ResolvConf: filepath.Join(root, "etc/resolv.conf"),
 		Hosts: filepath.Join(root, "etc/hosts"), ChronyConfD: filepath.Join(root, "etc/chrony/conf.d"),
 		NTPSignd: filepath.Join(root, "var/lib/samba/ntp_signd"), SystemdDir: filepath.Join(root, "etc/systemd/system"),
+		FreeRADIUS: filepath.Join(root, "etc/freeradius/3.0"), RADIUSSocket: filepath.Join(root, "run/libreds-dc/radius.sock"),
 	}
 	must(t, os.MkdirAll(filepath.Join(root, "etc/samba"), 0o755))
 	must(t, os.WriteFile(p.Hosts, []byte("127.0.0.1\tlocalhost\n127.0.1.1\t"+hostname+".entreprise.lan "+hostname+"\n"), 0o644))
@@ -129,7 +133,7 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 		caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ldaps.Certificate().Raw})}
 	a := &Agent{
 		Paths: p, Version: "test", Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port,
+		runner: f, hostname: func() (string, error) { return hostname, nil }, ldapsPort: port, radiusPorts: [2]int{1812, 1813},
 		addresses: func() []string { return []string{"203.0.113.7", "127.0.0.1", "2001:db8::7"} },
 		prefixes: func() []netip.Prefix {
 			return []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("203.0.113.7/24")}

@@ -40,6 +40,10 @@ type Paths struct {
 	// ConsoleTLSDir receives the public certificates of the LibreDS console
 	// on this host (used only if the console's data directory exists).
 	ConsoleTLSDir string // /var/lib/libreds/tls/public
+	// FreeRADIUS' configuration, and the socket its helper reaches the
+	// companion through.
+	FreeRADIUS   string // /etc/freeradius/3.0
+	RADIUSSocket string // /run/libreds-dc/radius.sock
 }
 
 // DefaultPaths are the Debian locations.
@@ -67,6 +71,9 @@ func DefaultPaths() Paths {
 		CloudCfgD:   "/etc/cloud/cloud.cfg.d",
 
 		ConsoleTLSDir: "/var/lib/libreds/tls/public",
+
+		FreeRADIUS:   "/etc/freeradius/3.0",
+		RADIUSSocket: "/run/libreds-dc/radius.sock",
 	}
 }
 

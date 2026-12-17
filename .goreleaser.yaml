@@ -177,18 +177,22 @@ nfpms:
     vendor: DPNAC
     maintainer: DPNAC <release@dpnac.fr>
     homepage: https://libreds.dpnac.fr
-    description: "LibreDS domain controller companion (Samba AD DC: provision, join, SYSVOL, health)"
+    description: "LibreDS domain controller companion (Samba AD DC: provision, join, SYSVOL, health, RADIUS)"
     license: AGPL-3.0-or-later
     section: admin
     formats: [deb]
     dependencies:
       - samba-ad-dc
+      - winbind
       - chrony
       - krb5-user
       - ldb-tools
       - rsync
       - iproute2
       - sudo
+    # Installed by the companion when RADIUS is turned on in the console.
+    suggests:
+      - freeradius
     contents:
       - src: packaging/libreds-dc.service
         dst: /lib/systemd/system/libreds-dc.service

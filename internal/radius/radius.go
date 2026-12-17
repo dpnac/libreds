@@ -941,19 +941,9 @@ func (s *Service) certificate(ctx context.Context, c Controller, domain string, 
 		After: map[string]any{"names": names, "not_after": signed.NotAfter}})
 }
 
-// ServerNames are the names of a controller's RADIUS certificate: the
-// common name the computers check (radius.<domain>), then the host's.
+// ServerNames are the names of a controller's RADIUS certificate.
 func ServerNames(hostname, domain string) []string {
-	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
-	names := []string{"radius." + domain}
-	h := strings.ToLower(hostname)
-	if h != "" && !strings.Contains(h, ".") && domain != "" {
-		h += "." + domain
-	}
-	if h != "" && !slices.Contains(names, h) {
-		names = append(names, h)
-	}
-	return names
+	return dcproto.RADIUSServerNames(hostname, domain)
 }
 
 func parsePublicKey(s string) (any, error) {
@@ -1116,17 +1106,27 @@ func checkDescription(fe FieldErrors, s string) {
 	}
 }
 
-// checkAddress returns the canonical form of an IP address or network.
+// checkAddress returns the canonical form of an IPv4 address or network.
 func checkAddress(fe FieldErrors, s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		fe["address"] = "required"
 		return s
 	}
-	if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
-		return a.Unmap().String()
+	// FreeRADIUS listens on IPv4 only (a host without IPv6 would not
+	// start it otherwise).
+	if a, err := netip.ParseAddr(s); err == nil {
+		if a = a.Unmap(); !a.Is4() {
+			fe["address"] = "ipv4_only"
+			return s
+		}
+		return a.String()
 	}
 	p, err := netip.ParsePrefix(s)
+	if err == nil && !p.Addr().Is4() {
+		fe["address"] = "ipv4_only"
+		return s
+	}
 	if err != nil || p.Bits() == 0 {
 		fe["address"] = "invalid"
 		return s

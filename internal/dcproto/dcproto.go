@@ -10,6 +10,7 @@ package dcproto
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/dpnac/libreds/internal/agentproto"
@@ -266,6 +267,21 @@ type RADIUS struct {
 	CA          string `json:"ca,omitempty"`
 }
 
+// RADIUSServerNames are the names of a controller's RADIUS certificate:
+// the name the computers check (radius.<domain>), then the host's.
+func RADIUSServerNames(hostname, domain string) []string {
+	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+	names := []string{"radius." + domain}
+	h := strings.ToLower(strings.TrimSuffix(hostname, "."))
+	if h != "" && !strings.Contains(h, ".") && domain != "" {
+		h += "." + domain
+	}
+	if h != "" && h != names[0] {
+		names = append(names, h)
+	}
+	return names
+}
+
 // RADIUSClient is a network device allowed to query the controllers.
 type RADIUSClient struct {
 	ID      string `json:"id"`
@@ -311,7 +327,7 @@ type RADIUSEvent struct {
 	Client string    `json:"client"` // client ID
 	User   string    `json:"user"`
 	MAC    string    `json:"mac,omitempty"`
-	Method string    `json:"method"` // peap, pap
+	Method string    `json:"method"` // peap, pap, mschap
 	Result string    `json:"result"` // accept, reject
 	Reason string    `json:"reason,omitempty"`
 	Rule   string    `json:"rule,omitempty"`
@@ -327,6 +343,7 @@ const (
 	ReasonDisabled = "account_disabled"
 	ReasonLocked   = "account_locked"
 	ReasonExpired  = "password_expired"
+	ReasonAccount  = "account_expired"
 	ReasonNoRule   = "no_rule"
 	ReasonUnknown  = "unknown_user"
 	ReasonError    = "error"

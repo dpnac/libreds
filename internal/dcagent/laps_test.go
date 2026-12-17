@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,7 +65,7 @@ func TestLAPSRoot(t *testing.T) {
 
 	// Nothing asked: the feature is announced, nothing reported.
 	must(t, a.syncPolicy(ctx))
-	if len(reqs) != 1 || len(reqs[0].Features) != 1 || reqs[0].Features[0] != agentproto.FeatureLAPS || reqs[0].LAPS != nil {
+	if len(reqs) != 1 || !slices.Equal(reqs[0].Features, []string{agentproto.FeatureLAPS, dcproto.FeatureRADIUS}) || reqs[0].LAPS != nil {
 		t.Fatalf("requests = %+v", reqs)
 	}
 

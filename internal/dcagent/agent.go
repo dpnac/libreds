@@ -36,6 +36,10 @@ type State struct {
 	// LAPSDone the last change asked (its nonce).
 	LAPSPending *lapsclient.Pending `json:"laps_pending,omitempty"`
 	LAPSDone    string              `json:"laps_done,omitempty"`
+	// RADIUSRemoved are the links of Debian's FreeRADIUS configuration the
+	// companion removed (path in its directory → target), put back when
+	// RADIUS is turned off.
+	RADIUSRemoved map[string]string `json:"radius_removed,omitempty"`
 }
 
 // SysvolConfig drives the periodic SYSVOL pull on a replica.
@@ -75,11 +79,21 @@ type Agent struct {
 	// the console's requests (see laps).
 	setRootPassword lapsclient.Setter
 	lapsClient      *lapsclient.Client
+
+	// RADIUS (radius.go): state, ports of the virtual server, helper
+	// binary; tests replace restarting and stopping FreeRADIUS and
+	// ntlm_auth.
+	radius        radiusRuntime
+	radiusPorts   [2]int
+	radiusHelper  string
+	radiusRestart func(ctx context.Context) error
+	radiusStop    func(ctx context.Context) error
+	ntlmAuth      func(ctx context.Context, input string) (string, error)
 }
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now, setRootPassword: chpasswdRoot}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now, setRootPassword: chpasswdRoot, radiusPorts: [2]int{1812, 1813}}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }
@@ -307,6 +321,11 @@ func (a *Agent) facts(ctx context.Context) dcproto.Facts {
 // Run polls for jobs and reports health until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
 	a.Log.Info("libreds-dc started", "version", a.Version, "url", a.state.URL, "role", a.state.Role)
+	go func() {
+		if err := a.ServeRADIUS(ctx); err != nil {
+			a.Log.Error("RADIUS helper socket unavailable", "err", err)
+		}
+	}()
 	poll := time.NewTicker(5 * time.Second)
 	defer poll.Stop()
 	nextHealth := time.Now()

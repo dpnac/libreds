@@ -15,11 +15,11 @@ func TestCheckAddress(t *testing.T) {
 		{"::ffff:192.0.2.10", "192.0.2.10", ""},
 		{"198.51.100.7/24", "198.51.100.0/24", ""},
 		{"203.0.113.5/32", "203.0.113.5", ""},
-		{"2001:db8::1/64", "2001:db8::/64", ""},
+		{"2001:db8::1", "", "ipv4_only"},
+		{"2001:db8::1/64", "", "ipv4_only"},
 		{"", "", "required"},
 		{"0.0.0.0/0", "", "invalid"},
-		{"::/0", "", "invalid"},
-		{"fe80::1%eth0", "", "invalid"},
+		{"fe80::1%eth0", "", "ipv4_only"},
 		{"borne.entreprise.lan", "", "invalid"},
 	} {
 		fe := FieldErrors{}

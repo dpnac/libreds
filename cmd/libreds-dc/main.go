@@ -29,6 +29,9 @@ const usage = `usage: libreds-dc <command>
             enroll this controller (token from the console, valid 24 h)
   run       pull and run jobs, report health (systemd: libreds-dc.service)
   health    print this controller's health as JSON
+  radius-helper ...
+            run by FreeRADIUS: asks the companion to check a password or
+            authorize a user (RADIUS / 802.1X)
   version   print the version
 `
 
@@ -36,6 +39,11 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if os.Args[1] == "radius-helper" {
+		// FreeRADIUS (user freerad) runs it for every request: no logs,
+		// no state, the answer on standard output.
+		os.Exit(dcagent.RADIUSHelper(os.Args[2:], os.Getenv, os.Stdout))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
