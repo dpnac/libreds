@@ -187,6 +187,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   version, toutes les 6 h, `updates.check` dans la config), renvoyées dans `GET /system` (`update`) ;
   tâches en échec acquittées (`tasks.acknowledged_at`, migration `0019`, `POST /tasks/acknowledge`,
   permission `tasks.write`), non comptées dans `tasks.Stats`.
+  Versions des contrôleurs : `Facts.Console` (paquet `libreds` de l'hôte, `dpkg-query`) et `Companion`, comparées
+  à la console par `updates.Compare` (`version_state` de `GET /controllers` : `current` | `outdated` | `ahead`).
+  Compagnon : une console injoignable (`*url.Error`) n'est signalée qu'après `policyGrace` (3 min).
 - Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
 - SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
   l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur

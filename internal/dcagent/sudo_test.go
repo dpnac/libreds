@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
 )
@@ -140,5 +141,46 @@ func TestSyncPolicy(t *testing.T) {
 	a.Paths.SudoersD = filepath.Join(t.TempDir(), "missing")
 	if err := a.syncPolicy(ctx); err == nil || !strings.Contains(err.Error(), "sudo non installé") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPolicyConsoleUnreachable(t *testing.T) {
+	a, _ := testAgent(t, "dc1", "ENTREPRISE.LAN")
+	ctx := context.Background()
+	clock := time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return clock }
+	// A console restarting during an upgrade: nothing listens.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	srv.Close()
+	a.state = State{URL: srv.URL, Secret: "s3"}
+	a.client = &http.Client{}
+
+	err := a.syncPolicy(ctx)
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if a.notePolicy(err) || a.policyError() != "" {
+		t.Fatalf("reported at once: %q", a.policyError())
+	}
+	clock = clock.Add(2 * time.Minute)
+	if a.notePolicy(a.syncPolicy(ctx)); a.policyError() != "" {
+		t.Fatalf("reported within the grace: %q", a.policyError())
+	}
+	clock = clock.Add(time.Minute)
+	if a.notePolicy(a.syncPolicy(ctx)); !strings.Contains(a.policyError(), "/dc/policy") {
+		t.Fatalf("not reported after the grace: %q", a.policyError())
+	}
+	// Back: the error goes and the caller reports the health now.
+	if !a.notePolicy(nil) || a.policyError() != "" {
+		t.Fatalf("not cleared: %q", a.policyError())
+	}
+	// Down again: a new grace starts.
+	clock = clock.Add(time.Minute)
+	if a.notePolicy(a.syncPolicy(ctx)); a.policyError() != "" {
+		t.Fatalf("grace not restarted: %q", a.policyError())
+	}
+	// Other errors are reported at once.
+	if a.notePolicy(errors.New("sudo : visudo refused")); a.policyError() == "" {
+		t.Fatal("other error not reported")
 	}
 }

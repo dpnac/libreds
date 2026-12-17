@@ -3875,6 +3875,12 @@ components:
         auto_install:
           type: boolean
           description: Provision or join as soon as the companion enrolls (controllers declared by a setup wizard).
+        version_state:
+          type: string
+          enum: [current, outdated, ahead]
+          description: >
+            Packages of the host (companion, console) against this console's
+            version: the worst of them; absent when unknown.
         jobs:
           type: array
           description: The 10 most recent jobs, newest first.
@@ -3899,6 +3905,7 @@ components:
         samba_version: { type: string }
         addresses: { type: array, items: { type: string } }
         companion_version: { type: string }
+        console_version: { type: string, description: Version of the libreds package installed on the host, if any. }
         provisioned: { type: string, description: Realm of an existing Samba AD configuration. }
     ControllerHealth:
       type: object

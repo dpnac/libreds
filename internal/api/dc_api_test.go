@@ -78,7 +78,8 @@ func TestControllersAPI(t *testing.T) {
 	if r := comp.do("POST", path, map[string]any{"ok": false, "error": "échec de samba-tool", "output": "journal"}, bearer...); r.status != 204 {
 		t.Fatalf("result = %d %v", r.status, r.body)
 	}
-	if r := comp.do("POST", "/dc/heartbeat", map[string]any{"samba_running": false, "errors": []string{"samba arrêté"}}, bearer...); r.status != 204 {
+	if r := comp.do("POST", "/dc/heartbeat", map[string]any{"samba_running": false, "errors": []string{"samba arrêté"},
+		"facts": map[string]any{"companion_version": "0.4.7", "console_version": "0.4.7"}}, bearer...); r.status != 204 {
 		t.Fatalf("heartbeat = %d %v", r.status, r.body)
 	}
 	// Controllers' policy: the sudo rules for all servers (the default one).
@@ -98,6 +99,13 @@ func TestControllersAPI(t *testing.T) {
 	}
 	if c["health"].(map[string]any)["errors"].([]any)[0] != "samba arrêté" {
 		t.Fatalf("health = %v", c["health"])
+	}
+	if f := c["facts"].(map[string]any); f["console_version"] != "0.4.7" || f["companion_version"] != "0.4.7" {
+		t.Fatalf("facts = %v", f)
+	}
+	// A development console ("test") cannot compare versions.
+	if _, ok := c["version_state"]; ok {
+		t.Fatalf("version state = %v", c["version_state"])
 	}
 	admin.expectErr(409, "directory_not_ready", "POST", "/directory/admin-password", nil)
 	admin.expectErr(409, "directory_not_ready", "POST", "/directory/admin-password/rotate", nil)
@@ -245,5 +253,25 @@ func TestLocalAutoInstall(t *testing.T) {
 	ctl := c.must(200, "GET", "/controllers", nil)["controllers"].([]any)[0].(map[string]any)
 	if ctl["status"] != "installing" || ctl["auto_install"] != true {
 		t.Fatalf("controller = %v", ctl)
+	}
+}
+
+func TestControllerVersionState(t *testing.T) {
+	for _, tc := range []struct {
+		console, companion, host, want string
+	}{
+		{"0.4.8", "0.4.8", "0.4.8", "current"},
+		{"0.4.8", "0.4.8", "", "current"},
+		{"0.4.8", "0.4.7", "0.4.7", "outdated"},
+		{"0.4.8", "0.4.8", "0.4.7", "outdated"},
+		{"0.4.8", "0.4.9", "0.4.7", "outdated"},
+		{"0.4.8", "0.4.9", "0.4.9", "ahead"},
+		{"0.4.8-rc1", "0.4.8~rc1", "0.4.8~rc1", "current"},
+		{"0.4.8", "", "", ""},
+		{"test", "0.4.8", "0.4.8", ""},
+	} {
+		if got := versionState(tc.console, dcproto.Facts{Companion: tc.companion, Console: tc.host}); got != tc.want {
+			t.Errorf("versionState(%q, %q, %q) = %q, want %q", tc.console, tc.companion, tc.host, got, tc.want)
+		}
 	}
 }

@@ -174,13 +174,15 @@ type version struct {
 	pre  string // "" for a release
 }
 
-// parse reads MAJOR.MINOR.PATCH[-pre] (an optional leading v, a Debian
-// revision after "~" or "+" is ignored).
+// parse reads MAJOR.MINOR.PATCH[-pre] (an optional leading v). Debian
+// packages write the pre-release after "~" (0.4.8~rc1); build metadata
+// after "+" is ignored.
 func parse(s string) (version, bool) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
-	if i := strings.IndexAny(s, "+~"); i >= 0 {
+	if i := strings.IndexByte(s, '+'); i >= 0 {
 		s = s[:i]
 	}
+	s = strings.Replace(s, "~", "-", 1)
 	var v version
 	core, pre, _ := strings.Cut(s, "-")
 	v.pre = pre
@@ -237,3 +239,22 @@ func comparePre(a, b string) int {
 }
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
+
+// Compare situates version v against the reference ref: "current",
+// "outdated" (older) or "ahead" (newer); "" when either is unknown or
+// unparsable (a development build).
+func Compare(ref, v string) string {
+	if _, ok := parse(ref); !ok {
+		return ""
+	}
+	if _, ok := parse(v); !ok {
+		return ""
+	}
+	switch {
+	case Newer(ref, v):
+		return "outdated"
+	case Newer(v, ref):
+		return "ahead"
+	}
+	return "current"
+}

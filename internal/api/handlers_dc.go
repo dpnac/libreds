@@ -14,6 +14,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/updates"
 )
 
 // dcError maps controller errors to API errors.
@@ -60,8 +61,25 @@ func (s *Server) listControllers(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	for i := range cs {
+		cs[i].VersionState = versionState(s.version, cs[i].Facts)
+	}
 	writeJSON(w, http.StatusOK, controllersResponse{Controllers: cs, AdminPasswordAvailable: avail, ConsoleCASHA256: s.caSHA256})
 	return nil
+}
+
+// versionState situates the packages a controller reports against the
+// console version: the worst of them (outdated, then ahead), empty when
+// none can be compared.
+func versionState(console string, f dcproto.Facts) string {
+	rank := map[string]int{"": 0, "current": 1, "ahead": 2, "outdated": 3}
+	state := ""
+	for _, v := range []string{f.Companion, f.Console} {
+		if st := updates.Compare(console, v); rank[st] > rank[state] {
+			state = st
+		}
+	}
+	return state
 }
 
 func (s *Server) controllerEnrollment(w http.ResponseWriter, r *http.Request) error {

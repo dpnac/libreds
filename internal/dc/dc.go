@@ -105,6 +105,11 @@ type Controller struct {
 	// console on the controller's host (see endpoints).
 	TLSGeneration int64 `json:"tls_generation"`
 
+	// VersionState situates the packages of the host (companion, console)
+	// against the console answering: current, outdated or ahead; set by
+	// the API, empty when unknown.
+	VersionState string `json:"version_state,omitempty"`
+
 	caCert     string
 	sambaBound bool // Samba limited to Address (bind_address job done)
 }

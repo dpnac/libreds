@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/dpnac/libreds/internal/dcproto"
@@ -74,15 +76,36 @@ func Sudoers(p dcproto.Policy) (string, error) {
 	return b.String(), nil
 }
 
+// policyGrace is how long the console may stay unreachable (restarting
+// during an upgrade) before the policy error is reported.
+const policyGrace = 3 * time.Minute
+
 // notePolicy logs a policy error once (not every minute) and keeps it
-// for the health report.
-func (a *Agent) notePolicy(err error) {
+// for the health report. It reports whether an error reported before is
+// gone.
+func (a *Agent) notePolicy(err error) bool {
+	now := time.Now()
+	if a.now != nil {
+		now = a.now()
+	}
 	msg := ""
+	var ue *url.Error
 	switch {
-	case errors.Is(err, errNoPolicy):
-		// An older console: nothing to apply, nothing to report.
-	case err != nil:
+	case err == nil, errors.Is(err, errNoPolicy):
+		// Applied, or an older console: nothing to report.
+	case errors.As(err, &ue):
+		// The console does not answer: report it once it lasts.
+		if a.policyDown.IsZero() {
+			a.policyDown = now
+		}
+		if now.Sub(a.policyDown) >= policyGrace {
+			msg = err.Error()
+		}
+	default:
 		msg = err.Error()
+	}
+	if ue == nil {
+		a.policyDown = time.Time{}
 	}
 	a.mu.Lock()
 	prev := a.policyErr
@@ -91,6 +114,7 @@ func (a *Agent) notePolicy(err error) {
 	if msg != "" && msg != prev {
 		a.Log.Warn("policy not applied", "err", msg)
 	}
+	return prev != "" && msg == ""
 }
 
 func (a *Agent) policyError() string {

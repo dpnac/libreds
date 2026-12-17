@@ -162,10 +162,12 @@ export interface Controller {
 	enrolled_at?: string;
 	last_seen_at?: string;
 	enroll_expires_at?: string;
-	facts: { os?: string; kernel?: string; arch?: string; samba_version?: string; addresses?: string[]; companion_version?: string; provisioned?: string };
+	facts: { os?: string; kernel?: string; arch?: string; samba_version?: string; addresses?: string[]; companion_version?: string; console_version?: string; provisioned?: string };
 	health: ControllerHealth;
 	has_ca_cert: boolean;
 	seen_address?: string;
+	/** Packages of the host against the console version; absent when unknown. */
+	version_state?: 'current' | 'outdated' | 'ahead';
 	jobs: ControllerJob[];
 }
 

@@ -24,12 +24,33 @@ func TestNewer(t *testing.T) {
 		{"0.5.0-rc1", "0.5.0-beta2", true},
 		{"0.4.7", "0.5.0-rc1", false},
 		{"v0.4.7", "0.4.6", true},
-		{"0.4.7~1", "0.4.6", true},
+		{"0.5.0~rc1", "0.5.0-rc1", false},
+		{"0.5.0~rc2", "0.5.0-rc1", true},
+		{"0.5.0", "0.5.0~rc9", true},
+		{"0.5.0~rc9", "0.4.9", true},
+		{"0.4.7+b1", "0.4.6", true},
 		{"dev", "0.4.6", false},
 		{"0.4.7", "dev", false},
 	} {
 		if got := Newer(tc.a, tc.b); got != tc.want {
 			t.Errorf("Newer(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestCompare(t *testing.T) {
+	for _, tc := range []struct{ ref, v, want string }{
+		{"0.4.8", "0.4.8", "current"},
+		{"0.4.8-rc1", "0.4.8~rc1", "current"},
+		{"0.4.8", "0.4.7", "outdated"},
+		{"0.4.8", "0.4.8~rc1", "outdated"},
+		{"0.4.7", "0.4.8", "ahead"},
+		{"dev", "0.4.8", ""},
+		{"0.4.8", "", ""},
+		{"0.4.8", "test", ""},
+	} {
+		if got := Compare(tc.ref, tc.v); got != tc.want {
+			t.Errorf("Compare(%q, %q) = %q, want %q", tc.ref, tc.v, got, tc.want)
 		}
 	}
 }

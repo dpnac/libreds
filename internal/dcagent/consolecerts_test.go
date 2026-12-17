@@ -131,3 +131,11 @@ func TestConsoleIssuedCert(t *testing.T) {
 		t.Error("installed key replaced")
 	}
 }
+
+func TestFactsConsoleVersion(t *testing.T) {
+	a, f := testAgent(t, "dc2", "ENTREPRISE.LAN")
+	f.out["dpkg-query -W -f=${Version} libreds"] = "0.4.8\n"
+	if got := a.facts(context.Background()).Console; got != "0.4.8" {
+		t.Fatalf("console version = %q", got)
+	}
+}

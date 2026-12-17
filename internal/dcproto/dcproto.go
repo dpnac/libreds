@@ -87,6 +87,9 @@ type Facts struct {
 	SambaVersion string   `json:"samba_version"`
 	Addresses    []string `json:"addresses"`
 	Companion    string   `json:"companion_version"`
+	// Console is the version of the libreds package installed on the
+	// host (its console), if any.
+	Console string `json:"console_version,omitempty"`
 	// BindRevision is the version of the bind job this companion runs
 	// (BindRevision of its dcproto).
 	BindRevision int `json:"bind_revision,omitempty"`

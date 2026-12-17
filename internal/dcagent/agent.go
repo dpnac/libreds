@@ -61,11 +61,15 @@ type Agent struct {
 	// policyErr is the last error applying the console's policy, reported
 	// with the health.
 	policyErr string
+	// policyDown is when the console stopped answering the policy
+	// requests (zero while it answers).
+	policyDown time.Time
+	now        func() time.Time
 }
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }
@@ -278,6 +282,9 @@ func (a *Agent) facts(ctx context.Context) dcproto.Facts {
 	if out, err := a.runner.Run(ctx, nil, "uname", "-r"); err == nil {
 		f.Kernel = strings.TrimSpace(out)
 	}
+	if out, err := a.runner.Run(ctx, nil, "dpkg-query", "-W", "-f=${Version}", "libreds"); err == nil {
+		f.Console = strings.TrimSpace(out)
+	}
 	if out, err := a.runner.Run(ctx, nil, "samba", "--version"); err == nil {
 		f.SambaVersion = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "Version "))
 	}
@@ -316,7 +323,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = 0
 		}
 		if time.Now().After(nextPolicy) {
-			a.notePolicy(a.syncPolicy(ctx))
+			if a.notePolicy(a.syncPolicy(ctx)) {
+				// The reported error is gone: say so now, not in two minutes.
+				nextHealth = time.Now()
+			}
 			nextPolicy = time.Now().Add(time.Minute)
 		}
 		if time.Now().After(nextHealth) {

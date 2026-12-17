@@ -32,6 +32,9 @@
 		return { label: 'Opérationnel', cls: 'ok' };
 	});
 
+	// Controllers whose packages are older than this console.
+	const outdated = $derived((controllers ?? []).filter((c) => c.version_state === 'outdated').length);
+
 	// Building blocks LibreDS drives; connectors arrive with later phases.
 	const modules = [
 		{ name: 'Ory Hydra', detail: 'OIDC / OAuth 2.0', phase: 3 },
@@ -52,10 +55,12 @@
 
 {#if sys}
 	<div class="grid-kpi">
-		<a class="card kpi" href="/monitoring"
+		<a class="card kpi" href={outdated && !sys.update?.available ? '/controllers' : '/monitoring'}
 			><span class="muted small">Version</span><b>{sys.version}</b>{#if sys.update?.available}<span class="small upd"
 					>Version {sys.update.latest} disponible</span
-				>{:else if sys.update?.latest}<span class="muted small">à jour</span>{/if}</a
+				>{:else if sys.update?.latest}<span class="muted small">à jour</span>{/if}{#if outdated}<span class="small upd"
+					>{outdated} contrôleur(s) en retard</span
+				>{/if}</a
 		>
 		<a class="card kpi" href="/monitoring"
 			><span class="muted small">Base de données</span><b>PostgreSQL {sys.database.server_version.split(' ')[0]}</b>{#if sys.database.pending_migrations.length}<span

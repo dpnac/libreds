@@ -71,7 +71,10 @@
 		};
 		tick();
 		api<SystemInfo>('GET', '/system')
-			.then((r) => (channel = /-|dev/.test(r.version) ? 'test' : 'stable'))
+			.then((r) => {
+				channel = /-|dev/.test(r.version) ? 'test' : 'stable';
+				consoleVersion = r.version;
+			})
 			.catch(() => {});
 		return () => {
 			stopped = true;
@@ -207,6 +210,7 @@
 	// Release candidates are published in the test channel only: the
 	// companion must come from the same channel as this server.
 	let channel = $state('stable');
+	let consoleVersion = $state('');
 	const aptCommands = $derived(`sudo install -d -m 0755 /etc/apt/keyrings
 curl -fsSL https://libreds.dpnac.fr/key.asc | sudo tee /etc/apt/keyrings/libreds.asc > /dev/null
 sudo tee /etc/apt/sources.list.d/libreds.sources > /dev/null <<'EOF'
@@ -311,7 +315,18 @@ sudo apt update && sudo apt install libreds-dc`);
 				<dl class="kv small">
 					<dt>Système</dt><dd>{c.facts.os || '—'}{c.facts.arch ? ` (${c.facts.arch})` : ''}</dd>
 					<dt>Samba</dt><dd>{c.health.samba_version || c.facts.samba_version || '—'}{#if c.status === 'active'}{' · '}{c.health.samba_running ? 'service actif' : 'service arrêté'}{/if}</dd>
-					<dt>Compagnon</dt><dd>libreds-dc {c.facts.companion_version || '?'} · vu {relative(c.last_seen_at)}</dd>
+					<dt>Version</dt>
+					<dd>
+						<div class="row" style="gap: 8px; flex-wrap: wrap">
+							<span>libreds-dc {c.facts.companion_version || '?'}{#if c.facts.console_version}{' · '}libreds {c.facts.console_version}{/if}</span>
+							{#if c.version_state === 'current'}<span class="chip ok">À jour</span>
+							{:else if c.version_state === 'outdated'}<span class="chip warn">En retard sur la console {consoleVersion}</span>
+							{:else if c.version_state === 'ahead'}<span class="chip warn">Plus récent que la console {consoleVersion}</span>{/if}
+						</div>
+						{#if c.version_state === 'outdated'}<div class="muted">À lancer sur {c.hostname} : <span class="mono">sudo apt update && sudo apt upgrade</span></div>
+						{:else if c.version_state === 'ahead'}<div class="muted">Mettez à jour le contrôleur principal (et sa console) : <span class="mono">sudo apt update && sudo apt upgrade</span></div>{/if}
+					</dd>
+					<dt>Compagnon</dt><dd>vu {relative(c.last_seen_at)}{#if c.health.checked_at}{' · '}état vérifié {relative(c.health.checked_at)}{/if}</dd>
 					{#if c.health.fsmo?.length}<dt>Rôles FSMO</dt><dd>{c.health.fsmo.length} : {c.health.fsmo.join(', ')}</dd>{/if}
 					{#if c.status === 'active' && c.role === 'replica' || c.health.replication?.length}
 						<dt>Réplication</dt>
