@@ -293,6 +293,19 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   (1000) et acquittés. Le compagnon tourne en `UMask=0077` : dossiers lus par `freerad` réparés par `radiusDirs`
   (`libreds` 0750 root:freerad, dossier du socket 0755, socket rechowné après l'installation). Test réel : `LIBREDS_TEST_FREERADIUS=1` + `LIBREDS_TEST_SAMBA_CONF` (radclient, eapol_test).
   Doc `docs/radius.md`.
+- TACACS+ (0.7.5, migration `0030`, tables `tacacs_settings`, `tacacs_devices`, `tacacs_rules`, `tacacs_events`,
+  `tacacs_controllers`) : code serveur dans `internal/radius/tacacs.go` (réutilise annuaire, secrets scellés avec
+  données associées `tacacs-device:<id>`, permissions `devices.read` / `policies.write`, audit `tacacs.*`) ; équipements
+  IPv4/IPv6 (adresse ou CIDR), règles ordonnées (groupes, équipements, `privilege` 0–15, `allow_commands` /
+  `deny_commands`, motifs `dcproto.TACACSCommandAllowed` : mots en tête, `mot*` préfixe, `*` un mot, interdits d'abord).
+  `radius.SyncTACACS` envoie `dcproto.Policy.TACACS` si le compagnon annonce `tacacs`. Compagnon
+  (`internal/dcagent/tacacs.go`) : serveur Go `tacquito` (MIT) sur TCP 49 (`tacacsAddr`), équipement choisi par le
+  préfixe le plus précis de l'adresse du pair, paquets `UnencryptedFlag` refusés (tacquito les accepte hors TLS),
+  PAP/ASCII via `ntlmCheck` puis première règle (sans règle : refus), `enable` limité au niveau de la règle,
+  `service=shell` → `priv-lvl`, commandes vérifiées, comptabilité journalisée ; politique relue à chaque requête,
+  gardée dans `tacacs.json` (0600) et reprise au démarrage (`resumeTACACS`) ; arrêt qui ferme les connexions.
+  Test réel : `LIBREDS_TEST_SAMBA_CONF` + `LIBREDS_TEST_SAMBA_DOMAIN`. Console : onglet TACACS+ de la page RADIUS
+  (`web/src/routes/radius/Tacacs.svelte`, `#tacacs`). Doc `docs/tacacs.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

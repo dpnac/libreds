@@ -5,6 +5,9 @@ LibreDS 0.7.0 installe et configure **FreeRADIUS** sur chaque contrôleur de dom
 comptes de l'annuaire avec leur mot de passe habituel. Les politiques choisissent les groupes autorisés et
 le VLAN attribué ; chaque authentification est visible dans la console.
 
+Pour l'administration des commutateurs, routeurs et pare-feu (niveau de privilège, commandes autorisées),
+voir [TACACS+](tacacs.md).
+
 FreeRADIUS n'est jamais modifié à la main : `libreds-dc` écrit sa configuration à partir de la console
 et la vérifie (`freeradius -XC`) avant de l'appliquer.
 
@@ -28,7 +31,7 @@ Identifiants acceptés : `emma.moreau`, `ENTREPRISE\emma.moreau` ou `emma.moreau
 
 ## Activer
 
-Page **Wi-Fi & VPN (RADIUS)** (Authentification), permission `policies.write` : cocher
+Page **Wi-Fi, VPN & réseau** (Authentification), onglet **RADIUS**, permission `policies.write` : cocher
 **Activer RADIUS**. À leur synchronisation suivante (une minute au plus), les contrôleurs à jour
 (`libreds-dc` 0.7.0) :
 
