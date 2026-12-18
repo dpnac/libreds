@@ -75,12 +75,17 @@ Sur une machine neuve (même version de Debian), ou sur la même après une pann
 sudo apt install libreds                     # même version ou plus récente que la sauvegarde
 sudo systemctl stop libreds
 sudo tar -C / -xpzf libreds-fichiers-AAAAMMJJTHHMM.tar.gz          # /etc/libreds et /var/lib/libreds
+sudo chown libreds: /var/lib/libreds/master.key && sudo chmod 600 /var/lib/libreds/master.key
 sudo -u postgres dropdb --if-exists libreds
 sudo -u postgres createdb -O libreds libreds
 sudo -u postgres pg_restore --no-owner --role=libreds -d libreds < libreds-AAAAMMJJTHHMM.dump
 sudo libreds migrate                         # si la sauvegarde vient d'une version plus ancienne
 sudo systemctl start libreds
 ```
+
+Depuis la 0.7.6, la console refuse une `master.key` qui n'appartient pas à `libreds` ou qui est lisible
+par d'autres (groupe compris) : la deuxième ligne le garantit si les identifiants diffèrent sur la machine
+neuve.
 
 Le fichier est lu par le shell (`<`) : il n'a pas besoin d'être lisible par l'utilisateur `postgres`.
 Une sauvegarde d'une version plus ancienne est mise à niveau par `libreds migrate` ; une sauvegarde

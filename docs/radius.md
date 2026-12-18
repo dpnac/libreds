@@ -67,6 +67,14 @@ Un client est un équipement (ou un réseau d'équipements) autorisé à interro
   IPv6 n'est pas encore pris en charge (`ipv4_only`) ;
 - **Secret partagé** : généré par LibreDS (24 caractères, recommandé) ou saisi (8 à 128 caractères ASCII
   imprimables, sans guillemet, barre oblique inverse ni `$`, que FreeRADIUS interpréterait).
+- **Exiger Message-Authenticator** (coché par défaut, 0.7.6) : protection contre **BlastRADIUS**
+  (CVE-2024-3596), qui permet à un attaquant placé sur le réseau entre l'équipement et le contrôleur de
+  transformer un refus en acceptation. Les requêtes sans l'attribut `Message-Authenticator` sont ignorées
+  (`require_message_authenticator = yes`). Décocher seulement pour un équipement ancien qui ne l'envoie
+  pas en PAP ou MS-CHAP (les requêtes EAP le contiennent toujours) : FreeRADIUS l'exige alors dès qu'il
+  l'a reçu une fois de ce client (`auto`). La console signale ces clients (« Message-Authenticator non
+  exigé »). Tous les clients refusent par ailleurs un `Proxy-State` sans `Message-Authenticator`
+  (`limit_proxy_state = yes`) ; les réponses des contrôleurs contiennent toujours l'attribut.
 
 Le secret n'est affiché **qu'une fois** : le saisir sur l'équipement. LibreDS le conserve scellé avec la
 clé maîtresse (il doit le transmettre à FreeRADIUS) ; il n'apparaît ni dans l'audit ni dans les journaux.
@@ -144,6 +152,10 @@ sudo journalctl -u freeradius -e          # refus d'un client inconnu, secret er
 sudo journalctl -u libreds-dc -e          # installation, configuration, certificats
 sudo freeradius -XC -d /etc/freeradius/3.0  # vérifier la configuration
 ```
+
+Un équipement qui n'obtient **aucune réponse** (ni acceptation ni refus) alors que le secret est bon
+n'envoie probablement pas `Message-Authenticator` : l'activer sur l'équipement (souvent « Message
+Authenticator » ou « BlastRADIUS protection »), ou, à défaut, décocher l'option sur le client RADIUS.
 
 Pour suivre une authentification en détail : arrêter le service, lancer `sudo freeradius -X`, refaire
 l'essai, puis `Ctrl+C` et `sudo systemctl start freeradius`.

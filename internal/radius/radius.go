@@ -81,21 +81,26 @@ type Settings struct {
 
 // Client is a network device allowed to query the controllers.
 type Client struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Address     string     `json:"address"`
-	Description string     `json:"description"`
-	Enabled     bool       `json:"enabled"`
-	SecretHint  string     `json:"secret_hint"`
-	CreatedAt   time.Time  `json:"created_at"`
-	CreatedBy   string     `json:"created_by,omitempty"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+	// RequireMessageAuthenticator drops the requests without a
+	// Message-Authenticator attribute (BlastRADIUS); off, FreeRADIUS
+	// requires it once the client has sent it.
+	RequireMessageAuthenticator bool       `json:"require_message_authenticator"`
+	SecretHint                  string     `json:"secret_hint"`
+	CreatedAt                   time.Time  `json:"created_at"`
+	CreatedBy                   string     `json:"created_by,omitempty"`
+	UpdatedAt                   time.Time  `json:"updated_at"`
+	LastSeenAt                  *time.Time `json:"last_seen_at,omitempty"`
 }
 
 // AuditView is what the audit records (never the secret).
 func (c Client) AuditView() map[string]any {
-	return map[string]any{"name": c.Name, "address": c.Address, "description": c.Description, "enabled": c.Enabled}
+	return map[string]any{"name": c.Name, "address": c.Address, "description": c.Description, "enabled": c.Enabled,
+		"require_message_authenticator": c.RequireMessageAuthenticator}
 }
 
 // ClientInput creates or changes a client; nil fields are kept. Secret is
@@ -105,7 +110,9 @@ type ClientInput struct {
 	Address     *string `json:"address"`
 	Description *string `json:"description"`
 	Enabled     *bool   `json:"enabled"`
-	Secret      *string `json:"secret"`
+	// RequireMessageAuthenticator defaults to true at creation.
+	RequireMessageAuthenticator *bool   `json:"require_message_authenticator"`
+	Secret                      *string `json:"secret"`
 }
 
 // Rule gives the members of some groups access through some clients.
@@ -253,11 +260,11 @@ func (s *Service) SetEnabled(ctx context.Context, enabled bool) (Settings, error
 
 // -------------------------------------------------------------- clients
 
-const clientCols = `id, name, address, description, enabled, secret_hint, created_at, created_by, updated_at, last_seen_at`
+const clientCols = `id, name, address, description, enabled, require_message_authenticator, secret_hint, created_at, created_by, updated_at, last_seen_at`
 
 func scanClient(row pgx.Row) (Client, error) {
 	var c Client
-	err := row.Scan(&c.ID, &c.Name, &c.Address, &c.Description, &c.Enabled, &c.SecretHint, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastSeenAt)
+	err := row.Scan(&c.ID, &c.Name, &c.Address, &c.Description, &c.Enabled, &c.RequireMessageAuthenticator, &c.SecretHint, &c.CreatedAt, &c.CreatedBy, &c.UpdatedAt, &c.LastSeenAt)
 	return c, err //nolint:wrapcheck // callers wrap.
 }
 
@@ -323,6 +330,7 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 		return Client{}, "", fe
 	}
 	enabled := in.Enabled == nil || *in.Enabled
+	requireMA := in.RequireMessageAuthenticator == nil || *in.RequireMessageAuthenticator
 	var c Client
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var n int
@@ -343,8 +351,8 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO radius_clients (id, name, address, description, enabled, secret, secret_hint, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, id, name, addr, desc, enabled, sealed, hint(secret), audit.ActorFrom(ctx).Name); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO radius_clients (id, name, address, description, enabled, require_message_authenticator, secret, secret_hint, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, id, name, addr, desc, enabled, requireMA, sealed, hint(secret), audit.ActorFrom(ctx).Name); err != nil {
 			return uniqueErr(err, "create RADIUS client")
 		}
 		if c, err = getClient(ctx, tx, id); err != nil {
@@ -382,6 +390,9 @@ func (s *Service) UpdateClient(ctx context.Context, id string, in ClientInput) (
 		if in.Enabled != nil {
 			after.Enabled = *in.Enabled
 		}
+		if in.RequireMessageAuthenticator != nil {
+			after.RequireMessageAuthenticator = *in.RequireMessageAuthenticator
+		}
 		if in.Secret != nil {
 			fe["secret"] = "read_only"
 		}
@@ -391,8 +402,9 @@ func (s *Service) UpdateClient(ctx context.Context, id string, in ClientInput) (
 		if err := checkUnique(ctx, tx, id, after.Name, after.Address); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE radius_clients SET name = $2, address = $3, description = $4, enabled = $5, updated_at = now() WHERE id = $1`,
-			id, after.Name, after.Address, after.Description, after.Enabled); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE radius_clients SET name = $2, address = $3, description = $4, enabled = $5,
+			require_message_authenticator = $6, updated_at = now() WHERE id = $1`,
+			id, after.Name, after.Address, after.Description, after.Enabled, after.RequireMessageAuthenticator); err != nil {
 			return uniqueErr(err, "update RADIUS client")
 		}
 		if after, err = getClient(ctx, tx, id); err != nil {
@@ -766,7 +778,7 @@ func (s *Service) Sync(ctx context.Context, c Controller, domain string, feature
 // config computes the clients and rules (with their members).
 func (s *Service) config(ctx context.Context, domain string) (*dcproto.RADIUS, error) {
 	p := &dcproto.RADIUS{Domain: strings.ToLower(domain), Clients: []dcproto.RADIUSClient{}, Rules: []dcproto.RADIUSRule{}}
-	rows, err := s.pool.Query(ctx, `SELECT id, name, address, secret FROM radius_clients WHERE enabled ORDER BY id`)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, address, require_message_authenticator, secret FROM radius_clients WHERE enabled ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("read RADIUS clients: %w", err)
 	}
@@ -777,7 +789,7 @@ func (s *Service) config(ctx context.Context, domain string) (*dcproto.RADIUS, e
 	var cs []sealedClient
 	for rows.Next() {
 		var c sealedClient
-		if err := rows.Scan(&c.ID, &c.Name, &c.Address, &c.sealed); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Address, &c.RequireMessageAuthenticator, &c.sealed); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("read RADIUS clients: %w", err)
 		}

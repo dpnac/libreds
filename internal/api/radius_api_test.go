@@ -70,12 +70,14 @@ func TestRadiusAPI(t *testing.T) {
 	secret1 := c1["secret"].(string)
 	cl1 := c1["client"].(map[string]any)
 	id1 := cl1["id"].(string)
-	if len(secret1) != 24 || cl1["secret_hint"] == "" || strings.Contains(secret1, cl1["secret_hint"].(string)) == false {
+	if len(secret1) != 24 || cl1["require_message_authenticator"] != true || cl1["secret_hint"] == "" || strings.Contains(secret1, cl1["secret_hint"].(string)) == false {
 		t.Fatalf("client = %v (secret %d chars)", c1, len(secret1))
 	}
-	c2 := admin.must(201, "POST", "/radius/clients", map[string]any{"name": "Commutateurs", "address": "198.51.100.7/24", "secret": "Secret-Partage-Fictif-01"})
+	c2 := admin.must(201, "POST", "/radius/clients", map[string]any{"name": "Commutateurs", "address": "198.51.100.7/24", "secret": "Secret-Partage-Fictif-01",
+		"require_message_authenticator": false})
 	id2 := c2["client"].(map[string]any)["id"].(string)
-	if c2["secret"] != "Secret-Partage-Fictif-01" || c2["client"].(map[string]any)["address"] != "198.51.100.0/24" {
+	if c2["secret"] != "Secret-Partage-Fictif-01" || c2["client"].(map[string]any)["address"] != "198.51.100.0/24" ||
+		c2["client"].(map[string]any)["require_message_authenticator"] != false {
 		t.Fatalf("client 2 = %v", c2)
 	}
 	for _, tc := range []struct {
@@ -109,6 +111,10 @@ func TestRadiusAPI(t *testing.T) {
 	}
 	secret1 = rot["secret"].(string)
 	admin.must(200, "PATCH", "/radius/clients/"+id1, map[string]any{"enabled": true})
+	if u := admin.must(200, "PATCH", "/radius/clients/"+id2, map[string]any{"require_message_authenticator": true}); u["require_message_authenticator"] != true {
+		t.Fatalf("update = %v", u)
+	}
+	admin.must(200, "PATCH", "/radius/clients/"+id2, map[string]any{"require_message_authenticator": false})
 
 	// Rules: groups come from the directory.
 	admin.expectErr(409, "directory_not_ready", "POST", "/radius/rules", map[string]any{"name": "Personnel", "groups": []string{"Wifi Personnel"}})
@@ -177,9 +183,14 @@ func TestRadiusAPI(t *testing.T) {
 		t.Fatalf("clients = %v", clients)
 	}
 	secrets := map[string]string{}
+	requireMA := map[string]any{}
 	for _, c := range clients {
 		c := c.(map[string]any)
 		secrets[c["id"].(string)] = c["secret"].(string)
+		requireMA[c["id"].(string)] = c["require_message_authenticator"]
+	}
+	if requireMA[id1] != true || requireMA[id2] != nil {
+		t.Fatalf("require_message_authenticator = %v", requireMA)
 	}
 	if secrets[id1] != secret1 || secrets[id2] != "Secret-Partage-Fictif-01" {
 		t.Fatalf("secrets not opened: %v", clients)

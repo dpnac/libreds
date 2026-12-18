@@ -306,6 +306,20 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   gardée dans `tacacs.json` (0600) et reprise au démarrage (`resumeTACACS`) ; arrêt qui ferme les connexions.
   Test réel : `LIBREDS_TEST_SAMBA_CONF` + `LIBREDS_TEST_SAMBA_DOMAIN`. Console : onglet TACACS+ de la page RADIUS
   (`web/src/routes/radius/Tacacs.svelte`, `#tacacs`). Doc `docs/tacacs.md`.
+- Durcissements 0.7.6 (migrations `0031`–`0033`) : connexion à la console limitée par nom saisi + adresse
+  (`internal/auth/throttle.go`, tables `login_throttle` / `login_failures`, délai 1 s → 1 min, `max_failures` →
+  blocage de la source, `WideMaxFailures` = 50/h toutes sources ; `429 login_throttled` + `Retry-After` ;
+  `SetPassword` lève les blocages ; tests : `env.unthrottle()`). SSO : déconnexion sans `id_token_hint` confirmée
+  (`409 logout_confirmation_required`), remplacement du TOTP / codes de secours avec `current_code`
+  (`422 invalid_current_code`), nouveau secret de session à chaque étape (`sendRotatedCookie`). Autorité SSH :
+  extensions réglables (`ssh_settings.permit_*`, `sshca.Permit`), certificats émis dans `ssh_user_certs`,
+  révoqués par `dirsvc` (`SetCertificateRevoker`) à la désactivation, suppression, réinitialisation ;
+  `Policy.SSH.RevokedSerials` → KRL (`internal/sshkrl`) dans `/etc/ssh/libreds_revoked.krl` + `RevokedKeys`.
+  RADIUS : `radius_clients.require_message_authenticator` (BlastRADIUS : `yes` sinon `auto`, `limit_proxy_state =
+  yes`), secrets sans `$`. Compagnon : fichiers de FreeRADIUS par `dcagent/safefile.go` (sans suivre de lien),
+  mot de passe d'`Administrator` posé par l'entrée standard (`InputRunner`). `secretbox` refuse une `master.key`
+  non ordinaire, lisible par groupe/autres ou d'un autre propriétaire. URL de la console en `http` : boucle locale
+  seulement (`dcproto.ConsoleURL`) ; `api_url` d'un fournisseur DNS en `https` (`Field.Destination`, clé ressaisie).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

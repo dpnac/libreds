@@ -952,12 +952,20 @@ eap libreds_inner_eap {
 		if !validRADIUSID(cl.ID) || !ok || !validRADIUSSecret(cl.Secret) {
 			return "", "", fmt.Errorf("client RADIUS non pris en charge : %q", cl.Name)
 		}
+		// BlastRADIUS: equipment never sends Proxy-State on its own, and
+		// "auto" requires Message-Authenticator once a client has sent it.
+		requireMA := "auto"
+		if cl.RequireMessageAuthenticator {
+			requireMA = "yes"
+		}
 		fmt.Fprintf(&s, `	client %[1]s {
 		ipaddr = %[2]s
 		secret = "%[3]s"
 		shortname = %[1]s
+		require_message_authenticator = %[4]s
+		limit_proxy_state = yes
 	}
-`, cl.ID, addr, cl.Secret)
+`, cl.ID, addr, cl.Secret, requireMA)
 	}
 	s.WriteString(`	authorize {
 		filter_username

@@ -686,6 +686,7 @@ export interface RadiusClient {
 	address: string;
 	description: string;
 	enabled: boolean;
+	require_message_authenticator: boolean;
 	secret_hint: string;
 	created_at: string;
 	created_by?: string;

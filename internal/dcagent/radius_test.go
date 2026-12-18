@@ -26,7 +26,7 @@ func radiusPolicy() *dcproto.RADIUS {
 	return &dcproto.RADIUS{
 		Revision: "r1", Domain: "entreprise.lan",
 		Clients: []dcproto.RADIUSClient{
-			{ID: radClient1, Name: "Borne accueil", Address: "192.0.2.10", Secret: "Secret-Fictif-01"},
+			{ID: radClient1, Name: "Borne accueil", Address: "192.0.2.10", Secret: "Secret-Fictif-01", RequireMessageAuthenticator: true},
 			{ID: radClient2, Name: "Commutateurs", Address: "198.51.100.0/24", Secret: "Secret-Fictif-02"},
 		},
 		Rules: []dcproto.RADIUSRule{
@@ -52,7 +52,10 @@ func TestRenderRADIUS(t *testing.T) {
 	}
 	for _, want := range []string{
 		"port = 1812", "port = 1813",
-		"client " + radClient1 + " {\n\t\tipaddr = 192.0.2.10\n\t\tsecret = \"Secret-Fictif-01\"\n\t\tshortname = " + radClient1,
+		"client " + radClient1 + " {\n\t\tipaddr = 192.0.2.10\n\t\tsecret = \"Secret-Fictif-01\"\n\t\tshortname = " + radClient1 +
+			"\n\t\trequire_message_authenticator = yes\n\t\tlimit_proxy_state = yes\n",
+		"ipaddr = 198.51.100.0/24\n\t\tsecret = \"Secret-Fictif-02\"\n\t\tshortname = " + radClient2 +
+			"\n\t\trequire_message_authenticator = auto\n",
 		"ipaddr = 198.51.100.0/24", "server libreds-inner {", "libreds_authz_peap",
 	} {
 		if !strings.Contains(site, want) {

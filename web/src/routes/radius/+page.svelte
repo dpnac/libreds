@@ -77,6 +77,7 @@
 	let cName = $state('');
 	let cAddress = $state('');
 	let cDescription = $state('');
+	let cRequireMA = $state(true);
 	let cOwnSecret = $state(false);
 	let cSecret = $state('');
 	let cError = $state('');
@@ -89,6 +90,7 @@
 		cName = c?.name ?? '';
 		cAddress = c?.address ?? '';
 		cDescription = c?.description ?? '';
+		cRequireMA = c?.require_message_authenticator ?? true;
 		cOwnSecret = false;
 		cSecret = '';
 		cError = '';
@@ -97,7 +99,12 @@
 	async function saveClient(e: SubmitEvent) {
 		e.preventDefault();
 		cError = '';
-		const body: Record<string, unknown> = { name: cName.trim(), address: cAddress.trim(), description: cDescription.trim() };
+		const body: Record<string, unknown> = {
+			name: cName.trim(),
+			address: cAddress.trim(),
+			description: cDescription.trim(),
+			require_message_authenticator: cRequireMA
+		};
 		try {
 			if (cEdit) {
 				await api('PATCH', `/radius/clients/${cEdit.id}`, body);
@@ -376,7 +383,10 @@
 							<tr class:off={!c.enabled}>
 								<td><b>{c.name}</b>{#if c.description}<div class="muted small">{c.description}</div>{/if}</td>
 								<td class="mono">{c.address}</td>
-								<td class="small">••••{c.secret_hint} <span class="muted">· modifié {relative(c.updated_at)}</span></td>
+								<td class="small">
+									••••{c.secret_hint} <span class="muted">· modifié {relative(c.updated_at)}</span>
+									{#if !c.require_message_authenticator}<div><span class="chip warn" title="Message-Authenticator exigé seulement après l’avoir reçu une fois (BlastRADIUS)">Message-Authenticator non exigé</span></div>{/if}
+								</td>
 								<td class="small">{c.last_seen_at ? relative(c.last_seen_at) : '—'}</td>
 								<td>{#if c.enabled}<span class="chip ok">actif</span>{:else}<span class="chip">désactivé</span>{/if}</td>
 								{#if canWrite}
@@ -488,6 +498,13 @@
 				<span class="muted small">Adresse source des requêtes de l’équipement (ou de son contrôleur Wi-Fi), vue par les contrôleurs de domaine.</span>
 			</label>
 			<label class="field">Description<input class="inp" bind:value={cDescription} maxlength="256" placeholder="Bâtiment A, rez-de-chaussée" /></label>
+			<label class="row" style="align-items: flex-start">
+				<input type="checkbox" bind:checked={cRequireMA} style="margin-top: 3px" />
+				<span>
+					Exiger Message-Authenticator (recommandé)
+					<span class="muted small" style="display: block">Protège contre BlastRADIUS (CVE-2024-3596) : les requêtes sans cet attribut sont ignorées. Décochez seulement pour un équipement ancien qui ne l’envoie pas en PAP ou MS-CHAP ; FreeRADIUS l’exige alors dès qu’il l’a reçu une fois.</span>
+				</span>
+			</label>
 			{#if !cEdit}
 				<fieldset class="box">
 					<legend>Secret partagé</legend>

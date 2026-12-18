@@ -5,9 +5,13 @@ package dcagent
 import (
 	"bytes"
 	"context"
+	"crypto/md5" //nolint:gosec // G501: RADIUS (RFC 2865) hides User-Password with MD5.
+	"crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,7 +129,7 @@ func TestRADIUSReal(t *testing.T) {
 
 	const client, secret = "3f1e2d4c-5b6a-4789-8abc-def012345678", "Secret-Fictif-Radius1"
 	p := &dcproto.RADIUS{Revision: "real1", Domain: "entreprise.lan",
-		Clients: []dcproto.RADIUSClient{{ID: client, Name: "Local", Address: "127.0.0.1", Secret: secret}},
+		Clients: []dcproto.RADIUSClient{{ID: client, Name: "Local", Address: "127.0.0.1", Secret: secret, RequireMessageAuthenticator: true}},
 		Rules:   []dcproto.RADIUSRule{{Name: "Wi-Fi", Members: []string{login}, VLAN: "42"}},
 	}
 	netbios := strings.ToUpper(strings.Split(os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN"), ".")[0])
@@ -150,6 +154,10 @@ func TestRADIUSReal(t *testing.T) {
 	}
 	if out := radclient(fmt.Sprintf("User-Name = %q\nUser-Password = \"faux\"\n", login)); !strings.Contains(out, "Access-Reject") {
 		t.Fatalf("PAP bad password:\n%s", out)
+	}
+	// BlastRADIUS: the same request without Message-Authenticator is dropped.
+	if got := rawAccessRequest(t, "127.0.0.1:18812", secret, login, "faux"); got != 0 {
+		t.Fatalf("request without Message-Authenticator answered with code %d", got)
 	}
 	// Directory account without a rule.
 	admin := os.Getenv("LIBREDS_TEST_SAMBA_USER")
@@ -270,4 +278,42 @@ func lastLines(s string, n int) string {
 		lines = lines[len(lines)-n:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// rawAccessRequest sends a PAP Access-Request without Message-Authenticator
+// and returns the code of the answer, 0 when there is none within 3 s.
+func rawAccessRequest(t *testing.T, addr, secret, user, password string) byte {
+	t.Helper()
+	var auth [16]byte
+	if _, err := rand.Read(auth[:]); err != nil {
+		t.Fatal(err)
+	}
+	pw := make([]byte, 16) // RFC 2865 5.2: padded to 16, hidden with MD5(secret + authenticator)
+	copy(pw, password)
+	h := md5.Sum(append([]byte(secret), auth[:]...)) //nolint:gosec // G401: RADIUS.
+	for i := range pw {
+		pw[i] ^= h[i]
+	}
+	pkt := []byte{1, 7, 0, 0}
+	pkt = append(pkt, auth[:]...)
+	pkt = append(pkt, 1, byte(2+len(user)))
+	pkt = append(pkt, user...)
+	pkt = append(pkt, 2, byte(2+len(pw)))
+	pkt = append(pkt, pw...)
+	binary.BigEndian.PutUint16(pkt[2:], uint16(len(pkt))) //nolint:gosec // G115: a few bytes.
+	conn, err := net.Dial("udp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write(pkt); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil || n < 20 {
+		return 0
+	}
+	return buf[0]
 }

@@ -4864,6 +4864,7 @@ components:
         address: { type: string, description: IPv4 address or network (CIDR); IPv6 is refused (ipv4_only) }
         description: { type: string }
         enabled: { type: boolean }
+        require_message_authenticator: { type: boolean, description: "Requests without Message-Authenticator are dropped (BlastRADIUS, CVE-2024-3596); false: required once the client has sent it" }
         secret_hint: { type: string, description: Last characters of the secret }
         created_at: { type: string, format: date-time }
         created_by: { type: string }
@@ -4876,6 +4877,7 @@ components:
         address: { type: string, description: IPv4 address or network (CIDR) }
         description: { type: string, maxLength: 256 }
         enabled: { type: boolean }
+        require_message_authenticator: { type: boolean, description: Default true at creation }
         secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote, backslash or $" }
     RadiusClientSecret:
       type: object

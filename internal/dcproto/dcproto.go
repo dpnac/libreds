@@ -312,6 +312,9 @@ type RADIUSClient struct {
 	Name    string `json:"name"`
 	Address string `json:"address"` // IP address or CIDR network
 	Secret  string `json:"secret"`
+	// RequireMessageAuthenticator: requests without Message-Authenticator
+	// are dropped (BlastRADIUS); otherwise FreeRADIUS' "auto" mode.
+	RequireMessageAuthenticator bool `json:"require_message_authenticator,omitempty"`
 }
 
 // RADIUSRule gives access to some users through some clients.
