@@ -110,7 +110,7 @@
 	</div>
 	<section class="card" style="overflow-x: auto">
 		<table class="t">
-			<thead><tr><th>OU</th><th class="hide-m">Chemin LDAP</th><th>Utilisateurs</th><th class="hide-m">Groupes</th><th></th></tr></thead>
+			<thead><tr><th class="c-ou">OU</th><th class="hide-m c-dn">Chemin LDAP</th><th class="c-n">Utilisateurs</th><th class="hide-m c-n">Groupes</th><th class="c-act"></th></tr></thead>
 			<tbody>
 				{#each tree as { ou, depth } (ou.id)}
 					{@const n = count(ou)}
@@ -121,16 +121,26 @@
 								{#if ou.description}<div class="muted small">{ou.description}</div>{/if}
 							</div>
 						</td>
-						<td class="hide-m mono small dn">{ou.dn}</td>
+						<td class="hide-m mono small dn">{#each ou.dn.split(',') as part, i (i)}{i ? ',' : ''}<wbr />{part}{/each}</td>
 						<td>{n.users}</td>
 						<td class="hide-m">{n.groups}</td>
-						<td style="text-align: right; white-space: nowrap">
-							{#if canWrite && !ou.container}
-								<button type="button" class="btn sm" onclick={() => openCreate(ou.dn)} title="Créer une unité dans {ou.name}">+ Sous-unité</button>
-								{#if !isDefault(ou)}
-									<button type="button" class="btn sm" onclick={() => openEdit(ou)}>Modifier</button>
-									<button type="button" class="btn sm danger" onclick={() => remove(ou)}>Supprimer</button>
-								{/if}
+						<td class="c-act">
+							{#if canWrite}
+								<!-- One slot per action, kept (hidden) when it does not apply, so the buttons line up from row to row. -->
+								<div class="acts">
+									{#if !ou.container}
+										<button type="button" class="btn sm" onclick={() => openCreate(ou.dn)} title="Créer une unité dans {ou.name}">+ Sous-unité</button>
+									{:else}
+										<span class="btn sm slot" aria-hidden="true">+ Sous-unité</span>
+									{/if}
+									{#if !isDefault(ou)}
+										<button type="button" class="btn sm" onclick={() => openEdit(ou)}>Modifier</button>
+										<button type="button" class="btn sm danger" onclick={() => remove(ou)}>Supprimer</button>
+									{:else}
+										<span class="btn sm slot" aria-hidden="true">Modifier</span>
+										<span class="btn sm danger slot" aria-hidden="true">Supprimer</span>
+									{/if}
+								</div>
 							{/if}
 						</td>
 					</tr>
@@ -167,4 +177,13 @@
 <style>
 	.tools { margin: 18px 0 14px; }
 	.dn { word-break: break-all; }
+	/* A path wraps after a comma (<wbr>), not inside a name. */
+	td.dn { word-break: normal; overflow-wrap: anywhere; }
+	/* Fixed shares, so that showing the containers does not move the columns. */
+	.t .c-ou { width: 28%; }
+	.t .c-dn { width: 38%; }
+	.t .c-n { width: 8%; white-space: nowrap; }
+	.t .c-act { width: 1%; white-space: nowrap; }
+	.acts { display: flex; gap: 6px; justify-content: flex-end; }
+	.slot { visibility: hidden; }
 </style>
