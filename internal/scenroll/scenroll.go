@@ -1,7 +1,8 @@
-// Package scenroll enrolls a PIV card with a LibreDS console: the key
-// pair is made on the card, the PIN is chosen here and never leaves the
-// computer, the PUK and management key come from the console (sealed
-// there, never shown).
+// Package scenroll enrolls a smart card with a LibreDS console: the key
+// pair is made on the card and the PIN never leaves the computer. A PIV
+// card is driven here: its PIN is chosen here, its PUK and management key
+// come from the console (sealed there, never shown). A token is driven
+// through its middleware (token.go): LibreDS keeps no secret of it.
 package scenroll
 
 import (
@@ -28,9 +29,11 @@ type Console interface {
 
 // Prompter asks the user.
 type Prompter interface {
-	// NewPIN asks for the PIN to set (typed twice by the user).
-	NewPIN() (string, error)
-	// CurrentPIN asks for the card's PIN; retries is the tries left.
+	// NewPIN asks for the PIN to set, of min to max characters (typed
+	// twice by the user).
+	NewPIN(minLen, maxLen int) (string, error)
+	// CurrentPIN asks for the card's PIN; retries is the tries left
+	// (negative: unknown).
 	CurrentPIN(retries int) (string, error)
 	// Step tells what is being done.
 	Step(msg string)
@@ -47,10 +50,19 @@ type Result struct {
 var ErrResetCard = errors.New("la carte a déjà une clé de gestion ou un PUK inconnus de LibreDS : " +
 	"réinitialisez son application PIV (« ykman piv reset » pour une YubiKey), puis recommencez avec un nouveau code")
 
-// CheckPIN refuses PINs that are too easy to guess.
-func CheckPIN(pin string) error {
-	if len(pin) < 6 || len(pin) > 8 {
-		return errors.New("le code PIN doit avoir de 6 à 8 caractères")
+// PIV PIN lengths.
+const (
+	pivPINMin = 6
+	pivPINMax = 8
+)
+
+// CheckPIN refuses PIV PINs that are too easy to guess.
+func CheckPIN(pin string) error { return checkPIN(pin, pivPINMin, pivPINMax) }
+
+// checkPIN refuses PINs out of minLen..maxLen or too easy to guess.
+func checkPIN(pin string, minLen, maxLen int) error {
+	if len(pin) < minLen || len(pin) > maxLen {
+		return fmt.Errorf("le code PIN doit avoir de %d à %d caractères", minLen, maxLen)
 	}
 	for i := range len(pin) {
 		if pin[i] < 0x20 || pin[i] > 0x7e {
@@ -68,7 +80,7 @@ func CheckPIN(pin string) error {
 	if up || down {
 		return errors.New("code PIN trop simple : suite de caractères")
 	}
-	if pin == piv.DefaultPUK || pin == piv.DefaultPIN {
+	if pin == piv.DefaultPUK || pin == piv.DefaultPIN || pin == "1234567890" {
 		return errors.New("code PIN d'usine refusé")
 	}
 	return nil
@@ -157,7 +169,7 @@ func Enroll(ctx context.Context, console Console, card *piv.Card, code string, p
 				return nil, err
 			}
 		}
-		if pin, err = newPIN(p); err != nil {
+		if pin, err = newPIN(p, pivPINMin, pivPINMax); err != nil {
 			return nil, err
 		}
 		if err := card.ResetPIN(b.PUK, pin); err != nil {
@@ -204,13 +216,13 @@ func Enroll(ctx context.Context, console Console, card *piv.Card, code string, p
 }
 
 // newPIN asks for a PIN until it is acceptable.
-func newPIN(p Prompter) (string, error) {
+func newPIN(p Prompter, minLen, maxLen int) (string, error) {
 	for range 5 {
-		pin, err := p.NewPIN()
+		pin, err := p.NewPIN(minLen, maxLen)
 		if err != nil {
 			return "", err
 		}
-		if err := CheckPIN(pin); err != nil {
+		if err := checkPIN(pin, minLen, maxLen); err != nil {
 			p.Step(err.Error())
 			continue
 		}

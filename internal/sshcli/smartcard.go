@@ -7,9 +7,12 @@ import (
 
 // SmartcardInfo describes the card being enrolled.
 type SmartcardInfo struct {
+	Kind    string `json:"kind,omitempty"` // piv (default) or token
 	Serial  string `json:"serial"`
 	Model   string `json:"model"`
 	Version string `json:"version"`
+	// Certificate is the LibreDS certificate already on a token (PEM).
+	Certificate string `json:"certificate,omitempty"`
 }
 
 // SmartcardBegun is the console's answer to an enrollment code: the

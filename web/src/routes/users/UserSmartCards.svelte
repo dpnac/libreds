@@ -66,7 +66,7 @@
 			{@const [label, cls] = smartcardStatus[c.status] ?? [c.status, '']}
 			<div class="sc">
 				<div class="sc-main">
-					<div><b>{c.card_model || 'Carte'}</b> <span class="mono muted small">n° {c.card_serial}</span> <span class="chip {cls}">{label}</span></div>
+					<div><b>{c.card_model || 'Carte'}</b> <span class="mono muted small">{c.card_kind === 'token' ? 'token' : 'PIV'} · n° {c.card_serial}</span> <span class="chip {cls}">{label}</span></div>
 					<div class="muted small">
 						{#if c.not_after}valable jusqu’au {formatDay(c.not_after)}{:else}enrôlement commencé le {formatDay(c.created_at)}{/if}
 						{#if c.reason} · {smartcardReasons[c.reason] ?? c.reason}{/if}

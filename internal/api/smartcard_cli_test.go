@@ -22,7 +22,7 @@ type prompter struct {
 	messages []string
 }
 
-func (p *prompter) NewPIN() (string, error) {
+func (p *prompter) NewPIN(int, int) (string, error) {
 	if len(p.newPINs) == 0 {
 		return "", errors.New("no more PINs")
 	}

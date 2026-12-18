@@ -3404,9 +3404,10 @@ paths:
       operationId: beginSmartcardEnrollment
       summary: Start an enrollment with its code (libreds-cli; public, rate limited)
       description: >
-        Returns the session secret for /smartcards/enroll/issue and the PIV secrets to set on the card:
-        a random PUK (new card) and management key, sealed by LibreDS and never shown to the user.
-        A refusal (card already enrolled) does not use the code.
+        Returns the session secret for /smartcards/enroll/issue and, for a PIV card, the secrets to set
+        on it: a random PUK (new card) and management key, sealed by LibreDS and never shown to the user.
+        A token (kind token, driven through its middleware) gets no secret; its renewal also recognizes
+        it by the LibreDS certificate on it. A refusal (card already enrolled) does not use the code.
       security: []
       requestBody:
         required: true
@@ -3417,9 +3418,11 @@ paths:
               required: [code, serial]
               properties:
                 code: { type: string }
+                kind: { type: string, enum: [piv, token], default: piv }
                 serial: { type: string }
                 model: { type: string }
                 version: { type: string }
+                certificate: { type: string, description: LibreDS certificate found on a token (PEM), for its renewal }
       responses:
         "200":
           description: Enrollment session
@@ -5179,6 +5182,7 @@ components:
         login: { type: string }
         upn: { type: string }
         status: { type: string, enum: [pending, active, suspended, revoked] }
+        card_kind: { type: string, enum: [piv, token] }
         card_serial: { type: string }
         card_model: { type: string }
         card_version: { type: string }
@@ -5205,8 +5209,8 @@ components:
         upn: { type: string }
         display_name: { type: string }
         renewal: { type: boolean }
-        puk: { type: string, description: New card only }
-        management_key: { type: string, description: Hexadecimal, 24 bytes }
+        puk: { type: string, description: New PIV card only }
+        management_key: { type: string, description: PIV card only; hexadecimal, 24 bytes }
     SmartcardKDC:
       type: object
       properties:

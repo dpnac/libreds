@@ -80,11 +80,15 @@ type Card struct {
 	rand    io.Reader
 }
 
+// ErrNoPIV is returned by New for a card without PIV application (a
+// token driven by its maker's middleware, for instance).
+var ErrNoPIV = errors.New("pas d'application PIV sur la carte")
+
 // New selects the PIV application on the card behind t.
 func New(t Transport) (*Card, error) {
 	c := &Card{t: t, rand: rand.Reader}
 	if _, err := send(t, apdu{ins: insSelect, p1: 0x04, data: aidPIV, le: true}); err != nil {
-		return nil, fmt.Errorf("pas d'application PIV sur la carte : %w", err)
+		return nil, fmt.Errorf("%w : %w", ErrNoPIV, err)
 	}
 	if v, err := send(t, apdu{ins: insYKVersion}); err == nil && len(v) == 3 {
 		c.YubiKey = true

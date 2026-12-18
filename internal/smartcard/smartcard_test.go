@@ -503,3 +503,75 @@ func TestSync(t *testing.T) {
 		t.Fatalf("bad request: %+v %v", r, err)
 	}
 }
+
+// TestTokenEnrollment: a card driven through its middleware gets no
+// secret; a renewal recognizes it by its serial or by the certificate on
+// it (another middleware may name it differently).
+func TestTokenEnrollment(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newService(t)
+	enable(t, s)
+
+	begin := func(renew string, info CardInfo) (Begun, error) {
+		t.Helper()
+		e, err := s.NewEnrollment(ctx, userGUID, renew, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Begin(ctx, e.Code, info)
+	}
+	if _, err := begin("", CardInfo{Kind: "pkcs15", Serial: "A1"}); err == nil {
+		t.Fatal("unknown kind accepted")
+	}
+	b, err := begin("", CardInfo{Kind: KindToken, Serial: "0A1B2C3D", Model: "Token USB"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.PUK != "" || b.ManagementKey != "" || b.Renewal {
+		t.Fatalf("token begun = %+v", b)
+	}
+	csr, _ := request(t, 2048)
+	is, err := s.Issue(ctx, b.Secret, csr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is.Card.CardKind != KindToken || is.Card.Status != StatusActive {
+		t.Fatalf("token card = %+v", is.Card)
+	}
+	var puk, mk []byte
+	if err := s.pool.QueryRow(ctx, `SELECT puk, management_key FROM smartcards WHERE id = $1`, is.Card.ID).Scan(&puk, &mk); err != nil || puk != nil || mk != nil {
+		t.Fatalf("token secrets = %v %v %v", puk, mk, err)
+	}
+
+	// The same serial as a PIV card is another card; the token is in use.
+	if _, err := begin("", CardInfo{Kind: KindToken, Serial: "0A1B2C3D"}); !errors.Is(err, ErrCardInUse) {
+		t.Fatalf("token enrolled twice: %v", err)
+	}
+	if _, err := begin("", CardInfo{Serial: "0A1B2C3D"}); err != nil {
+		t.Fatalf("PIV card with a token's serial: %v", err)
+	}
+
+	// Renewal under another name: refused without the certificate,
+	// accepted with it; a PIV renewal of a token is refused.
+	if _, err := begin(is.Card.ID, CardInfo{Kind: KindToken, Serial: "{guid}"}); !errors.Is(err, ErrCardInUse) {
+		t.Fatalf("renewal of another token: %v", err)
+	}
+	if _, err := begin(is.Card.ID, CardInfo{Serial: "0A1B2C3D"}); !errors.Is(err, ErrCardInUse) {
+		t.Fatalf("PIV renewal of a token: %v", err)
+	}
+	if _, err := begin(is.Card.ID, CardInfo{Kind: KindToken, Serial: "{guid}", Certificate: "pas un certificat"}); err == nil {
+		t.Fatal("unreadable certificate accepted")
+	}
+	b2, err := begin(is.Card.ID, CardInfo{Kind: KindToken, Serial: "{guid}", Model: "Token USB", Certificate: is.Certificate})
+	if err != nil || !b2.Renewal || b2.ManagementKey != "" {
+		t.Fatalf("renewal with the certificate = %+v, %v", b2, err)
+	}
+	csr, _ = request(t, 2048)
+	is2, err := s.Issue(ctx, b2.Secret, csr)
+	if err != nil || is2.Card.ID != is.Card.ID || is2.Card.CertSerial == is.Card.CertSerial || is2.Card.CardSerial != "0A1B2C3D" {
+		t.Fatalf("token renewal = %+v, %v", is2.Card, err)
+	}
+	if got := crlSerials(t, s); got[is.Card.CertSerial] != 4 {
+		t.Fatalf("CRL after token renewal = %v", got)
+	}
+}

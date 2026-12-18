@@ -28,6 +28,7 @@ type Card struct {
 	Login       string     `json:"login"`
 	UPN         string     `json:"upn"`
 	Status      string     `json:"status"`
+	CardKind    string     `json:"card_kind"` // piv or token
 	CardSerial  string     `json:"card_serial"`
 	CardModel   string     `json:"card_model"`
 	CardVersion string     `json:"card_version"`
@@ -42,16 +43,16 @@ type Card struct {
 
 // AuditView is what the audit records (no certificate, no secret).
 func (c Card) AuditView() map[string]any {
-	return map[string]any{"login": c.Login, "status": c.Status, "card_serial": c.CardSerial, "card_model": c.CardModel,
+	return map[string]any{"login": c.Login, "status": c.Status, "card_kind": c.CardKind, "card_serial": c.CardSerial, "card_model": c.CardModel,
 		"cert_serial": c.CertSerial, "reason": c.Reason}
 }
 
-const cardCols = `id, user_id, login, upn, status, card_serial, card_model, card_version, cert_serial,
+const cardCols = `id, user_id, login, upn, status, card_kind, card_serial, card_model, card_version, cert_serial,
 	not_before, not_after, reason, enrolled_by, created_at, updated_at`
 
 func scanCard(row pgx.Row) (Card, error) {
 	var c Card
-	err := row.Scan(&c.ID, &c.UserID, &c.Login, &c.UPN, &c.Status, &c.CardSerial, &c.CardModel, &c.CardVersion, &c.CertSerial,
+	err := row.Scan(&c.ID, &c.UserID, &c.Login, &c.UPN, &c.Status, &c.CardKind, &c.CardSerial, &c.CardModel, &c.CardVersion, &c.CertSerial,
 		&c.NotBefore, &c.NotAfter, &c.Reason, &c.EnrolledBy, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound

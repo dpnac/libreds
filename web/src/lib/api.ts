@@ -811,6 +811,7 @@ export interface Smartcard {
 	login: string;
 	upn: string;
 	status: 'pending' | 'active' | 'suspended' | 'revoked';
+	card_kind: 'piv' | 'token';
 	card_serial: string;
 	card_model: string;
 	card_version: string;

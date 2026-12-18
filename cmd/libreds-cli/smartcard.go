@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,8 +36,8 @@ func readSecret(prompt string) (string, error) {
 	return string(b), nil
 }
 
-func (termPrompter) NewPIN() (string, error) {
-	fmt.Fprintln(os.Stderr, "Choisissez le code PIN de la carte (6 à 8 caractères, demandé à chaque ouverture de session) ;")
+func (termPrompter) NewPIN(minLen, maxLen int) (string, error) {
+	fmt.Fprintf(os.Stderr, "Choisissez le code PIN de la carte (%d à %d caractères, demandé à chaque ouverture de session) ;\n", minLen, maxLen)
 	fmt.Fprintln(os.Stderr, "il ne quitte pas cet ordinateur.")
 	for range 3 {
 		pin, err := readSecret("Nouveau code PIN : ")
@@ -56,6 +57,9 @@ func (termPrompter) NewPIN() (string, error) {
 }
 
 func (termPrompter) CurrentPIN(retries int) (string, error) {
+	if retries < 0 {
+		return readSecret("Code PIN actuel du token : ")
+	}
 	return readSecret(fmt.Sprintf("Code PIN actuel de la carte (%d essais restants) : ", retries))
 }
 
@@ -91,7 +95,9 @@ func smartcardEnroll(args []string) error {
 	urlFlag := fs.String("url", "", "adresse de la console LibreDS (https://…)")
 	caFlag := fs.String("ca-file", "", "certificat de la CA de la console (PEM), si elle n'est pas reconnue par le système")
 	codeFlag := fs.String("code", "", "code d'enrôlement (demandé sinon)")
-	reader := fs.String("reader", "", "lecteur à utiliser (partie de son nom), si plusieurs")
+	reader := fs.String("reader", "", "lecteur ou token à utiliser (partie de son nom), si plusieurs")
+	tokenFlag := fs.Bool("token", false, "passer par le pilote du token (Windows) ou PKCS#11, même si la carte est PIV")
+	module := fs.String("module", "", "bibliothèque PKCS#11 du token (Linux, macOS ; p11-kit puis OpenSC par défaut)")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag errors are explicit.
 	}
@@ -109,14 +115,26 @@ func smartcardEnroll(args []string) error {
 	if code == "" {
 		return errors.New("code d'enrôlement requis")
 	}
-	card, err := piv.Open(*reader)
-	if err != nil {
-		return err //nolint:wrapcheck // messages for the user.
-	}
-	defer card.Close() //nolint:errcheck // reset on close; nothing to do on failure.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	res, err := scenroll.Enroll(ctx, c, card, code, p)
+
+	var res *scenroll.Result
+	card, err := openPIV(*reader, *tokenFlag)
+	switch {
+	case card != nil:
+		res, err = scenroll.Enroll(ctx, c, card, code, p)
+		_ = card.Close()
+		if errors.Is(err, scenroll.ErrResetCard) {
+			err = fmt.Errorf("%w.\nSi ce token est géré par le logiciel de son fabricant, relancez avec --token", err)
+		}
+	case err == nil:
+		tok, closeTok, terr := openToken(*reader, *module)
+		if terr != nil {
+			return terr
+		}
+		res, err = scenroll.EnrollToken(ctx, c, tok, code, p)
+		closeTok()
+	}
 	if err != nil {
 		return err //nolint:wrapcheck // messages for the user.
 	}
@@ -130,31 +148,66 @@ func smartcardEnroll(args []string) error {
 	return nil
 }
 
+// openPIV opens the PIV card; nil, nil means a token to drive through
+// its middleware (no PIV application, or --token).
+func openPIV(reader string, token bool) (*piv.Card, error) {
+	if token {
+		return nil, nil
+	}
+	card, err := piv.Open(reader)
+	if err == nil {
+		return card, nil
+	}
+	if errors.Is(err, piv.ErrNoPIV) {
+		fmt.Fprintln(os.Stderr, "Pas d'application PIV sur la carte : passage par le pilote du token.")
+		return nil, nil
+	}
+	return nil, fmt.Errorf("%w\n(pour un token géré par le logiciel de son fabricant : --token)", err)
+}
+
 func smartcardStatus(args []string) error {
 	fs := flag.NewFlagSet("smartcard status", flag.ContinueOnError)
-	reader := fs.String("reader", "", "lecteur à utiliser (partie de son nom), si plusieurs")
+	reader := fs.String("reader", "", "lecteur ou token à utiliser (partie de son nom), si plusieurs")
+	tokenFlag := fs.Bool("token", false, "passer par le pilote du token (Windows) ou PKCS#11, même si la carte est PIV")
+	module := fs.String("module", "", "bibliothèque PKCS#11 du token (Linux, macOS)")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag errors are explicit.
 	}
-	card, err := piv.Open(*reader)
+	card, err := openPIV(*reader, *tokenFlag)
 	if err != nil {
-		return err //nolint:wrapcheck // messages for the user.
+		return err
 	}
-	defer card.Close() //nolint:errcheck // nothing to do on failure.
-	id, err := card.Identifier()
-	if err != nil {
-		return err //nolint:wrapcheck // messages for the user.
-	}
-	fmt.Printf("Lecteur : %s\nCarte : %s %s\nNuméro : %s\n", card.Reader, card.Model(), card.Version, id)
-	if n, err := card.PINRetries(); err == nil {
-		fmt.Printf("Essais de code PIN restants : %d\n", n)
-	}
-	cert, err := card.Certificate()
-	if err != nil {
-		return err //nolint:wrapcheck // messages for the user.
+	var cert *x509.Certificate
+	if card != nil {
+		defer card.Close() //nolint:errcheck // nothing to do on failure.
+		id, err := card.Identifier()
+		if err != nil {
+			return err //nolint:wrapcheck // messages for the user.
+		}
+		fmt.Printf("Lecteur : %s\nCarte PIV : %s %s\nNuméro : %s\n", card.Reader, card.Model(), card.Version, id)
+		if n, err := card.PINRetries(); err == nil {
+			fmt.Printf("Essais de code PIN restants : %d\n", n)
+		}
+		if cert, err = card.Certificate(); err != nil {
+			return err //nolint:wrapcheck // messages for the user.
+		}
+	} else {
+		tok, closeTok, err := openToken(*reader, *module)
+		if err != nil {
+			return err
+		}
+		defer closeTok()
+		serial, model, version := tok.Describe()
+		fmt.Printf("Token : %s %s\nNuméro : %s\n", model, version, serial)
+		if locked, final, _, err := tok.PINState(); err == nil && (locked || final) {
+			fmt.Println("Code PIN : bloqué ou au dernier essai")
+		}
+		if cert, err = tok.Certificate(); err != nil {
+			return err //nolint:wrapcheck // messages for the user.
+		}
 	}
 	if cert == nil {
-		fmt.Println("Certificat d'ouverture de session : aucun")
+		fmt.Println("Certificat d'ouverture de session LibreDS : aucun")
 		return nil
 	}
 	fmt.Printf("Certificat d'ouverture de session : %s, émis par %s, valable jusqu'au %s\n",

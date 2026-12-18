@@ -1,7 +1,9 @@
-# Cartes à puce (PIV) et PKINIT
+# Cartes à puce, clés PIV, tokens et PKINIT
 
 LibreDS 0.8.0 ouvre les sessions **Windows** et **Linux** avec une **clé PIV** (YubiKey 5, Nitrokey 3,
-Token2 PIV, cartes PIV avec lecteur…) et son code PIN, à la place du mot de passe de l'annuaire :
+Token2 PIV, cartes PIV avec lecteur…) et son code PIN, à la place du mot de passe de l'annuaire. Depuis la
+0.8.1, les **tokens** d'entreprise sans application PIV (clés cryptographiques USB de type SafeNet eToken,
+Thales IDPrime, Feitian ePass…) sont aussi pris en charge, par le pilote de leur fabricant :
 
 - la paire de clés est **générée sur la carte** et n'en sort jamais ;
 - le **code PIN** est choisi sur le poste où l'on enrôle la carte et ne le quitte pas ;
@@ -98,7 +100,7 @@ L'enrôlement se fait avec `libreds-cli` sur un poste où la carte est branchée
 - Linux : paquet `libreds-cli` et le service `pcscd` (`sudo apt install libreds-cli pcscd`) ;
 - Windows : `libreds-cli.exe`, à télécharger depuis Mon espace ; aucun pilote à installer.
 
-`libreds-cli` parle à la carte en PC/SC, sans OpenSC ni PKCS#11. Il faut un **code d'enrôlement** à usage
+`libreds-cli` parle à une carte PIV en PC/SC, sans OpenSC ni PKCS#11 (un token sans application PIV passe par son pilote : voir plus bas). Il faut un **code d'enrôlement** à usage
 unique, valable 15 minutes, créé :
 
 - par l'utilisateur dans **Mon espace → Cartes à puce → Enrôler une carte** (son code de double
@@ -152,12 +154,44 @@ les clés et certificats PIV de la carte.
 Un enrôlement interrompu (carte retirée, réseau coupé) se reprend avec un nouveau code : la console reprend
 les secrets déjà posés sur cette carte.
 
+### Tokens sans application PIV (0.8.1)
+
+Une clé cryptographique USB d'entreprise (token) a souvent sa propre application et son logiciel : elle
+ressemble à une clé USB, mais contient une puce de carte à puce, avec un code PIN. Quand la carte n'a pas
+d'application PIV, `libreds-cli smartcard enroll` passe automatiquement par son pilote (`--token` force ce
+mode, par exemple pour un token qui a aussi une application PIV gérée par son fabricant) :
+
+- **Windows** : le pilote de carte installé (celui de Windows ou du logiciel du fabricant), par le fournisseur
+  de stockage de clés des cartes à puce. Rien à ajouter.
+- **Linux** et **macOS** : PKCS#11, par p11-kit (tous les modules enregistrés : OpenSC, bibliothèques des
+  fabricants), sinon OpenSC. `--module` indique la bibliothèque du fabricant, par exemple
+  `--module /usr/lib/libeTPkcs11.so`. Paquets : `sudo apt install pcscd opensc-pkcs11`.
+
+Différences avec une clé PIV :
+
+- LibreDS **ne touche pas au code d'administration** du token (« SO PIN » ou clé d'administration) : il reste
+  à qui a fourni le token. Aucun secret du token n'est conservé par la console.
+- Le **code PIN actuel** du token est demandé (PIN d'usine ou donné par le service informatique). S'il est
+  trop facile à deviner (moins de 6 caractères, suite, PIN d'usine connu), il faut en choisir un nouveau :
+  sous Linux, `libreds-cli` le change ; sous Windows, changez-le d'abord avec **Ctrl+Alt+Suppr → Modifier un
+  mot de passe → carte à puce** (ou l'outil du fabricant), puis recommencez avec un nouveau code.
+- Le nombre d'essais restants n'est pas toujours connu : `libreds-cli` s'arrête après deux codes PIN refusés,
+  ou dès que le token signale son dernier essai.
+- Un PIN bloqué se débloque avec l'outil du fabricant (code d'administration).
+- La clé (RSA 2048) est créée à côté de celles déjà présentes, qui ne sont pas touchées ; seuls les anciens
+  certificats et clés de LibreDS sont retirés au renouvellement.
+- Le format des clés écrites dépend du pilote : enrôlez de préférence le token sur le système où il servira
+  (Windows pour une session Windows), ou avec le logiciel du fabricant installé des deux côtés.
+
+`libreds-cli smartcard status --token` montre le token, son numéro et le certificat LibreDS présent.
+
 ## Renouveler
 
 Avant la fin du certificat, **Renouveler** (Mon espace, ou la fiche de l'utilisateur pour un administrateur)
 donne un code de renouvellement. `libreds-cli smartcard enroll` demande alors le **code PIN actuel** (et
 s'arrête quand il ne reste qu'un essai), génère une nouvelle clé et écrit le nouveau certificat. Le code PIN,
-le PUK et la clé de gestion ne changent pas ; l'ancien certificat est révoqué.
+le PUK et la clé de gestion ne changent pas ; l'ancien certificat est révoqué. Un token est reconnu par son
+numéro ou par le certificat LibreDS qu'il porte (Windows et Linux ne le numérotent pas de la même façon).
 
 ## Suspendre, révoquer
 
@@ -198,8 +232,9 @@ de ticket Kerberos, ce qui suffit pour les ouvertures de session en ligne.
 `smartcard.resume`, `smartcard.revoke`, `smartcard.kdc_cert` (certificat d'un contrôleur). Jamais le PUK, la
 clé de gestion ni le code PIN.
 
-## Hors de la 0.8.0
+## Hors de la 0.8.1
 
-Prévu dans les versions 0.8.x : déblocage du PIN en libre-service depuis Mon espace (avec le PUK scellé),
+Prévu dans les versions 0.8.x : déblocage du PIN en libre-service depuis Mon espace (avec le PUK scellé, clés
+PIV seulement),
 fichier `.p12` sur clé USB pour les usages secondaires, connexion SSO par certificat client, S/MIME, et VPN /
 802.1X par certificat. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.

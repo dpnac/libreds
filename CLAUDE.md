@@ -334,6 +334,14 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   PC/SC par le socket de pcscd sous Linux, `winscard.dll` sous Windows ; simulateur `piv/pivsim`), `internal/scenroll`
   (parcours d'enrôlement, `CheckPIN`), `cmd/libreds-cli/smartcard.go`. Test réel : `LIBREDS_TEST_VPCD=127.0.0.1:35963`
   (vsmartcard `vpcd` + pcscd lancé avec `--disable-polkit`). Doc `docs/cartes-a-puce.md`.
+  Tokens sans application PIV (0.8.1, migration `0035`, `smartcards.card_kind` `piv` | `token`) : `scenroll.Token` /
+  `EnrollToken` (PIN du token gardé sauf s'il est faible ; aucun secret conservé ; deux PIN refusés au plus si les
+  essais sont inconnus), `internal/p11` (PKCS#11 par purego, sans cgo : `libreds-cli` lié dynamiquement sous Linux ;
+  p11-kit puis OpenSC, `--module`), `internal/winsc` (Windows : KSP des cartes à puce, GUID par la CSP `PP_SMARTCARD_GUID`,
+  PIN vérifié à `NCryptFinalizeKey`, pas de changement de PIN), objets marqués `LibreDS` / conteneurs `libreds-*`,
+  certificats reconnus par l'émetteur `LibreDS Smart Card CA`. Renouvellement d'un token : numéro ou certificat
+  présenté (`CardInfo.Certificate`). `libreds-cli` essaie PIV puis le token (`piv.ErrNoPIV`, `--token`). Test réel :
+  SoftHSM (`internal/p11/p11test`, `softhsm2-util`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

@@ -225,14 +225,17 @@ nfpms:
     formats: [deb, rpm]
     recommends:
       - openssh-client
-    # Smart card enrollment (libreds-cli smartcard): the PC/SC daemon.
+    # Smart card enrollment (libreds-cli smartcard): the PC/SC daemon, and
+    # OpenSC's PKCS#11 module for tokens without PIV application.
     overrides:
       deb:
         suggests:
           - pcscd
+          - opensc-pkcs11
       rpm:
         suggests:
           - pcsc-lite
+          - opensc
     contents:
       - src: LICENSE
         dst: /usr/share/doc/libreds-cli/copyright

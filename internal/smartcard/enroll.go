@@ -1,12 +1,14 @@
 package smartcard
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
@@ -45,16 +47,32 @@ type Enrollment struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
+// Kinds of cards.
+const (
+	// KindPIV is a PIV card libreds-cli drives itself: LibreDS keeps its
+	// PUK and management key.
+	KindPIV = "piv"
+	// KindToken is a card driven through its middleware (Windows smart
+	// card key storage provider, PKCS#11): LibreDS keeps no secret of it.
+	KindToken = "token"
+)
+
 // CardInfo describes the card libreds-cli found.
 type CardInfo struct {
+	Kind    string `json:"kind"` // piv (default) or token
 	Serial  string `json:"serial"`
 	Model   string `json:"model"`
 	Version string `json:"version"`
+	// Certificate is the LibreDS certificate found on a token (PEM): the
+	// token's identifier may differ from one middleware to another, so a
+	// renewal also recognizes the card by it.
+	Certificate string `json:"certificate,omitempty"`
 }
 
 // Begun is what libreds-cli gets when it starts an enrollment: the
 // session secret for the next call, the account, and the PIV secrets to
-// set on a new card (the current ones on a renewal; no PUK then).
+// set on a new card (the current ones on a renewal; no PUK then). A
+// token gets no secret.
 type Begun struct {
 	Secret        string `json:"secret"`
 	Login         string `json:"login"`
@@ -62,7 +80,7 @@ type Begun struct {
 	DisplayName   string `json:"display_name"`
 	Renewal       bool   `json:"renewal"`
 	PUK           string `json:"puk,omitempty"`
-	ManagementKey string `json:"management_key"` // hexadecimal
+	ManagementKey string `json:"management_key,omitempty"` // hexadecimal
 }
 
 // Issued is the certificate to write in the card's PIV authentication
@@ -221,6 +239,21 @@ func (s *Service) Begin(ctx context.Context, code string, info CardInfo) (Begun,
 	if info.Serial == "" {
 		return Begun{}, FieldErrors{"serial": "required"}
 	}
+	switch info.Kind {
+	case "":
+		info.Kind = KindPIV
+	case KindPIV, KindToken:
+	default:
+		return Begun{}, FieldErrors{"kind": "invalid"}
+	}
+	var presented []byte
+	if info.Certificate != "" {
+		block, _ := pem.Decode([]byte(info.Certificate))
+		if block == nil || block.Type != "CERTIFICATE" {
+			return Begun{}, FieldErrors{"certificate": "invalid"}
+		}
+		presented = block.Bytes
+	}
 	var out Begun
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var id, userID, cardID string
@@ -244,7 +277,8 @@ WHERE code_hash = $1 AND status = 'new' AND expires_at > now() FOR UPDATE`, hash
 		}
 		out = Begun{Login: u.Login, UPN: u.UPN, DisplayName: u.DisplayName}
 		var other string
-		err = tx.QueryRow(ctx, `SELECT id FROM smartcards WHERE card_serial = $1 AND status IN ('active', 'suspended') LIMIT 1`, info.Serial).Scan(&other)
+		err = tx.QueryRow(ctx, `SELECT id FROM smartcards WHERE card_kind = $1 AND card_serial = $2 AND status IN ('active', 'suspended') LIMIT 1`,
+			info.Kind, info.Serial).Scan(&other)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read smart cards: %w", err)
 		}
@@ -256,21 +290,47 @@ WHERE code_hash = $1 AND status = 'new' AND expires_at > now() FOR UPDATE`, hash
 			if c.Status != StatusActive || c.UserID != u.GUID {
 				return ErrState
 			}
-			if c.CardSerial != info.Serial {
+			if c.CardKind != info.Kind {
 				return ErrCardInUse
 			}
+			if info.Kind == KindToken {
+				var der []byte
+				if err := tx.QueryRow(ctx, `SELECT certificate FROM smartcards WHERE id = $1`, c.ID).Scan(&der); err != nil {
+					return fmt.Errorf("read smart card: %w", err)
+				}
+				if c.CardSerial != info.Serial && (presented == nil || !bytes.Equal(presented, der)) {
+					return ErrCardInUse
+				}
+				cardID, out.Renewal = c.ID, true
+			} else if c.CardSerial != info.Serial {
+				return ErrCardInUse
+			}
+		}
+		if renew != nil && info.Kind == KindPIV {
 			var sealed []byte
-			if err := tx.QueryRow(ctx, `SELECT management_key FROM smartcards WHERE id = $1`, c.ID).Scan(&sealed); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT management_key FROM smartcards WHERE id = $1`, *renew).Scan(&sealed); err != nil {
 				return fmt.Errorf("read smart card: %w", err)
 			}
-			mk, err := s.box.Open(sealed, mgmtAD(c.ID))
+			mk, err := s.box.Open(sealed, mgmtAD(*renew))
 			if err != nil {
 				return fmt.Errorf("open smart card management key: %w", err)
 			}
-			cardID, out.Renewal, out.ManagementKey = c.ID, true, string(mk)
+			cardID, out.Renewal, out.ManagementKey = *renew, true, string(mk)
+		}
+		if renew != nil {
 			if _, err := tx.Exec(ctx, `UPDATE smartcards SET card_model = $2, card_version = $3, updated_at = now() WHERE id = $1`,
-				c.ID, info.Model, info.Version); err != nil {
+				cardID, info.Model, info.Version); err != nil {
 				return fmt.Errorf("update smart card: %w", err)
+			}
+		} else if info.Kind == KindToken {
+			if other != "" {
+				return ErrCardInUse
+			}
+			if err := tx.QueryRow(ctx, `
+INSERT INTO smartcards (user_id, login, upn, card_kind, card_serial, card_model, card_version, enrolled_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, u.GUID, u.Login, u.UPN, KindToken, info.Serial, info.Model, info.Version,
+				audit.ActorFrom(ctx).Name).Scan(&cardID); err != nil {
+				return fmt.Errorf("create smart card: %w", err)
 			}
 		} else {
 			if other != "" {
@@ -315,7 +375,8 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, u.GUID, u.Login, u.UPN, info.
 			return fmt.Errorf("start smart card enrollment: %w", err)
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: "smartcard.enrollment_begin", TargetType: "smartcard", TargetID: cardID, TargetName: u.Login,
-			After: map[string]any{"enrollment": id, "renewal": out.Renewal, "card_serial": info.Serial, "card_model": info.Model, "secrets_reused": reused}})
+			After: map[string]any{"enrollment": id, "renewal": out.Renewal, "card_kind": info.Kind, "card_serial": info.Serial,
+				"card_model": info.Model, "secrets_reused": reused}})
 	})
 	if err != nil {
 		return Begun{}, err //nolint:wrapcheck // wrapped inside.
@@ -331,7 +392,7 @@ func (s *Service) previousSecrets(ctx context.Context, tx pgx.Tx, serial string)
 	var sealedPUK, sealedMK []byte
 	err = tx.QueryRow(ctx, `
 SELECT id, puk, management_key FROM smartcards
-WHERE card_serial = $1 AND status IN ('pending', 'revoked') AND puk IS NOT NULL AND management_key IS NOT NULL
+WHERE card_kind = 'piv' AND card_serial = $1 AND status IN ('pending', 'revoked') AND puk IS NOT NULL AND management_key IS NOT NULL
 ORDER BY updated_at DESC LIMIT 1`, serial).Scan(&id, &sealedPUK, &sealedMK)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
@@ -413,7 +474,8 @@ UPDATE smartcards SET status = 'active', reason = '', upn = $2, cert_serial = $3
 			return fmt.Errorf("store smart card certificate: %w", err)
 		}
 		// Enrollments of this card that stopped before their certificate.
-		if _, err := tx.Exec(ctx, `DELETE FROM smartcards WHERE card_serial = $1 AND status = 'pending' AND id <> $2`, before.CardSerial, cardID); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM smartcards WHERE card_kind = $1 AND card_serial = $2 AND status = 'pending' AND id <> $3`,
+			before.CardKind, before.CardSerial, cardID); err != nil {
 			return fmt.Errorf("drop unfinished smart cards: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE smartcard_enrollments SET status = 'done', secret_hash = NULL WHERE id = $1`, id); err != nil {

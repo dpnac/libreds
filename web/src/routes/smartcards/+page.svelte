@@ -199,7 +199,7 @@
 						{@const [label, cls] = smartcardStatus[c.status] ?? [c.status, '']}
 						<tr>
 							<td><b>{c.login}</b><div class="muted small mono">{c.upn}</div></td>
-							<td>{c.card_model || '—'}{c.card_version ? ` ${c.card_version}` : ''}<div class="muted small mono">n° {c.card_serial}</div></td>
+							<td>{c.card_model || '—'}{c.card_version ? ` ${c.card_version}` : ''}<div class="muted small mono">{c.card_kind === 'token' ? 'token' : 'PIV'} · n° {c.card_serial}</div></td>
 							<td><span class="chip {cls}">{label}</span>{#if c.reason}<div class="muted small">{smartcardReasons[c.reason] ?? c.reason}</div>{/if}</td>
 							<td class="small">{c.not_after ? `jusqu’au ${formatDay(c.not_after)}` : '—'}</td>
 							<td class="small">{c.enrolled_by || '—'}</td>

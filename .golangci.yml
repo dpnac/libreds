@@ -41,6 +41,12 @@ linters:
         linters: [gosec, wrapcheck, noctx, bodyclose]
       - path: internal/piv/pivsim/
         linters: [gosec]
+      # Calls into C (PKCS#11 modules, ncrypt.dll): unsafe is the point.
+      - path: internal/(p11|winsc)/
+        text: "G103:"
+        linters: [gosec]
+      - path: internal/p11/p11test/
+        linters: [noctx]
 formatters:
   enable:
     - gofmt

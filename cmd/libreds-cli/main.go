@@ -1,6 +1,7 @@
 // Command libreds-cli is the LibreDS command for users: libreds-cli ssh
 // login gets a short SSH certificate approved in Mon espace; libreds-cli
-// smartcard enroll prepares a PIV card for Windows and Linux logon.
+// smartcard enroll prepares a PIV card or a token for Windows and Linux
+// logon.
 package main
 
 import (
@@ -33,9 +34,11 @@ const usage = `usage:
   libreds-cli ssh known-hosts [--url URL] [--ca-file FICHIER] [--file FICHIER]
       fait confiance aux certificats d'hôte des serveurs du domaine (~/.ssh/known_hosts)
   libreds-cli smartcard enroll [--url URL] [--ca-file FICHIER] [--code CODE] [--reader LECTEUR]
-      enrôle (ou renouvelle) une carte à puce ou clé PIV avec un code d'enrôlement donné dans
-      Mon espace ou par un administrateur : clé générée sur la carte, code PIN choisi ici
-  libreds-cli smartcard status [--reader LECTEUR]
+                              [--token] [--module BIBLIOTHÈQUE]
+      enrôle (ou renouvelle) une carte à puce, une clé PIV ou un token avec un code d'enrôlement
+      donné dans Mon espace ou par un administrateur : clé générée sur la carte, code PIN saisi
+      ici. Une carte sans application PIV passe par son pilote (Windows) ou PKCS#11 (--module)
+  libreds-cli smartcard status [--reader LECTEUR] [--token] [--module BIBLIOTHÈQUE]
       affiche la carte insérée et son certificat d'ouverture de session
   libreds-cli version
 
