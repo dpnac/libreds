@@ -87,6 +87,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	aps := apppass.New(pool)
 	dir := dirsvc.New(pool, func(ctx context.Context) (dirsvc.Connector, error) { return dcSvc.Directory(ctx) }, dc.ServiceAccount)
 	dir.SetRevoker(aps)
+	dir.SetCertificateRevoker(sshSvc)
 	radiusSvc := radius.New(pool, box)
 	radiusSvc.Dir = func(context.Context) (radius.Directory, error) { return dir, nil }
 	s, err := New(Options{

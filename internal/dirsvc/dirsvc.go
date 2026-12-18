@@ -52,7 +52,19 @@ type Service struct {
 	revoker CredentialRevoker
 	// sessions ends a leaving user's single sign-on sessions.
 	sessions CredentialRevoker
+	// certs revokes a leaving user's SSH certificates.
+	certs CertificateRevoker
 }
+
+// CertificateRevoker revokes the certificates issued to a user that are
+// still valid (sshca.Service); reason is disabled, deleted or
+// password_reset.
+type CertificateRevoker interface {
+	RevokeCertificates(ctx context.Context, u directory.User, reason string) (int, error)
+}
+
+// SetCertificateRevoker sets what revokes a leaving user's certificates.
+func (s *Service) SetCertificateRevoker(r CertificateRevoker) { s.certs = r }
 
 // CredentialRevoker removes the credentials LibreDS keeps for a user
 // outside the directory, and reports how many it removed.

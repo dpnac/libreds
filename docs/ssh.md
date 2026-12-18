@@ -14,10 +14,22 @@ exportées. Seules leurs clés publiques sont diffusées.
 Page **Autorité SSH** (Authentification), permission `policies.write` :
 
 - **Activer l'autorité SSH** (désactivée par défaut) ;
-- **Validité des certificats d'utilisateur** : 1 à 24 heures (12 par défaut).
+- **Validité des certificats d'utilisateur** : 1 à 24 heures (12 par défaut) ;
+- **Autorisé par les certificats d'utilisateur** (0.7.6) : terminal, transfert de l'agent SSH et transfert de
+  ports cochés par défaut ; transfert X11 et script `~/.ssh/rc` décochés. Chaque case ajoute l'extension OpenSSH
+  correspondante (`permit-pty`, `permit-agent-forwarding`, `permit-port-forwarding`, `permit-X11-forwarding`,
+  `permit-user-rc`) aux certificats émis ensuite.
 
-Un certificat ne peut pas être révoqué : une courte durée limite l'usage d'une clé perdue ou d'un compte
-désactivé. Les clés de l'autorité sont conservées quand on la désactive puis la réactive.
+## Révocation
+
+LibreDS garde la liste des certificats d'utilisateur émis jusqu'à leur expiration (numéro de série, compte,
+empreinte de la clé ; jamais le certificat). Quand un compte est **désactivé** (départ compris),
+**supprimé** ou que son **mot de passe est réinitialisé** par un administrateur, ses certificats encore
+valables sont révoqués (audit `ssh.user_cert.revoke`, avec le nombre et la raison). Les serveurs reçoivent
+les numéros révoqués dans leur politique (une minute au plus) ; l'agent 0.7.6 ou plus récent les écrit dans
+une liste de révocation OpenSSH (KRL, `/etc/ssh/libreds_revoked.krl`, option `RevokedKeys`), que sshd relit
+à chaque connexion. Un agent plus ancien ignore la liste : seule la durée de validité limite alors un
+certificat. Les clés de l'autorité sont conservées quand on la désactive puis la réactive.
 
 ## Utilisateurs
 
@@ -112,14 +124,15 @@ CanonicalDomains entreprise.lan
 | Fichier | Contenu |
 |---|---|
 | `/etc/ssh/libreds_user_ca.pub` | clé publique de l'autorité des utilisateurs |
-| `/etc/ssh/sshd_config.d/libreds.conf` | `TrustedUserCAKeys`, `AuthorizedPrincipalsCommand`, `HostCertificate` |
+| `/etc/ssh/sshd_config.d/libreds.conf` | `TrustedUserCAKeys`, `RevokedKeys`, `AuthorizedPrincipalsCommand`, `HostCertificate` |
+| `/etc/ssh/libreds_revoked.krl` | certificats révoqués (KRL, vide si aucun ; sshd refuse toute clé si le fichier manque) |
 | `/etc/ssh/libreds_host_cert.pub` | certificat de la clé d'hôte `ssh_host_ed25519_key`, valable 90 jours |
 
 `AuthorizedPrincipalsCommand /usr/bin/libreds-agent ssh-principals %u` (lancé par sshd en `nobody`) ne
 renvoie rien pour un compte de `/etc/passwd` (root, comptes locaux) : un certificat ne les ouvre jamais.
 L'agent vérifie la configuration (`sshd -t`) avant de recharger `ssh`, et remet l'ancienne en cas de
 refus. Le certificat d'hôte est renouvelé 30 jours avant son expiration, ou quand la clé d'hôte ou le nom du
-serveur change (audit `ssh.host_cert`). Désactiver l'autorité retire ces trois fichiers.
+serveur change (audit `ssh.host_cert`). Désactiver l'autorité retire ces fichiers.
 
 Prérequis : `openssh-server` et la ligne `Include /etc/ssh/sshd_config.d/*.conf` dans `/etc/ssh/sshd_config`
 (par défaut sur Debian 12 et 13, Ubuntu 22.04 et suivantes, RHEL 9). Sans elle, l'erreur est remontée dans
@@ -128,8 +141,9 @@ la console (Ordinateurs) et rien n'est écrit.
 Vérifier sur un serveur :
 
 ```sh
-sudo sshd -T | grep -Ei 'trustedusercakeys|authorizedprincipalscommand|hostcertificate'
+sudo sshd -T | grep -Ei 'trustedusercakeys|revokedkeys|authorizedprincipalscommand|hostcertificate'
 libreds-agent ssh-principals emma.moreau
+ssh-keygen -Q -f /etc/ssh/libreds_revoked.krl emma.moreau-cert.pub   # REVOKED ou ok
 ```
 
 Les ordinateurs Windows et les contrôleurs de domaine ne sont pas concernés.
@@ -137,7 +151,7 @@ Les ordinateurs Windows et les contrôleurs de domaine ne sont pas concernés.
 ## Audit
 
 `ssh.settings_update`, `ssh.user_cert` (compte, origine `account` ou `cli`, empreinte de la clé, numéro de
-série, expiration ; jamais le certificat), `ssh.host_cert`, `ssh.cli_denied`.
+série, expiration ; jamais le certificat), `ssh.user_cert.revoke`, `ssh.host_cert`, `ssh.cli_denied`.
 
 ## API
 
@@ -154,6 +168,7 @@ Les routes publiques et celles de Mon espace sont aussi servies sur un point d'e
 
 ## Limites
 
-- Pas de révocation : la durée de validité est la seule limite (12 heures par défaut).
+- Pas de révocation manuelle d'un certificat isolé : désactiver le compte ou réinitialiser son mot de passe
+  révoque tous ses certificats.
 - Les principaux sont le nom du compte ; l'accès aux serveurs reste décidé par les règles d'accès (HBAC).
 - Les contrôleurs de domaine et Windows (OpenSSH Server) ne sont pas configurés.

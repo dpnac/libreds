@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,17 +68,44 @@ type Settings struct {
 	HostCA    string    `json:"host_ca,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
+	// Permit lists what user certificates allow (OpenSSH extensions).
+	Permit Permit `json:"permit"`
+}
+
+// Permit is what a user certificate allows besides a session: each true
+// field adds its OpenSSH extension (permit-…).
+type Permit struct {
+	PTY             bool `json:"pty"`
+	AgentForwarding bool `json:"agent_forwarding"`
+	PortForwarding  bool `json:"port_forwarding"`
+	X11Forwarding   bool `json:"x11_forwarding"`
+	UserRC          bool `json:"user_rc"`
+}
+
+// Extensions are the certificate extensions of p.
+func (p Permit) Extensions() map[string]string {
+	ext := map[string]string{}
+	for name, on := range map[string]bool{
+		"permit-pty": p.PTY, "permit-agent-forwarding": p.AgentForwarding, "permit-port-forwarding": p.PortForwarding,
+		"permit-X11-forwarding": p.X11Forwarding, "permit-user-rc": p.UserRC,
+	} {
+		if on {
+			ext[name] = ""
+		}
+	}
+	return ext
 }
 
 // AuditView is what the audit records (public keys only).
 func (s Settings) AuditView() map[string]any {
-	return map[string]any{"enabled": s.Enabled, "user_validity_hours": s.UserValidityHours}
+	return map[string]any{"enabled": s.Enabled, "user_validity_hours": s.UserValidityHours, "permit": s.Permit}
 }
 
 // SettingsInput changes some settings; nil fields are kept.
 type SettingsInput struct {
-	Enabled           *bool `json:"enabled"`
-	UserValidityHours *int  `json:"user_validity_hours"`
+	Enabled           *bool   `json:"enabled"`
+	UserValidityHours *int    `json:"user_validity_hours"`
+	Permit            *Permit `json:"permit"`
 }
 
 // Service implements the authority.
@@ -96,8 +124,11 @@ func caAD(kind string) []byte { return []byte("ssh-ca:" + kind) }
 
 func readSettings(ctx context.Context, q db.Querier) (Settings, error) {
 	var st Settings
-	if err := q.QueryRow(ctx, `SELECT enabled, user_validity_hours, updated_at, updated_by FROM ssh_settings`).
-		Scan(&st.Enabled, &st.UserValidityHours, &st.UpdatedAt, &st.UpdatedBy); err != nil {
+	if err := q.QueryRow(ctx, `
+SELECT enabled, user_validity_hours, updated_at, updated_by,
+       permit_pty, permit_agent_forwarding, permit_port_forwarding, permit_x11_forwarding, permit_user_rc
+FROM ssh_settings`).Scan(&st.Enabled, &st.UserValidityHours, &st.UpdatedAt, &st.UpdatedBy,
+		&st.Permit.PTY, &st.Permit.AgentForwarding, &st.Permit.PortForwarding, &st.Permit.X11Forwarding, &st.Permit.UserRC); err != nil {
 		return st, fmt.Errorf("read SSH settings: %w", err)
 	}
 	rows, err := q.Query(ctx, `SELECT kind, public_key FROM ssh_ca_keys`)
@@ -141,6 +172,9 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Setting
 			}
 			after.UserValidityHours = *in.UserValidityHours
 		}
+		if in.Permit != nil {
+			after.Permit = *in.Permit
+		}
 		if after.Enabled {
 			for _, kind := range []string{KindUser, KindHost} {
 				if err := s.ensureKey(ctx, tx, kind); err != nil {
@@ -149,8 +183,11 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Setting
 			}
 		}
 		after.UpdatedBy = audit.ActorFrom(ctx).Name
-		if _, err := tx.Exec(ctx, `UPDATE ssh_settings SET enabled = $1, user_validity_hours = $2, updated_at = now(), updated_by = $3`,
-			after.Enabled, after.UserValidityHours, after.UpdatedBy); err != nil {
+		p := after.Permit
+		if _, err := tx.Exec(ctx, `
+UPDATE ssh_settings SET enabled = $1, user_validity_hours = $2, updated_at = now(), updated_by = $3,
+    permit_pty = $4, permit_agent_forwarding = $5, permit_port_forwarding = $6, permit_x11_forwarding = $7, permit_user_rc = $8`,
+			after.Enabled, after.UserValidityHours, after.UpdatedBy, p.PTY, p.AgentForwarding, p.PortForwarding, p.X11Forwarding, p.UserRC); err != nil {
 			return fmt.Errorf("update SSH settings: %w", err)
 		}
 		if after, err = readSettings(ctx, tx); err != nil {
@@ -322,12 +359,16 @@ func (s *Service) signUser(ctx context.Context, q db.Querier, req UserRequest) (
 	cert := &ssh.Certificate{
 		Key: key, Serial: n, CertType: ssh.UserCert, KeyId: fmt.Sprintf("libreds:%s:%d", login, n),
 		ValidPrincipals: principals, ValidAfter: uint64(now.Add(-clockSkew).Unix()), ValidBefore: uint64(until.Unix()), //nolint:gosec // positive times.
-		Permissions: ssh.Permissions{Extensions: map[string]string{
-			"permit-X11-forwarding": "", "permit-agent-forwarding": "", "permit-port-forwarding": "", "permit-pty": "", "permit-user-rc": "",
-		}},
+		Permissions: ssh.Permissions{Extensions: st.Permit.Extensions()},
 	}
 	if err := cert.SignCert(rand.Reader, sig); err != nil {
 		return UserCert{}, fmt.Errorf("sign: %w", err)
+	}
+	// Kept until it expires, to be revoked with its account.
+	if _, err := q.Exec(ctx, `
+INSERT INTO ssh_user_certs (serial, user_id, login, fingerprint, source, valid_before) VALUES ($1, $2, $3, $4, $5, $6)`,
+		strconv.FormatUint(n, 10), req.UserID, login, Fingerprint(key), req.Source, until); err != nil {
+		return UserCert{}, fmt.Errorf("record SSH certificate: %w", err)
 	}
 	out := UserCert{Certificate: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(cert))) + " " + login,
 		Principals: principals, ValidBefore: until, Serial: fmt.Sprint(n), Fingerprint: Fingerprint(key)}

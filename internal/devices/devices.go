@@ -117,6 +117,9 @@ type SSHAuthority interface {
 	// UserCAKeys returns the keys sshd trusts for user certificates, nil
 	// when the authority is off.
 	UserCAKeys(ctx context.Context) ([]string, error)
+	// RevokedSerials returns the serials of revoked user certificates
+	// still valid.
+	RevokedSerials(ctx context.Context) ([]uint64, error)
 	// HostCertificate returns a new host certificate when current is not
 	// good any more, "" otherwise.
 	HostCertificate(ctx context.Context, deviceID, deviceName string, names []string, hostKey, current string) (string, error)
@@ -743,6 +746,7 @@ type ruleRow struct {
 
 type policyInputs struct {
 	ssh      []string // user CA keys
+	revoked  []uint64 // revoked user certificates
 	cas      []string
 	auth     []string
 	domain   agentproto.Domain
@@ -770,6 +774,11 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 	if s.SSH != nil {
 		if in.ssh, err = s.SSH.UserCAKeys(ctx); err != nil {
 			return in, fmt.Errorf("SSH authority: %w", err)
+		}
+		if len(in.ssh) > 0 {
+			if in.revoked, err = s.SSH.RevokedSerials(ctx); err != nil {
+				return in, fmt.Errorf("SSH authority: %w", err)
+			}
 		}
 	}
 	if in.settings, err = readSettings(ctx, q); err != nil {
@@ -852,7 +861,7 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas,
 		IntegratedAuthHosts: in.auth}
 	if len(in.ssh) > 0 {
-		p.SSH = &agentproto.SSHPolicy{UserCAKeys: in.ssh}
+		p.SSH = &agentproto.SSHPolicy{UserCAKeys: in.ssh, RevokedSerials: in.revoked}
 	}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)

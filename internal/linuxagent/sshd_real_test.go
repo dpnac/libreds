@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/testdb"
@@ -73,10 +74,15 @@ func TestRealSSHD(t *testing.T) {
 		t.Fatalf("host certificate: %q, %v", cert, err)
 	}
 	a := &Linux{Root: dir}
+	emptyKRL, err := revocationList(&agentproto.SSHPolicy{UserCAKeys: []string{st.UserCA}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
 		"host_key":    string(pem.EncodeToMemory(block)),
 		sshHostCert:   cert + "\n",
 		sshUserCAFile: header + st.UserCA + "\n",
+		sshRevoked:    string(emptyKRL),
 	}
 	for f, data := range files {
 		p := a.path(f)
@@ -122,19 +128,26 @@ func TestRealSSHD(t *testing.T) {
 	}
 
 	hostCA, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(st.HostCA))
-	login := func(user, certLogin string) (string, error) {
+	var dial func(user string, cs ssh.Signer) (string, error)
+	sign := func(certLogin string) (ssh.Signer, error) {
 		_, priv, _ := ed25519.GenerateKey(rand.Reader)
 		signer, _ := ssh.NewSignerFromKey(priv)
 		uc, err := ca.SignUser(ctx, sshca.UserRequest{PublicKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey())),
 			UserID: "u1", Login: certLogin, Domain: "example.test", Source: "account"})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		k, _, _, _, _ := ssh.ParseAuthorizedKey([]byte(uc.Certificate))
-		cs, err := ssh.NewCertSigner(k.(*ssh.Certificate), signer)
+		return ssh.NewCertSigner(k.(*ssh.Certificate), signer) //nolint:wrapcheck // test.
+	}
+	login := func(user, certLogin string) (string, error) {
+		cs, err := sign(certLogin)
 		if err != nil {
 			return "", err
 		}
+		return dial(user, cs)
+	}
+	dial = func(user string, cs ssh.Signer) (string, error) {
 		checker := &ssh.CertChecker{IsHostAuthority: func(auth ssh.PublicKey, _ string) bool {
 			return bytes.Equal(auth.Marshal(), hostCA.Marshal())
 		}}
@@ -170,6 +183,35 @@ func TestRealSSHD(t *testing.T) {
 		if _, err := login(localUser, localUser); err == nil {
 			t.Fatal("local account accepted with a certificate")
 		}
+	}
+	// Revoked with its account: refused from the next list, read by sshd
+	// at each connection.
+	cs, err := sign(dirUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dial(dirUser, cs); err != nil || got != dirUser {
+		t.Fatalf("before the revocation: %q, %v", got, err)
+	}
+	if n, err := ca.RevokeUser(ctx, "u1", dirUser, "disabled"); err != nil || n == 0 {
+		t.Fatalf("revoke = %d, %v", n, err)
+	}
+	serials, err := ca.RevokedSerials(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	krl, err := revocationList(&agentproto.SSHPolicy{UserCAKeys: []string{st.UserCA}, RevokedSerials: serials})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(sshRevoked), krl, 0o644); err != nil { //nolint:gosec // test.
+		t.Fatal(err)
+	}
+	if _, err := dial(dirUser, cs); err == nil {
+		t.Fatalf("revoked certificate accepted\n%s", log.String())
+	}
+	if got, err := login(dirUser, dirUser); err != nil || got != dirUser {
+		t.Fatalf("new certificate after the revocation: %q, %v", got, err)
 	}
 	if testing.Verbose() {
 		t.Log(log.String())

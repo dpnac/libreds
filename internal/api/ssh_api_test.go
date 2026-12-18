@@ -152,6 +152,28 @@ func TestSSHAPI(t *testing.T) {
 	if cert.CertType != ssh.UserCert || !slices.Equal(cert.ValidPrincipals, principals) || until.Before(time.Now().Add(7*time.Hour)) || until.After(time.Now().Add(9*time.Hour)) {
 		t.Fatalf("certificate = %+v", cert)
 	}
+	// Extensions: a terminal, agent and port forwarding by default; X11
+	// and ~/.ssh/rc only when allowed.
+	extensions := func(c *ssh.Certificate) []string {
+		var out []string
+		for k := range c.Extensions {
+			out = append(out, k)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := extensions(cert); !slices.Equal(got, []string{"permit-agent-forwarding", "permit-port-forwarding", "permit-pty"}) {
+		t.Fatalf("extensions = %v", got)
+	}
+	if st := admin.must(200, "GET", "/ssh/settings", nil)["permit"].(map[string]any); st["pty"] != true || st["x11_forwarding"] != false {
+		t.Fatalf("permit = %v", st)
+	}
+	admin.must(200, "PUT", "/ssh/settings", map[string]any{"permit": map[string]bool{"pty": true, "x11_forwarding": true}})
+	c2 := u.must(201, "POST", "/account/ssh/certificate", map[string]any{"public_key": pub})
+	if got := extensions(parseCert(t, c2["certificate"].(string), key, userCA)); !slices.Equal(got, []string{"permit-X11-forwarding", "permit-pty"}) {
+		t.Fatalf("extensions after the change = %v", got)
+	}
+	admin.must(200, "PUT", "/ssh/settings", map[string]any{"permit": map[string]bool{"pty": true, "agent_forwarding": true, "port_forwarding": true}})
 
 	// libreds-cli itself: the code shown is approved in Mon espace.
 	cli, err := sshcli.New(env.srv.URL, "")
@@ -203,7 +225,7 @@ func TestSSHAPI(t *testing.T) {
 	anon.expectErr(400, "access_denied", "POST", "/ssh/device/token", map[string]any{"device_code": ds["device_code"]})
 
 	// Audited, without the certificates.
-	if n := auditCount(t, env, "ssh.user_cert"); n != 3 {
+	if n := auditCount(t, env, "ssh.user_cert"); n != 4 {
 		t.Errorf("ssh.user_cert entries = %d", n)
 	}
 	for _, a := range []string{"ssh.settings_update", "ssh.cli_denied"} {
@@ -221,6 +243,21 @@ func TestSSHAPI(t *testing.T) {
 		t.Fatalf("account = %v", acc)
 	}
 	u.expectErr(409, "ssh_disabled", "POST", "/account/ssh/certificate", map[string]any{"public_key": pub})
+
+	// Disabled account: its certificates still valid are revoked, and the
+	// servers get their serials.
+	admin.must(200, "PUT", "/ssh/settings", map[string]any{"enabled": true})
+	if got, _ := env.server.ssh.RevokedSerials(context.Background()); len(got) != 0 {
+		t.Fatalf("revoked before = %v", got)
+	}
+	admin.must(200, "PATCH", "/users/"+uid, map[string]any{"enabled": false})
+	revoked, err := env.server.ssh.RevokedSerials(context.Background())
+	if err != nil || len(revoked) != 4 || !slices.Contains(revoked, cert.Serial) {
+		t.Fatalf("revoked = %v, %v", revoked, err)
+	}
+	if auditCount(t, env, "ssh.user_cert.revoke") != 1 {
+		t.Error("revocation not audited")
+	}
 }
 
 // testSSHHost covers the SSH part of the agent sync: the user CA in the

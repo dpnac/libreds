@@ -232,7 +232,7 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 		action = map[bool]string{true: "users.enable", false: "users.disable"}[after.Enabled]
 	}
 	if before.Enabled && !after.Enabled {
-		if err := s.revokeSessions(ctx, after); err != nil {
+		if err := s.revokeSessions(ctx, after, "disabled"); err != nil {
 			return directory.User{}, err
 		}
 	}
@@ -268,7 +268,7 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 		break
 	}
 	// Whoever had the old password must not keep a session opened with it.
-	if err := s.revokeSessions(ctx, u); err != nil {
+	if err := s.revokeSessions(ctx, u, "password_reset"); err != nil {
 		return "", err
 	}
 	return password, s.record(ctx, audit.Entry{
@@ -277,14 +277,19 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 	})
 }
 
-// revokeSessions ends the single sign-on sessions and application tokens
-// of an account disabled, deleted or whose password an administrator reset.
-func (s *Service) revokeSessions(ctx context.Context, u directory.User) error {
-	if s.sessions == nil {
-		return nil
+// revokeSessions ends the single sign-on sessions and application tokens,
+// and revokes the SSH certificates, of an account disabled, deleted or
+// whose password an administrator reset.
+func (s *Service) revokeSessions(ctx context.Context, u directory.User, reason string) error {
+	if s.sessions != nil {
+		if _, err := s.sessions.RevokeUser(ctx, u); err != nil {
+			return fmt.Errorf("revoke sessions: %w", err)
+		}
 	}
-	if _, err := s.sessions.RevokeUser(ctx, u); err != nil {
-		return fmt.Errorf("revoke sessions: %w", err)
+	if s.certs != nil {
+		if _, err := s.certs.RevokeCertificates(ctx, u, reason); err != nil {
+			return fmt.Errorf("revoke certificates: %w", err)
+		}
 	}
 	return nil
 }
@@ -355,7 +360,7 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 			return fmt.Errorf("revoke application passwords: %w", err)
 		}
 	}
-	if err := s.revokeSessions(ctx, u); err != nil {
+	if err := s.revokeSessions(ctx, u, "deleted"); err != nil {
 		return err
 	}
 	if err := d.DeleteUser(ctx, id); err != nil {

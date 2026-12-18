@@ -98,6 +98,10 @@ type SSHPolicy struct {
 	// UserCAKeys sign the user certificates sshd accepts
 	// (TrustedUserCAKeys), for directory accounts only.
 	UserCAKeys []string `json:"user_ca_keys"`
+	// RevokedSerials are user certificates of these CAs revoked before
+	// they expire (disabled, deleted or reset accounts): sshd refuses them
+	// (RevokedKeys, a KRL the agent writes). Agents 0.7.6 and later.
+	RevokedSerials []uint64 `json:"revoked_serials,omitempty"`
 }
 
 // SSHHost reports the server's SSH host key and the certificate it has.

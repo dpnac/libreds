@@ -96,10 +96,23 @@ func TestApplySSH(t *testing.T) {
 	if !strings.Contains(SSHDConf(false), "AuthorizedPrincipalsCommand /usr/bin/libreds-agent ssh-principals %u\n") {
 		t.Fatal(SSHDConf(false))
 	}
+	if !strings.Contains(SSHDConf(false), "RevokedKeys /etc/ssh/libreds_revoked.krl\n") || len(read(sshRevoked)) == 0 {
+		t.Fatalf("revocation list missing: %q", read(sshRevoked))
+	}
 	r.calls = nil
 	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 {
 		t.Fatalf("unchanged: %v, %v", err, r.calls)
 	}
+	// Revoked certificates: a new list, read by sshd at each connection.
+	empty := read(sshRevoked)
+	pol.RevokedSerials = []uint64{42, 7}
+	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 || read(sshRevoked) == empty {
+		t.Fatalf("revoked: %v, %v", err, r.calls)
+	}
+	if _, err := os.Stat(a.path(sshRevoked) + origSuffix); !os.IsNotExist(err) {
+		t.Fatal("former list kept as an administrator's file")
+	}
+	pol.RevokedSerials = nil
 
 	// Host certificate: for the host key only.
 	host, hostPub := sshKey(t)
@@ -138,7 +151,7 @@ func TestApplySSH(t *testing.T) {
 	if err := a.applySSH(ctx, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{sshdDropIn, sshUserCAFile, sshHostCert} {
+	for _, f := range []string{sshdDropIn, sshUserCAFile, sshHostCert, sshRevoked} {
 		if _, err := os.Stat(a.path(f)); !os.IsNotExist(err) {
 			t.Errorf("%s still there", f)
 		}

@@ -3171,6 +3171,7 @@ paths:
               properties:
                 enabled: { type: boolean }
                 user_validity_hours: { type: integer, minimum: 1, maximum: 24 }
+                permit: { $ref: "#/components/schemas/SSHPermit" }
       responses:
         "200":
           description: Updated
@@ -4817,6 +4818,20 @@ components:
         host_ca: { type: string, description: Public key of the host CA (clients trust it) }
         updated_at: { type: string, format: date-time }
         updated_by: { type: string }
+        permit: { $ref: "#/components/schemas/SSHPermit" }
+    SSHPermit:
+      type: object
+      description: >
+        What user certificates allow besides a session (OpenSSH extensions permit-pty,
+        permit-agent-forwarding, permit-port-forwarding, permit-X11-forwarding,
+        permit-user-rc). Certificates of an account disabled, deleted or whose password
+        was reset are revoked; the servers receive the serials (sshd RevokedKeys).
+      properties:
+        pty: { type: boolean, description: Terminal (default true) }
+        agent_forwarding: { type: boolean, description: Agent forwarding (default true) }
+        port_forwarding: { type: boolean, description: Port forwarding (default true) }
+        x11_forwarding: { type: boolean, description: X11 forwarding (default false) }
+        user_rc: { type: boolean, description: ~/.ssh/rc run at sign-in (default false) }
     RadiusOverview:
       type: object
       properties:

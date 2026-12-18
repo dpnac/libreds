@@ -160,6 +160,7 @@ export const actionLabels: Record<string, string> = {
 	'dc.laps_rotate': 'Changement du mot de passe root d’un contrôleur demandé',
 	'ssh.settings_update': 'Réglages de l’autorité SSH modifiés',
 	'ssh.user_cert': 'Certificat SSH délivré',
+	'ssh.user_cert.revoke': 'Révocation des certificats SSH d’un compte',
 	'ssh.host_cert': 'Certificat d’hôte SSH délivré',
 	'ssh.cli_denied': 'Demande de certificat SSH refusée',
 	'radius.settings_update': 'RADIUS activé ou désactivé',

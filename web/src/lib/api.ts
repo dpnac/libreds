@@ -596,6 +596,15 @@ export interface ControllerLAPS {
 	laps: LAPSStatus;
 }
 
+/** What user certificates allow besides a session (OpenSSH extensions). */
+export interface SSHPermit {
+	pty: boolean;
+	agent_forwarding: boolean;
+	port_forwarding: boolean;
+	x11_forwarding: boolean;
+	user_rc: boolean;
+}
+
 /** SSH certificate authority (administrators). */
 export interface SSHSettings {
 	enabled: boolean;
@@ -604,6 +613,7 @@ export interface SSHSettings {
 	host_ca?: string;
 	updated_at: string;
 	updated_by?: string;
+	permit: SSHPermit;
 }
 
 /** Public keys of the SSH authorities. */

@@ -2,7 +2,7 @@
 	// SSH certificate authority: on or off, certificate lifetime, the public
 	// keys and what users and servers need.
 	import { onMount } from 'svelte';
-	import { api, type SSHCA, type SSHSettings } from '#lib/api.ts';
+	import { api, type SSHCA, type SSHPermit, type SSHSettings } from '#lib/api.ts';
 	import { errorMessage, formatDate } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
@@ -29,7 +29,7 @@
 	$effect(() => {
 		if (settings) hours = settings.user_validity_hours;
 	});
-	async function save(patch: { enabled?: boolean; user_validity_hours?: number }, done: string) {
+	async function save(patch: { enabled?: boolean; user_validity_hours?: number; permit?: SSHPermit }, done: string) {
 		try {
 			settings = await api<SSHSettings>('PUT', '/ssh/settings', patch);
 			toast(done);
@@ -40,6 +40,19 @@
 		}
 	}
 	const hourOptions = [1, 2, 4, 8, 12, 24];
+	// OpenSSH extensions of the user certificates.
+	const permits: { key: keyof SSHPermit; label: string; hint: string }[] = [
+		{ key: 'pty', label: 'Terminal', hint: 'session interactive (sans terminal : commandes et transferts seulement)' },
+		{ key: 'agent_forwarding', label: 'Transfert de l’agent SSH', hint: 'rebond vers d’autres serveurs avec les clés du poste' },
+		{ key: 'port_forwarding', label: 'Transfert de ports', hint: 'tunnels -L, -R et -D' },
+		{ key: 'x11_forwarding', label: 'Transfert X11', hint: 'applications graphiques du serveur affichées sur le poste' },
+		{ key: 'user_rc', label: 'Script ~/.ssh/rc', hint: 'exécuté à l’ouverture de la session' }
+	];
+	function setPermit(key: keyof SSHPermit, on: boolean) {
+		if (!settings) return;
+		const label = permits.find((p) => p.key === key)?.label ?? key;
+		save({ permit: { ...settings.permit, [key]: on } }, `${label} ${on ? 'autorisé' : 'interdit'} dans les nouveaux certificats`);
+	}
 	async function copy(what: string, text: string) {
 		await navigator.clipboard.writeText(text);
 		copied = what;
@@ -77,9 +90,21 @@
 				{#each hourOptions as h (h)}<option value={h}>{h} heure{h > 1 ? 's' : ''}</option>{/each}
 			</select>
 		</label>
+		<fieldset class="stack permits">
+			<legend><b>Autorisé par les certificats d’utilisateur</b></legend>
+			{#each permits as p (p.key)}
+				<label class="row check">
+					<input type="checkbox" checked={settings.permit[p.key]} disabled={!canWrite}
+						onchange={(e) => setPermit(p.key, e.currentTarget.checked)} />
+					<span>{p.label} <span class="muted small">— {p.hint}</span></span>
+				</label>
+			{/each}
+			<p class="muted small" style="margin: 0">S’applique aux certificats émis ensuite ; ceux déjà émis gardent leurs droits jusqu’à leur expiration.</p>
+		</fieldset>
 		<p class="muted small" style="margin: 0">
-			Un certificat ne peut pas être révoqué : une courte durée limite l’usage d’une clé perdue. Désactiver l’autorité retire sa configuration
-			des serveurs à leur synchronisation suivante (une minute au plus). Modifié le {formatDate(settings.updated_at)}{settings.updated_by ? ` par ${settings.updated_by}` : ''}.
+			Les certificats encore valables d’un compte désactivé, supprimé ou dont le mot de passe est réinitialisé sont révoqués : les serveurs les
+			refusent dès leur synchronisation suivante (une minute au plus, agent 0.7.6 ou plus récent). Une courte durée limite aussi l’usage d’une clé
+			perdue. Désactiver l’autorité retire sa configuration des serveurs. Modifié le {formatDate(settings.updated_at)}{settings.updated_by ? ` par ${settings.updated_by}` : ''}.
 		</p>
 	</section>
 
@@ -127,4 +152,6 @@
 	.code-row { display: flex; gap: 8px; align-items: flex-start; }
 	.code-row code { flex: 1; min-width: 0; background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-size: 13px; overflow-wrap: anywhere; }
 	.key { word-break: break-all; }
+	.permits { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; gap: 8px; margin: 0; }
+	.permits legend { padding: 0 4px; }
 </style>
