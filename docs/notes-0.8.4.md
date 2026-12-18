@@ -21,5 +21,11 @@ Mise à jour : les contrôleurs doivent être en 0.8.4 (`libreds-dc`) pour appli
 ancien continue de servir PEAP, PAP et MS-CHAP. Côté postes, créer un profil Wi-Fi ou filaire « carte à puce
 ou autre certificat » (Windows) ou TLS avec l'URI PKCS#11 de la carte (Linux).
 
+## Console sur téléphone
+
+Le menu de la console s'ouvre désormais en tiroir sur le côté (bouton ☰) au lieu de s'étaler au-dessus de la
+page : voile sombre derrière, fermeture par ✕, par un appui hors du menu, par Échap ou en choisissant une page.
+L'en-tête reste visible en haut de l'écran pendant le défilement.
+
 Test : FreeRADIUS 3.2 réel avec `eapol_test` (EAP-TLS) : carte active acceptée avec son VLAN, certificat non
 listé refusé par le compagnon, certificat d'une autre autorité refusé par FreeRADIUS, PEAP inchangé.
