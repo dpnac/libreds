@@ -320,6 +320,32 @@ type RADIUS struct {
 	// one is needed; CA is the CA the computers trust (internal CA).
 	Certificate string `json:"certificate,omitempty"`
 	CA          string `json:"ca,omitempty"`
+	// ClientCA is the smart card authority (PEM): EAP-TLS accepts the
+	// certificates it issued that Certificates lists (the current ones of
+	// the active cards); empty: EAP-TLS is off.
+	ClientCA     string              `json:"client_ca,omitempty"`
+	Certificates []RADIUSCertificate `json:"certificates,omitempty"`
+}
+
+// RADIUSCertificate is a certificate EAP-TLS accepts, and its account.
+type RADIUSCertificate struct {
+	Serial string `json:"serial"` // CertificateSerial
+	Login  string `json:"login"`  // lower case
+}
+
+// CertificateSerial writes a certificate serial number as EAP-TLS
+// compares them: hexadecimal, lower case, without separators nor leading
+// zeros ("" for a malformed one).
+func CertificateSerial(s string) string {
+	s = strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(strings.ReplaceAll(s, ":", ""), "0x"), "0X"))
+	if s == "" || strings.ContainsFunc(s, func(r rune) bool { return !strings.ContainsRune("0123456789abcdef", r) }) {
+		return ""
+	}
+	s = strings.TrimLeft(s, "0")
+	if s == "" {
+		return "0"
+	}
+	return s
 }
 
 // RADIUSServerNames are the names of a controller's RADIUS certificate:
@@ -385,7 +411,7 @@ type RADIUSEvent struct {
 	Client string    `json:"client"` // client ID
 	User   string    `json:"user"`
 	MAC    string    `json:"mac,omitempty"`
-	Method string    `json:"method"` // peap, pap, mschap
+	Method string    `json:"method"` // peap, pap, mschap, tls
 	Result string    `json:"result"` // accept, reject
 	Reason string    `json:"reason,omitempty"`
 	Rule   string    `json:"rule,omitempty"`
@@ -405,6 +431,9 @@ const (
 	ReasonNoRule   = "no_rule"
 	ReasonUnknown  = "unknown_user"
 	ReasonError    = "error"
+	// ReasonCertificate: an EAP-TLS certificate that is not the current one
+	// of an active card.
+	ReasonCertificate = "certificate_refused"
 )
 
 // PolicyRequest is the body of POST /dc/policy (companions before 0.5.2

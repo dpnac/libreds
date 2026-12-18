@@ -38,6 +38,8 @@ type radiusRequest struct {
 	Password  string `json:"password,omitempty"`
 	Challenge string `json:"challenge,omitempty"`
 	Response  string `json:"response,omitempty"`
+	// Serial is the client certificate's (EAP-TLS, authz tls).
+	Serial string `json:"serial,omitempty"`
 }
 
 // radiusAnswer is the companion's answer.
@@ -158,6 +160,16 @@ func (a *Agent) answerRADIUS(ctx context.Context, req radiusRequest) radiusAnswe
 		}
 		return radiusAnswer{OK: true, NTKey: key}
 	case "authz":
+		if req.Method == "tls" {
+			// The account is the card's, whatever identity the device sent.
+			login, ok := certificateLogin(p, req.Serial)
+			if !ok {
+				ev.Reason = dcproto.ReasonCertificate
+				a.recordRADIUS(ev)
+				return radiusAnswer{Message: "certificate refused"}
+			}
+			user, ev.User = login, login
+		}
 		rule, ok := authorizeRADIUS(p, req.Client, user)
 		if !ok {
 			ev.Reason = dcproto.ReasonNoRule
@@ -186,6 +198,21 @@ func authorizeRADIUS(p *dcproto.RADIUS, client, user string) (dcproto.RADIUSRule
 		}
 	}
 	return dcproto.RADIUSRule{}, false
+}
+
+// certificateLogin returns the account of an EAP-TLS certificate: one
+// of the active cards' current certificates.
+func certificateLogin(p *dcproto.RADIUS, serial string) (string, bool) {
+	serial = dcproto.CertificateSerial(serial)
+	if serial == "" || p.ClientCA == "" {
+		return "", false
+	}
+	for _, c := range p.Certificates {
+		if dcproto.CertificateSerial(c.Serial) == serial && c.Login != "" {
+			return strings.ToLower(c.Login), true
+		}
+	}
+	return "", false
 }
 
 // vlanReply are the attributes putting the device in a VLAN (RFC 3580).
@@ -327,6 +354,9 @@ func RADIUSHelper(args []string, getenv func(string) string, stdout io.Writer) i
 		req.User, req.Challenge, req.Response = args[4], args[5], args[6]
 	case "pap", "authz":
 		req.User = unquoteRADIUS(getenv("USER_NAME"))
+		if req.Method == "tls" {
+			req.Serial = unquoteRADIUS(getenv("TLS_CLIENT_CERT_SERIAL"))
+		}
 		if req.Mode == "pap" {
 			req.Password = unquoteRADIUS(getenv("USER_PASSWORD"))
 		}

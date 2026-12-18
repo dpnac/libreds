@@ -6,11 +6,17 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5" //nolint:gosec // G501: RADIUS (RFC 2865) hides User-Password with MD5.
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
 	"fmt"
 	"io"
+	"encoding/pem"
 	"log/slog"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -245,6 +251,62 @@ func TestRADIUSReal(t *testing.T) {
 		t.Fatalf("report = %+v", rep)
 	}
 
+	// EAP-TLS with the certificates of the smart card authority: the
+	// current certificate of an active card is accepted (its account's
+	// policies apply, whatever identity is sent); another is refused by the
+	// companion, one of another authority by FreeRADIUS.
+	scCA, scKey := testCA(t, "LibreDS Smart Card CA")
+	card := clientCertFiles(t, root, "card", scCA, scKey, 0x0a1b2c3d, login)
+	old := clientCertFiles(t, root, "old", scCA, scKey, 0x77, login)
+	otherCA, otherKey := testCA(t, "Autre autorité")
+	other := clientCertFiles(t, root, "other", otherCA, otherKey, 0x0a1b2c3d, login)
+	p.Revision, p.ClientCA = "real2", string(pemCert(scCA.Raw))
+	p.Certificates = []dcproto.RADIUSCertificate{{Serial: "0a1b2c3d", Login: login}}
+	if err := a.applyRADIUS(ctx, p, netbios); err != nil {
+		t.Fatalf("apply EAP-TLS: %v\n%s", err, dump())
+	}
+	tls := func(f [2]string, identity string) string {
+		return eapol(fmt.Sprintf(`network={
+	ssid="test"
+	key_mgmt=WPA-EAP
+	eap=TLS
+	identity="%s"
+	ca_cert="%s"
+	domain_suffix_match="radius.entreprise.lan"
+	client_cert="%s"
+	private_key="%s"
+}
+`, identity, filepath.Join(dir, "libreds", "ca.pem"), f[0], f[1]))
+	}
+	if out := tls(card, "quelquun@entreprise.lan"); !strings.Contains(out, "\nSUCCESS") || !strings.Contains(out, "Attribute 81 (Tunnel-Private-Group-Id)") {
+		t.Fatalf("EAP-TLS:\n%s\n%s", lastLines(out, 40), dump())
+	}
+	if out := tls(old, login); strings.Contains(out, "\nSUCCESS") || !strings.Contains(out, "Access-Reject") {
+		t.Fatalf("EAP-TLS, certificate not listed:\n%s\n%s", lastLines(out, 20), dump())
+	}
+	if out := tls(other, login); strings.Contains(out, "\nSUCCESS") {
+		t.Fatalf("EAP-TLS, other authority:\n%s\n%s", lastLines(out, 20), dump())
+	}
+	// PEAP is unchanged.
+	if out := eap(login, password); !strings.Contains(out, "SUCCESS") {
+		t.Fatalf("PEAP with EAP-TLS on:\n%s\n%s", lastLines(out, 40), dump())
+	}
+	if os.Getenv("LIBREDS_TEST_FREERADIUS_DUMP") != "" {
+		must(t, os.WriteFile(os.Getenv("LIBREDS_TEST_FREERADIUS_DUMP"), []byte(dump()), 0o600))
+	}
+	got = got[:0]
+	for _, e := range a.radiusReport(ctx).Events[len(want):] {
+		got = append(got, e.Method+" "+e.Result+" "+e.Reason+" "+e.User+" "+e.VLAN)
+	}
+	want = []string{
+		"tls accept  " + login + " 42",
+		"tls reject certificate_refused " + login + " ",
+		"peap accept  " + login + " 42",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("EAP-TLS events:\n%s", strings.Join(got, "\n"))
+	}
+
 	// Off: Debian's configuration back and accepted by FreeRADIUS.
 	must(t, a.applyRADIUS(ctx, nil, ""))
 	if out, err := exec.CommandContext(ctx, "freeradius", "-XC", "-d", dir).CombinedOutput(); err != nil {
@@ -317,3 +379,48 @@ func rawAccessRequest(t *testing.T, addr, secret, user, password string) byte {
 	}
 	return buf[0]
 }
+
+// testCA is a certificate authority for the tests.
+func testCA(t *testing.T, name string) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := x509.ParseCertificate(der)
+	return c, k
+}
+
+// clientCertFiles writes a client certificate of ca and its key, and
+// returns their paths.
+func clientCertFiles(t *testing.T, dir, name string, ca *x509.Certificate, caKey *ecdsa.PrivateKey, serial int64, cn string) [2]string {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &k.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, key := filepath.Join(dir, name+".pem"), filepath.Join(dir, name+".key")
+	must(t, os.WriteFile(cert, pemCert(der), 0o600))
+	must(t, os.WriteFile(key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}), 0o600))
+	return [2]string{cert, key}
+}
+
+func pemCert(der []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}) }

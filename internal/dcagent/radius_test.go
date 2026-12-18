@@ -79,6 +79,18 @@ func TestRenderRADIUS(t *testing.T) {
 	if _, _, err := RenderRADIUS(radiusConfig{Policy: radiusPolicy(), Dir: "/etc/free radius", Helper: c.Helper, Socket: c.Socket}); err == nil {
 		t.Error("unsafe path accepted")
 	}
+	// EAP-TLS only with the smart card authority.
+	if strings.Contains(mods, "libreds_tls_client") {
+		t.Error("EAP-TLS without a client CA")
+	}
+	p := radiusPolicy()
+	p.ClientCA = "-----BEGIN CERTIFICATE-----"
+	mods, site, err = RenderRADIUS(radiusConfig{Policy: p, Dir: c.Dir, Helper: c.Helper, Socket: c.Socket})
+	must(t, err)
+	if !strings.Contains(mods, "ca_file = /etc/freeradius/3.0/libreds/clients.pem") || !strings.Contains(mods, "\ttls {\n\t\ttls = libreds_tls_client\n") ||
+		!strings.Contains(mods, `authz tls %{client:shortname}"`) || !strings.Contains(site, "if (&TLS-Client-Cert-Serial) {\n\t\t\tlibreds_authz_tls") {
+		t.Errorf("EAP-TLS:\n%s\n%s", mods, site)
+	}
 }
 
 // radiusAgent is a test agent with Debian's FreeRADIUS layout installed.
@@ -360,6 +372,28 @@ func TestRADIUSHelper(t *testing.T) {
 		t.Fatal("louis.petit accepted through the switches")
 	}
 
+	// EAP-TLS: the account is the card's, not the identity sent.
+	tlsEnv := func(serial string) map[string]string {
+		return map[string]string{"USER_NAME": `"anonymous"`, "TLS_CLIENT_CERT_SERIAL": `"` + serial + `"`}
+	}
+	if code, _ := helper(tlsEnv("0a1b"), "authz", "tls", radClient1); code != 1 {
+		t.Fatal("EAP-TLS accepted without a client CA")
+	}
+	tp := radiusPolicy()
+	tp.ClientCA = "ca"
+	tp.Certificates = []dcproto.RADIUSCertificate{{Serial: "a1b", Login: "Louis.Petit"}}
+	must(t, a.setRADIUSPolicy(tp, "ENTREPRISE"))
+	if code, out := helper(tlsEnv("00:0A:1B"), "authz", "tls", radClient1); code != 0 || !strings.Contains(out, `"20"`) {
+		t.Fatalf("EAP-TLS = %d %q", code, out)
+	}
+	if code, _ := helper(tlsEnv("0a1c"), "authz", "tls", radClient1); code != 1 {
+		t.Fatal("unknown certificate accepted")
+	}
+	if code, _ := helper(tlsEnv("0a1b"), "authz", "tls", radClient2); code != 1 {
+		t.Fatal("louis.petit accepted through the switches by certificate")
+	}
+	must(t, a.setRADIUSPolicy(radiusPolicy(), "ENTREPRISE"))
+
 	// MS-CHAP: the NT key for rlm_mschap.
 	ch := []byte{1, 2, 3, 4, 5, 6, 7, 8}
 	resp := hex.EncodeToString(ntResponse("Fictif-Passw0rd!", ch))
@@ -386,6 +420,10 @@ func TestRADIUSHelper(t *testing.T) {
 		{"claire.bernard", "pap", "accept", "", "Personnel", "20"},
 		{"claire.bernard", "pap", "accept", "", "Tous", ""},
 		{"louis.petit", "peap", "reject", "no_rule", "", ""},
+		{"anonymous", "tls", "reject", "certificate_refused", "", ""},
+		{"louis.petit", "tls", "accept", "", "Personnel", "20"},
+		{"anonymous", "tls", "reject", "certificate_refused", "", ""},
+		{"louis.petit", "tls", "reject", "no_rule", "", ""},
 	}
 	if !slices.Equal(got, want) || rep.Events[0].MAC != "02-00-00-00-00-01" || rep.Events[0].Client != radClient1 {
 		t.Fatalf("events = %+v", rep.Events)

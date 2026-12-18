@@ -256,7 +256,7 @@ func (a *Agent) enableRADIUS(ctx context.Context, p *dcproto.RADIUS, netbios str
 		return err
 	}
 	dir := a.Paths.FreeRADIUS
-	for _, f := range []struct {
+	files := []struct {
 		path string
 		data []byte
 		mode os.FileMode
@@ -266,7 +266,19 @@ func (a *Agent) enableRADIUS(ctx context.Context, p *dcproto.RADIUS, netbios str
 		{filepath.Join(dir, "libreds", "ca.pem"), certFiles.ca, 0o644},
 		{filepath.Join(dir, "mods-available", "libreds"), []byte(mods), 0o640},
 		{filepath.Join(dir, "sites-available", "libreds"), []byte(site), 0o640},
-	} {
+	}
+	if p.ClientCA != "" {
+		ca, err := parseCerts([]byte(p.ClientCA))
+		if err != nil || len(ca) != 1 || !ca[0].IsCA {
+			return errors.New("autorité des cartes à puce illisible")
+		}
+		files = append(files, struct {
+			path string
+			data []byte
+			mode os.FileMode
+		}{filepath.Join(dir, "libreds", "clients.pem"), []byte(p.ClientCA), 0o644})
+	}
+	for _, f := range files {
 		if err := ch.write(f.path, f.data, f.mode); err != nil {
 			ch.rollback()
 			return err
@@ -858,6 +870,28 @@ func RenderRADIUS(c radiusConfig) (string, string, error) {
 	var m strings.Builder
 	m.WriteString(radiusHeader)
 	m.WriteString("# Modules of the LibreDS virtual servers (sites-available/libreds).\n")
+	// EAP-TLS: the certificates of the smart card authority (cards,
+	// tokens); the companion then checks the card is active (authz tls).
+	eapTLS := ""
+	if c.Policy.ClientCA != "" {
+		eapTLS = fmt.Sprintf(`	tls-config libreds_tls_client {
+		private_key_file = %[1]s/libreds/server.key
+		certificate_file = %[1]s/libreds/server.pem
+		ca_file = %[1]s/libreds/clients.pem
+		cipher_list = "DEFAULT"
+		cipher_server_preference = yes
+		ecdh_curve = ""
+		tls_min_version = "1.2"
+		tls_max_version = "1.2"
+		cache {
+			enable = no
+		}
+	}
+	tls {
+		tls = libreds_tls_client
+	}
+`, c.Dir)
+	}
 	fmt.Fprintf(&m, `eap {
 	default_eap_type = peap
 	timer_expire = 60
@@ -876,7 +910,7 @@ func RenderRADIUS(c radiusConfig) (string, string, error) {
 			enable = no
 		}
 	}
-	peap {
+%[2]s	peap {
 		tls = libreds_tls
 		default_eap_type = mschapv2
 		copy_request_to_tunnel = yes
@@ -895,7 +929,7 @@ eap libreds_inner_eap {
 	mschapv2 {
 	}
 }
-`, c.Dir)
+`, c.Dir, eapTLS)
 	for _, x := range []struct{ name, method string }{{"libreds_mschap", "peap"}, {"libreds_mschap_outer", "mschap"}} {
 		fmt.Fprintf(&m, `mschap %s {
 	use_mppe = yes
@@ -918,7 +952,7 @@ eap libreds_inner_eap {
 	timeout = 10
 }
 `, helper("pap pap %{client:shortname}"))
-	for _, method := range []string{"pap", "mschap", "peap"} {
+	for _, method := range []string{"pap", "mschap", "peap", "tls"} {
 		fmt.Fprintf(&m, `exec libreds_authz_%s {
 	wait = yes
 	program = "%s"
@@ -995,7 +1029,13 @@ eap libreds_inner_eap {
 		ok
 	}
 	post-auth {
-		if (!&EAP-Message) {
+		# EAP-TLS: the certificate FreeRADIUS checked against the smart card
+		# authority (an internal attribute: no packet can carry it) must be
+		# the current one of an active card.
+		if (&TLS-Client-Cert-Serial) {
+			libreds_authz_tls
+		}
+		elsif (!&EAP-Message) {
 			if (&User-Password) {
 				libreds_authz_pap
 			}
