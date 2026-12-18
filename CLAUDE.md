@@ -207,6 +207,16 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   compte lié, groupes de `privilegedGroups`, imbriqués compris) réservés à `admins.write`. `dirsvc` ferme les sessions
   SSO (`revokeSessions`) à la désactivation, la suppression et la réinitialisation ; `sso.SessionUser` refuse un compte
   inutilisable. Go fixé par `go` dans `go.mod` (CI et release via `go-version-file`) ; vérifier avec `govulncheck`.
+  0.7.3 (migration `0028`) : codes MFA faux comptés par compte (`accounts.mfa_failures`, `user_mfa.failures`), jamais
+  remis à zéro par le mot de passe ; `auth.MFAEndsSession` (5ᵉ faux → `401 too_many_codes`), `auth.MFALockout`
+  (verrou doublé à chaque palier) ; limiteurs par `rateKey` (IPv6 /64) ; `controllers.secrets` (hors `Known`,
+  global seulement) ; `allowedConsoleNames` refuse jokers, points d'entrée, noms de la console principale
+  (`SetConsoleIssuer(f, reserved...)`) et `publicServiceLabels` ; `prompt=login`/`max_age` (`sso/reauth.go`,
+  `409 reauth_required`, `DropSession`) ; dossier de l'agent Windows par `winagent.PrepareStateDir` (SDDL, mise à
+  l'écart d'un dossier non administrateur) ; SYSVOL en TLS (`dcagent/sysvoltls.go` : rsyncd sur
+  127.0.0.1:`SysvolLocalPort`, compagnon sur 873, preuves HMAC du secret sur l'exporteur TLS,
+  `libreds-dc sysvol-connect` via `RSYNC_CONNECT_PROG`, bascule par `Facts.SysvolTLS` et `sysvol_tls`).
+  Test réel : `LIBREDS_TEST_RSYNC=1`.
 - SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
   l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur
   le primaire (`sso.Runner`, sockets Unix dans `/var/lib/libreds/hydra`, schéma `hydra`), proxy des chemins

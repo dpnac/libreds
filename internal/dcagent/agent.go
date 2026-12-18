@@ -81,9 +81,9 @@ type Agent struct {
 	sysvolHelper string
 	sysvolPort   string
 	// ctx is Run's: what outlives a job (the SYSVOL listener).
-	ctx         context.Context //nolint:containedctx // see above.
-	client      *http.Client
-	state       State
+	ctx    context.Context //nolint:containedctx // see above.
+	client *http.Client
+	state  State
 
 	mu     sync.Mutex
 	sysvol *dcproto.SysvolStatus

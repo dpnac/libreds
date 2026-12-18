@@ -251,7 +251,7 @@ func pipe(a, b net.Conn) {
 // session to host, proves the secret of passwordFile, checks the
 // primary's proof, then relays rsync's standard input and output.
 func SysvolConnect(ctx context.Context, host, port, passwordFile string, in io.Reader, out io.Writer) error {
-	data, err := os.ReadFile(passwordFile)
+	data, err := os.ReadFile(passwordFile) //nolint:gosec // fixed path under the companion's state directory.
 	if err != nil {
 		return fmt.Errorf("SYSVOL secret: %w", err)
 	}
