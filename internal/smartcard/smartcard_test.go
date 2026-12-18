@@ -488,6 +488,16 @@ func TestSync(t *testing.T) {
 	if err := s.pool.QueryRow(ctx, `SELECT revision, error FROM smartcard_kdc WHERE controller_id = $1`, id).Scan(&rev, &msg); err != nil || rev != p.Revision || msg != "essai" {
 		t.Fatalf("report = %q %q %v", rev, msg, err)
 	}
+	// An error reported: not current; the right revision without error is.
+	if l, err := s.Controllers(ctx); err != nil || len(l) != 1 || l[0].Current {
+		t.Fatalf("controllers = %+v, %v", l, err)
+	}
+	if _, err := s.Sync(ctx, c, "entreprise.lan", all, &dcproto.SmartCardReport{Revision: p.Revision}); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := s.Controllers(ctx); err != nil || !l[0].Current {
+		t.Fatalf("controllers = %+v, %v", l, err)
+	}
 	// A bad request does not fail the policy.
 	if r, err := s.Sync(ctx, c, "entreprise.lan", all, &dcproto.SmartCardReport{CSR: "pas une demande"}); err != nil || r == nil || r.Certificate != "" {
 		t.Fatalf("bad request: %+v %v", r, err)

@@ -789,3 +789,65 @@ export interface TacacsEvent {
 	privilege: number;
 	command: string;
 }
+
+/** Smart card logon (PIV): the integrated authority and its settings. */
+export interface SmartcardSettings {
+	enabled: boolean;
+	validity_days: number;
+	self_enroll: boolean;
+	ca?: string;
+	ca_sha256?: string;
+	ca_not_after?: string;
+	crl_number: number;
+	crl_updated_at?: string;
+	updated_at: string;
+	updated_by?: string;
+}
+
+/** A user's smart card or PIV key. */
+export interface Smartcard {
+	id: string;
+	user_id: string;
+	login: string;
+	upn: string;
+	status: 'pending' | 'active' | 'suspended' | 'revoked';
+	card_serial: string;
+	card_model: string;
+	card_version: string;
+	cert_serial: string;
+	not_before?: string;
+	not_after?: string;
+	reason?: string;
+	enrolled_by: string;
+	created_at: string;
+	updated_at: string;
+}
+
+/** KDC certificate of a domain controller (PKINIT). */
+export interface SmartcardKDC {
+	controller_id: string;
+	hostname: string;
+	not_after: string;
+	revision: string;
+	error?: string;
+	reported_at?: string;
+	updated_at: string;
+	current: boolean;
+}
+
+/** One-time code typed in libreds-cli smartcard enroll. */
+export interface SmartcardEnrollment {
+	id: string;
+	code: string;
+	login: string;
+	renewal: boolean;
+	expires_at: string;
+}
+
+/** Smart cards in Mon espace. */
+export interface AccountSmartcards {
+	enabled: boolean;
+	self_enroll?: boolean;
+	mfa?: boolean;
+	cards?: Smartcard[];
+}

@@ -97,6 +97,8 @@ type KDCStatus struct {
 	Error        string     `json:"error,omitempty"`
 	ReportedAt   *time.Time `json:"reported_at,omitempty"`
 	UpdatedAt    time.Time  `json:"updated_at"`
+	// Current: the KDC applied the current authority and CRL.
+	Current bool `json:"current"`
 }
 
 // Controllers lists the controllers' KDC certificates and what their
@@ -113,6 +115,13 @@ func (s *Service) Controllers(ctx context.Context) ([]KDCStatus, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list KDC certificates: %w", err)
+	}
+	rev, err := s.revision(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Current = rev != "" && out[i].Revision == rev && out[i].Error == ""
 	}
 	return out, nil
 }

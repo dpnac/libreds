@@ -77,7 +77,14 @@ const errors: Record<string, string> = {
 	invalid_current_password: 'Le mot de passe actuel est incorrect.',
 	invalid_current_code: 'Code incorrect : saisissez un code de votre application d’authentification ou un code de secours.',
 	logout_confirmation_required: 'Confirmez la déconnexion.',
-	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
+	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).',
+	smartcards_disabled: 'Les cartes à puce ne sont pas activées.',
+	smartcard_state: 'Action impossible dans l’état actuel de la carte.',
+	smartcard_account: 'Ce compte ne peut pas recevoir de carte à puce (désactivé, intégré ou sans UPN).',
+	smartcard_limit: 'Ce compte a déjà le nombre maximal de cartes.',
+	smartcard_self_enroll: 'L’enrôlement depuis Mon espace est désactivé : demandez un code à un administrateur.',
+	smartcard_in_use: 'Cette carte est déjà enregistrée.',
+	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
 };
 
 export function errorMessage(err: unknown): string {
@@ -274,6 +281,14 @@ export function formatDate(iso?: string | null): string {
 	return dateFmt.format(new Date(iso));
 }
 
+const dayFmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short' });
+
+/** The day only (certificate validity). */
+export function formatDay(iso?: string | null): string {
+	if (!iso) return '—';
+	return dayFmt.format(new Date(iso));
+}
+
 export function relative(iso?: string | null): string {
 	if (!iso) return 'jamais';
 	const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -354,3 +369,27 @@ export const tacacsReasons: Record<string, string> = {
 };
 export const tacacsKinds: Record<string, string> = { login: 'Connexion', command: 'Commande', accounting: 'Comptabilité' };
 export const tacacsAccounting: Record<string, string> = { start: 'Début', stop: 'Fin', update: 'Suivi' };
+
+/** States of a smart card: label and chip class. */
+export const smartcardStatus: Record<string, [string, string]> = {
+	pending: ['Enrôlement en cours', 'warn'],
+	active: ['Active', 'ok'],
+	suspended: ['Suspendue', 'warn'],
+	revoked: ['Révoquée', 'bad']
+};
+
+/** Why a smart card was suspended or revoked. */
+export const smartcardReasons: Record<string, string> = {
+	key_compromise: 'perdue ou volée',
+	departure: 'départ',
+	superseded: 'remplacée',
+	cessation: 'retirée',
+	account_disabled: 'compte désactivé'
+};
+
+/** Reasons an administrator can give to revoke a card. */
+export const smartcardRevokeReasons: [string, string][] = [
+	['key_compromise', 'Perdue ou volée'],
+	['cessation', 'Rendue ou retirée'],
+	['departure', 'Départ de la personne']
+];

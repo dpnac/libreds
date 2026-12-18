@@ -3,6 +3,7 @@ package smartcard
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"log/slog"
@@ -43,6 +44,36 @@ func ControllerFQDN(hostname, domain string) string {
 	return h
 }
 
+// published returns what the controllers apply: the settings, the
+// authority and the CRL; nil settings when smart cards are off.
+func (s *Service) published(ctx context.Context) (*Settings, *x509.Certificate, []byte, error) {
+	st, ca, err := readSettings(ctx, s.pool)
+	if err != nil || !st.Enabled || ca == nil {
+		return nil, nil, nil, err
+	}
+	crl, err := s.CRL(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return &st, ca, crl, nil
+}
+
+func revisionOf(ca *x509.Certificate, crl []byte) string {
+	h := sha256.New()
+	h.Write(ca.Raw)
+	h.Write(crl)
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// revision is what an up-to-date companion reports ("" when off).
+func (s *Service) revision(ctx context.Context) (string, error) {
+	_, ca, crl, err := s.published(ctx)
+	if err != nil || ca == nil {
+		return "", err
+	}
+	return revisionOf(ca, crl), nil
+}
+
 // Sync records what a companion reported and returns what its KDC needs
 // for PKINIT, with a new KDC certificate when the one it uses must change.
 // Nil when the companion does not handle smart cards or they are off.
@@ -56,18 +87,11 @@ func (s *Service) Sync(ctx context.Context, c Controller, domain string, feature
 			return nil, fmt.Errorf("record smart card report: %w", err)
 		}
 	}
-	st, ca, err := readSettings(ctx, s.pool)
-	if err != nil || !st.Enabled || ca == nil {
+	st, ca, crl, err := s.published(ctx)
+	if err != nil || st == nil {
 		return nil, err
 	}
-	crl, err := s.CRL(ctx)
-	if err != nil {
-		return nil, err
-	}
-	h := sha256.New()
-	h.Write(ca.Raw)
-	h.Write(crl)
-	p := &dcproto.SmartCard{Revision: hex.EncodeToString(h.Sum(nil))[:16], CA: st.CA, CRL: crl}
+	p := &dcproto.SmartCard{Revision: revisionOf(ca, crl), CA: st.CA, CRL: crl}
 	if rep == nil || rep.CSR == "" {
 		return p, nil
 	}

@@ -12,6 +12,7 @@
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
+	import SmartCards from './SmartCards.svelte';
 
 	let status = $state<SSOStatus>({ enabled: false });
 	let account = $state<MyAccount | null>(null);
@@ -459,6 +460,8 @@
 						</div>
 					</section>
 				{/if}
+
+				<SmartCards />
 
 				<section class="card pad stack wide" aria-label="Sessions actives">
 					<div class="row" style="justify-content: space-between">

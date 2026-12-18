@@ -6,6 +6,7 @@
 	import { toast } from '#lib/toast.svelte.ts';
 	import { byDN, dirErrorText, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
+	import UserSmartCards from './UserSmartCards.svelte';
 
 	let users = $state<DirUser[]>([]);
 	let groups = $state<DirGroup[]>([]);
@@ -607,6 +608,8 @@
 					{/each}
 					{#if apError}<div class="alert error">{apError}</div>{/if}
 				</div>
+
+				<UserSmartCards user={u} />
 
 				{#if ssoOn && userMFA}
 					<div class="stack" style="gap: 8px">
