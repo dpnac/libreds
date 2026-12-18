@@ -3791,7 +3791,14 @@ paths:
       tags: [sign-in]
       operationId: signInAcceptLogin
       summary: Answer an application's login request with the signed-in session
-      description: 403 app_not_allowed when the user is not in the application's groups.
+      description: |
+        403 app_not_allowed when the user is not in the application's groups.
+        409 reauth_required when the application asks for a fresh sign-in
+        (prompt=login or max_age=0: a session opened before the request was
+        first seen by GET /sign-in/login; max_age: a session older than
+        that): the page asks for the password again (POST /sign-in, which
+        replaces the browser's session), then answers. A silent request
+        (prompt=none) goes back to the application with login_required.
       security: [{ userSession: [] }]
       x-user-stages: [full]
       requestBody:
@@ -3807,6 +3814,7 @@ paths:
               schema: { $ref: "#/components/schemas/Redirect" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
   /sign-in/consent:
     post:

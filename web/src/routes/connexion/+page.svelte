@@ -157,6 +157,14 @@
 			const r = await api<{ redirect_to: string }>('POST', '/sign-in/login', { challenge });
 			window.location.assign(r.redirect_to);
 		} catch (e) {
+			// The application asks to sign in again (prompt=login, max_age):
+			// the password is asked, the new session replaces this one.
+			if (e instanceof ApiError && e.code === 'reauth_required') {
+				username = login;
+				info = errorMessage(e);
+				step = 'credentials';
+				return;
+			}
 			fail(e);
 		}
 	}

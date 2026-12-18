@@ -257,6 +257,7 @@ func (s *Service) LoginInfo(ctx context.Context, challenge string) (AppInfo, err
 	if err != nil {
 		return AppInfo{}, challengeErr(err)
 	}
+	s.challenges.first(challenge, s.now())
 	return s.appInfo(ctx, lr.Client.ClientID), nil
 }
 
@@ -303,6 +304,18 @@ func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserS
 			return refuseSilent(ctx, h.RejectLogin, challenge)
 		}
 		return "", err
+	}
+	// The application asks for a fresh sign-in: an older session does not
+	// answer it (Hydra would report the time of this answer as auth_time).
+	if reauthRequired(lr.RequestURL, sess.CreatedAt, s.challenges.first(challenge, s.now()), s.now()) {
+		if silent(lr.RequestURL) {
+			to, err := h.RejectLogin(ctx, challenge, Rejection{Error: "login_required", Description: "The user must sign in again."})
+			if err != nil {
+				return "", challengeErr(err)
+			}
+			return to, nil
+		}
+		return "", ErrReauth
 	}
 	amr := slices.Clone(sess.Methods)
 	acr := "1"

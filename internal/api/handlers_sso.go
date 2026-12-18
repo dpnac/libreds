@@ -37,6 +37,8 @@ func ssoError(err error) error {
 		return errorf(http.StatusUnauthorized, "invalid_code", "invalid code")
 	case errors.Is(err, sso.ErrTooManyCodes):
 		return errTooManyCodes
+	case errors.Is(err, sso.ErrReauth):
+		return errorf(http.StatusConflict, "reauth_required", "the application asks to sign in again")
 	case errors.Is(err, sso.ErrConsoleMFA):
 		return errorf(http.StatusConflict, "console_mfa", "the second factor is the one of the console account: manage it from the console")
 	case errors.Is(err, sso.ErrAppNotAllowed):
@@ -352,6 +354,18 @@ func (s *Server) authenticateUser(r *http.Request) (*sso.UserSession, error) {
 	return &sess, nil
 }
 
+// replaceUserSession forgets the session this browser had before a new
+// sign-in (an application asked to sign in again, see sso.ErrReauth).
+func (s *Server) replaceUserSession(r *http.Request) {
+	old, err := s.authenticateUser(r)
+	if err != nil || old == nil {
+		return
+	}
+	if err := s.sso.DropSession(r.Context(), old.ID); err != nil {
+		s.log.Warn("sso: replaced session not removed", "err", err)
+	}
+}
+
 // setUserCookie sets the session cookie of a directory user. It is Lax,
 // like Hydra's: an application redirecting to the SSO is a cross-site
 // navigation, and the session must be seen there (silentAuth).
@@ -409,6 +423,7 @@ func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return ssoError(err)
 	}
+	s.replaceUserSession(r)
 	s.setUserCookie(w, token)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil
@@ -442,6 +457,7 @@ func (s *Server) userSignInKerberos(w http.ResponseWriter, r *http.Request) erro
 	case err != nil:
 		return ssoError(err)
 	}
+	s.replaceUserSession(r)
 	s.setUserCookie(w, token)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil

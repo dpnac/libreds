@@ -181,6 +181,17 @@ func (s *Service) EndSession(ctx context.Context, sess UserSession) error {
 	return nil
 }
 
+// DropSession forgets a session replaced by a new sign-in in the same
+// browser (an application asked to sign in again), keeping its Hydra
+// session: the pending request of the application goes on with the new
+// one.
+func (s *Service) DropSession(ctx context.Context, id string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("drop user session: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) revokeHydraSession(ctx context.Context, sid string) {
 	if sid == "" {
 		return

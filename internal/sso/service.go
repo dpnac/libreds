@@ -76,6 +76,8 @@ type Service struct {
 	// krbDir manages the Kerberos service account (nil: no directory).
 	krbDir func(ctx context.Context) (KerberosDirectory, error)
 	krb    kerberosCache
+	// challenges: when each login request was first seen (prompt=login).
+	challenges challengeTimes
 
 	syncMu sync.Mutex
 }

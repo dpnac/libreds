@@ -515,7 +515,8 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	br.expectErr(401, "unauthorized", "POST", "/sign-in/login", map[string]string{"challenge": challenge})
 	br.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password})
 	setup := br.must(200, "POST", "/sign-in/totp", nil)
-	br.must(200, "POST", "/sign-in/totp/confirm", map[string]string{"code": auth.GenerateTOTP(totpOf(t, setup), time.Now())})
+	brTOTP := totpOf(t, setup)
+	br.must(200, "POST", "/sign-in/totp/confirm", map[string]string{"code": auth.GenerateTOTP(brTOTP, time.Now())})
 	to := br.must(200, "POST", "/sign-in/login", map[string]string{"challenge": challenge})["redirect_to"].(string)
 	loc = br.follow(to)
 	consent := loc.Query().Get("consent_challenge")
@@ -531,6 +532,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	tok := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"https://wiki.example.test/cb"}})
 	testClientCredentials(t, env, admin, br, id, secret)
 	testSilentSignIn(t, env, admin, br, id, secret)
+	testReauth(t, br, id, login, password, brTOTP)
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
@@ -701,6 +703,78 @@ func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
 	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_basic"})
 	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusUnauthorized {
 		t.Errorf("post on a basic client: %d %v", code, out)
+	}
+}
+
+// testReauth: an application asking for a fresh sign-in (prompt=login,
+// max_age) is not answered with an older session (audit item 9).
+func testReauth(t *testing.T, br *client, id, login, password string, totp []byte) {
+	t.Helper()
+	authorize := func(extra url.Values) *url.URL {
+		t.Helper()
+		q := url.Values{"client_id": {id}, "response_type": {"code"}, "scope": {"openid profile"},
+			"redirect_uri": {"https://wiki.example.test/cb"}, "state": {"nouveau-0123"}, "nonce": {"nonce-nouveau"}}
+		for k, v := range extra {
+			q[k] = v
+		}
+		return br.follow(ssoIssuer + "/oauth2/auth?" + q.Encode())
+	}
+	backToApp := func(loc *url.URL) *url.URL {
+		t.Helper()
+		if loc.Path == sso.ConsentPath {
+			loc = br.follow(br.must(200, "POST", "/sign-in/consent", map[string]string{"challenge": loc.Query().Get("consent_challenge")})["redirect_to"].(string))
+		}
+		if loc.Host != "wiki.example.test" {
+			t.Fatalf("back to the application = %s", loc)
+		}
+		return loc
+	}
+	before := br.must(200, "GET", "/sign-in/session", nil)
+
+	// prompt=login: the open session does not answer, a new sign-in does
+	// and replaces it.
+	loc := authorize(url.Values{"prompt": {"login"}})
+	challenge := loc.Query().Get("login_challenge")
+	if loc.Path != sso.LoginPath || challenge == "" {
+		t.Fatalf("prompt=login, login = %s", loc)
+	}
+	br.must(200, "GET", "/sign-in/login?login_challenge="+url.QueryEscape(challenge), nil)
+	br.expectErr(409, "reauth_required", "POST", "/sign-in/login", map[string]string{"challenge": challenge})
+	if b := br.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password}); b["stage"] != sso.StageMFA {
+		t.Fatalf("sign-in again = %v", b)
+	}
+	br.must(200, "POST", "/sign-in/mfa", map[string]string{"code": auth.GenerateTOTP(totp, time.Now().Add(30*time.Second))})
+	if loc = backToApp(br.follow(br.must(200, "POST", "/sign-in/login", map[string]string{"challenge": challenge})["redirect_to"].(string))); loc.Query().Get("code") == "" {
+		t.Fatalf("prompt=login, back to the application = %s", loc)
+	}
+	if after := br.must(200, "GET", "/sign-in/session", nil); after["expires_at"] == before["expires_at"] {
+		t.Fatalf("session not replaced: %v", after)
+	}
+	if ss := br.must(200, "GET", "/account/sessions", nil)["sessions"].([]any); len(ss) != 1 {
+		t.Errorf("sessions after signing in again = %v", ss)
+	}
+
+	// max_age: a session young enough answers, an older one does not; a
+	// silent request gets login_required.
+	loc = authorize(url.Values{"max_age": {"3600"}})
+	if loc.Path == sso.LoginPath {
+		loc = br.follow(br.must(200, "POST", "/sign-in/login", map[string]string{"challenge": loc.Query().Get("login_challenge")})["redirect_to"].(string))
+	}
+	if loc = backToApp(loc); loc.Query().Get("code") == "" {
+		t.Fatalf("max_age=3600 = %s", loc)
+	}
+	time.Sleep(2100 * time.Millisecond)
+	loc = authorize(url.Values{"max_age": {"1"}})
+	if loc.Path != sso.LoginPath {
+		t.Fatalf("max_age=1, login = %s", loc)
+	}
+	br.expectErr(409, "reauth_required", "POST", "/sign-in/login", map[string]string{"challenge": loc.Query().Get("login_challenge")})
+	loc = authorize(url.Values{"max_age": {"1"}, "prompt": {"none"}})
+	if loc.Path == sso.LoginPath {
+		loc = br.follow(br.must(200, "POST", "/sign-in/login", map[string]string{"challenge": loc.Query().Get("login_challenge")})["redirect_to"].(string))
+	}
+	if loc.Host != "wiki.example.test" || loc.Query().Get("error") != "login_required" {
+		t.Fatalf("silent max_age=1 = %s", loc)
 	}
 }
 
