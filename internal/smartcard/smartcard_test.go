@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -187,9 +188,11 @@ func TestEnrollment(t *testing.T) {
 		if err != nil {
 			t.Fatalf("openssl: %v\n%s", err, out)
 		}
-		for _, want := range []string{"othername: UPN::claire.bernard@entreprise.fr", "Microsoft Smartcard Login", "TLS Web Client Authentication",
-			"1.3.6.1.4.1.311.25.2:", userSID, "Digital Signature, Key Encipherment"} {
-			if !strings.Contains(string(out), want) {
+		// OpenSSL 3.0 prints "UPN::" and the SID extension's OID; 3.5
+		// prints "UPN:" and its name.
+		for _, want := range []string{`othername: UPN::?claire\.bernard@entreprise\.fr`, "Microsoft Smartcard Login", "TLS Web Client Authentication",
+			`(1\.3\.6\.1\.4\.1\.311\.25\.2|Microsoft NTDS CA Extension):`, regexp.QuoteMeta(userSID), "Digital Signature, Key Encipherment"} {
+			if !regexp.MustCompile(want).Match(out) {
 				t.Errorf("certificate lacks %q:\n%s", want, out)
 			}
 		}
