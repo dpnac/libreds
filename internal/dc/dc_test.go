@@ -468,9 +468,12 @@ func TestAllowedConsoleNames(t *testing.T) {
 			"10.0.0.11", "192.0.2.20", "dc2.entreprise.lan", // kept once
 			"dc1", "dc1.entreprise.lan", "dc1.entreprise.fr", "10.0.0.10", // another controller's
 			"www.example.test", "198.51.100.7", "", "intranet", // not its own
+			"*.entreprise.fr", "*.entreprise.lan", "dc2.*.entreprise.lan", "a_b.entreprise.lan", // wildcards, not host names
+			"www.entreprise.fr", "mail.entreprise.fr", "autodiscover.entreprise.fr", // public services
+			"sso.entreprise.lan", "console.entreprise.fr", // an endpoint, the primary console
 		},
 	}}
-	others := map[string]bool{"dc1": true, "dc1.entreprise.lan": true, "10.0.0.10": true}
+	others := map[string]bool{"dc1": true, "dc1.entreprise.lan": true, "10.0.0.10": true, "sso.entreprise.lan": true, "console.entreprise.fr": true}
 	got := allowedConsoleNames(c, "entreprise.lan", "entreprise.fr", others)
 	want := []string{"dc2", "dc2.entreprise.lan", "console2.entreprise.fr", "localhost", "127.0.0.1", "::1", "10.0.0.11", "192.0.2.20"}
 	if !slices.Equal(got, want) {
@@ -485,7 +488,10 @@ func TestConsoleCertIssued(t *testing.T) {
 	s.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
 		issued = append(issued, names)
 		return dcproto.IssuedConsoleCert{CertPEM: "cert", KeyPEM: "key"}, nil
-	})
+	}, "Console.entreprise.fr.", "localhost", "127.0.0.1")
+	if _, err := s.pool.Exec(ctx, `INSERT INTO endpoints (hostname, service) VALUES ('sso.entreprise.fr', 'sso')`); err != nil {
+		t.Fatal(err)
+	}
 	clock := time.Now()
 	s.now = func() time.Time { return clock }
 	c := enroll(t, s, ids["dc2"], "dc2")
@@ -514,14 +520,16 @@ func TestConsoleCertIssued(t *testing.T) {
 	if _, j := poll(); j != nil {
 		t.Fatalf("job without console: %+v", j)
 	}
-	install("dc2", "dc2.entreprise.lan", "dc1.entreprise.lan", "10.0.0.11")
+	// Not another controller's name, an endpoint's, the primary console's
+	// or a wildcard (audit item 7).
+	install("dc2", "dc2.entreprise.lan", "dc1.entreprise.lan", "10.0.0.11", "sso.entreprise.fr", "console.entreprise.fr", "*.entreprise.fr", "localhost")
 	c, j := poll()
 	if j == nil || j.Kind != dcproto.JobConsoleCerts {
 		t.Fatalf("job = %+v", j)
 	}
 	var p dcproto.ConsoleCertsPayload
 	if err := json.Unmarshal(j.Payload, &p); err != nil || p.Console == nil || p.Console.CertPEM != "cert" ||
-		!slices.Equal(p.Console.Names, []string{"dc2", "dc2.entreprise.lan", "10.0.0.11"}) {
+		!slices.Equal(p.Console.Names, []string{"dc2", "dc2.entreprise.lan", "10.0.0.11", "localhost"}) {
 		t.Fatalf("payload = %s, %v", j.Payload, err)
 	}
 	if err := s.Result(ctx, c, j.ID, dcproto.JobResult{OK: true}); err != nil {

@@ -307,13 +307,19 @@ func runServe(ctx context.Context, args []string) error {
 			return selftls.Sign(tlsDir, names, pub, time.Now()) //nolint:wrapcheck // wrapped by radius.
 		}
 		radiusSvc.CA = func() (string, string, error) { return selftls.CA(tlsDir) } //nolint:wrapcheck // idem.
+		// The primary console's own names are never issued to another
+		// controller's console.
+		own, err := selftls.LeafNames(tlsDir)
+		if err != nil {
+			log.Warn("names of the console certificate not read", "err", err)
+		}
 		dcSvc.SetConsoleIssuer(func(names []string) (dcproto.IssuedConsoleCert, error) {
 			c, err := selftls.Issue(tlsDir, names, time.Now())
 			if err != nil {
 				return dcproto.IssuedConsoleCert{}, err //nolint:wrapcheck // wrapped by dc.
 			}
 			return dcproto.IssuedConsoleCert{CertPEM: c.CertPEM, KeyPEM: c.KeyPEM}, nil
-		})
+		}, own...)
 	}
 	if caFingerprint != "" && rep == nil {
 		// Computers trust the internal CA: the console and the internal

@@ -420,6 +420,16 @@ const (
 	IssuedKey  = "primary.key"
 )
 
+// LeafNames returns the DNS names of the console's own certificate in dir
+// (LeafCert).
+func LeafNames(dir string) ([]string, error) {
+	leaf, err := loadCert(filepath.Join(dir, LeafCert))
+	if err != nil {
+		return nil, err
+	}
+	return leaf.DNSNames, nil
+}
+
 // LoadIssued returns the certificate the primary issued for this console
 // (dir/primary.crt and .key), when it is present and valid for at least a
 // day.

@@ -129,6 +129,9 @@ type Service struct {
 	// issue signs a console certificate with the internal CA (automatic
 	// TLS on the primary only); nil otherwise.
 	issue ConsoleIssuer
+	// reserved are names a replica's console never gets a certificate
+	// for: the primary console's own (lower case).
+	reserved []string
 	// issued remembers, per controller, the names of the last console
 	// certificate installed and when.
 	issuedMu sync.Mutex
@@ -149,7 +152,21 @@ const consoleCertRenewal = 30 * 24 * time.Hour
 
 // SetConsoleIssuer lets the controllers' consoles present a certificate
 // of the internal CA (see dcproto.ConsoleCertsPayload.Console).
-func (s *Service) SetConsoleIssuer(f ConsoleIssuer) { s.issue = f }
+// reserved lists names of the primary console that no other controller
+// may get a certificate for.
+func (s *Service) SetConsoleIssuer(f ConsoleIssuer, reserved ...string) {
+	s.issue = f
+	s.reserved = nil
+	for _, n := range reserved {
+		n = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+		if n != "" && n != "localhost" {
+			if ip, err := netip.ParseAddr(n); err == nil && ip.IsLoopback() {
+				continue
+			}
+			s.reserved = append(s.reserved, n)
+		}
+	}
+}
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, box *secretbox.Box, queue *tasks.Queue) *Service {
@@ -677,8 +694,9 @@ func (s *Service) needsConsoleCert(id string, names []string) bool {
 
 // consoleNames returns the names the controller's console may get a
 // certificate for: those it announces that are its own (host name, under
-// the AD or mail domain, its addresses), never another controller's.
-// Nil without an issuer or a console.
+// the AD or mail domain, its addresses), never another controller's, the
+// primary console's, an endpoint's or a wildcard. Nil without an issuer
+// or a console.
 func (s *Service) consoleNames(ctx context.Context, tx pgx.Tx, c Controller) ([]string, error) {
 	if s.issue == nil || len(c.Facts.ConsoleNames) == 0 {
 		return nil, nil
@@ -707,6 +725,27 @@ func (s *Service) consoleNames(ctx context.Context, tx pgx.Tx, c Controller) ([]
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("list controllers: %w", err)
 	}
+	// The endpoints' names (public or internal) belong to the services
+	// they front, not to a controller's console.
+	rows, err = tx.Query(ctx, `SELECT lower(hostname) FROM endpoints`)
+	if err != nil {
+		return nil, fmt.Errorf("list endpoints: %w", err)
+	}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("list endpoints: %w", err)
+		}
+		others[h] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list endpoints: %w", err)
+	}
+	for _, n := range s.reserved {
+		others[n] = true
+	}
 	return allowedConsoleNames(c, adDomain, mailDomain, others), nil
 }
 
@@ -729,10 +768,11 @@ func allowedConsoleNames(c Controller, adDomain, mailDomain string, others map[s
 		if ip, err := netip.ParseAddr(n); err == nil {
 			n = ip.Unmap().String()
 			ok = ip.IsLoopback() || addrs[n]
-		} else {
+		} else if hostName(n) {
+			first, _, _ := strings.Cut(n, ".")
 			ok = n == "localhost" || n == host ||
 				(adDomain != "" && strings.HasSuffix(n, "."+adDomain)) ||
-				(mailDomain != "" && strings.HasSuffix(n, "."+mailDomain))
+				(mailDomain != "" && strings.HasSuffix(n, "."+mailDomain) && !publicServiceLabels[first])
 			// Another controller's short name under a domain.
 			if first, _, found := strings.Cut(n, "."); found && others[first] {
 				ok = false
@@ -743,6 +783,33 @@ func allowedConsoleNames(c Controller, adDomain, mailDomain string, others map[s
 		}
 	}
 	return out
+}
+
+// publicServiceLabels are first labels of names under the mail domain that
+// usually front public services (mail, web): never a controller's console.
+var publicServiceLabels = map[string]bool{
+	"www": true, "mail": true, "webmail": true, "smtp": true, "imap": true, "pop": true, "pop3": true,
+	"mx": true, "autodiscover": true, "autoconfig": true, "mta-sts": true, "sso": true, "login": true,
+	"auth": true, "vpn": true, "remote": true, "portal": true, "portail": true, "intranet": true,
+}
+
+// hostName tells whether n is a plain DNS host name: letters, digits and
+// hyphens in labels of 1 to 63 characters, no wildcard.
+func hostName(n string) bool {
+	if n == "" || len(n) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(n, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Service) enqueueJob(ctx context.Context, tx pgx.Tx, controllerID, kind string, payload any) error {
