@@ -475,6 +475,33 @@ func TestMFAGuessing(t *testing.T) {
 	}
 }
 
+// Replacing the recovery codes needs a code of the current factor: an
+// open session alone does not take the second factor over.
+func TestRecoveryCodesNeedCurrentCode(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.setupAdmin()
+	c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	_, codes := c.enroll()
+	c.expectErr(400, "invalid_json", "POST", "/me/recovery-codes", nil)
+	c.expectErr(422, "invalid_current_code", "POST", "/me/recovery-codes", map[string]string{"current_code": ""})
+	b := c.must(200, "POST", "/me/recovery-codes", map[string]string{"current_code": codes[0]})
+	if fresh := b["recovery_codes"].([]any); len(fresh) != len(codes) || fresh[0] == codes[0] {
+		t.Fatalf("new codes = %v", fresh)
+	}
+	// The former codes are gone.
+	c.expectErr(422, "invalid_current_code", "POST", "/me/recovery-codes", map[string]string{"current_code": codes[1]})
+	// Guessing ends the session.
+	for range auth.MFASessionTries - 2 {
+		c.expectErr(422, "invalid_current_code", "POST", "/me/recovery-codes", map[string]string{"current_code": "000000"})
+	}
+	c.expectErr(401, "too_many_codes", "POST", "/me/recovery-codes", map[string]string{"current_code": "000000"})
+	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
+	var n int
+	if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action = 'auth.mfa.recovery_codes'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("recovery codes audit entries = %d, %v", n, err)
+	}
+}
+
 func TestRequestHardening(t *testing.T) {
 	env := newTestEnv(t)
 	c := env.client()

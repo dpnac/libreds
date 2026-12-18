@@ -73,6 +73,8 @@ const errors: Record<string, string> = {
 	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',
 	account_disabled: 'Ce compte est désactivé.',
 	invalid_current_password: 'Le mot de passe actuel est incorrect.',
+	invalid_current_code: 'Code incorrect : saisissez un code de votre application d’authentification ou un code de secours.',
+	logout_confirmation_required: 'Confirmez la déconnexion.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).'
 };
 

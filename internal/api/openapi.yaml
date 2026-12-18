@@ -466,6 +466,19 @@ paths:
       tags: [me]
       operationId: regenerateRecoveryCodes
       summary: Replace the recovery codes (shown once)
+      description: >
+        Needs a code of the current factor (authenticator app or recovery code); wrong codes
+        count against the account and too many end the session (401 too_many_codes).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_code:
+                  type: string
+                  description: Code of the authenticator app or a recovery code (422 invalid_current_code otherwise)
       responses:
         "200":
           description: New codes
@@ -478,6 +491,7 @@ paths:
                   recovery_codes: { type: array, items: { type: string } }
         "401": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 
   /system:
     get:
@@ -3956,8 +3970,21 @@ paths:
       tags: [sign-in]
       operationId: signInBeginTotp
       summary: Start setting up an authenticator app
+      description: >
+        Replacing an app already set up needs a code of it or a recovery code (current_code);
+        the body is optional otherwise.
       security: [{ userSession: [] }]
       x-user-stages: [enroll, full]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_code:
+                  type: string
+                  description: Required to replace an app already set up (422 invalid_current_code otherwise)
       responses:
         "200":
           description: Secret (shown once) and otpauth URI
@@ -3971,6 +3998,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /sign-in/totp/confirm:
     post:
       tags: [sign-in]
@@ -4104,18 +4132,28 @@ paths:
       tags: [sign-in]
       operationId: signInLogout
       summary: Answer an application's logout request (ends the session of this browser)
+      description: >
+        A request without an ID token hint (any page can send a browser to the logout
+        address) answers 409 logout_confirmation_required until it is sent again with
+        confirm, after the user agreed.
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/Challenge" }
+            schema:
+              type: object
+              required: [challenge]
+              properties:
+                challenge: { type: string }
+                confirm: { type: boolean, description: The user confirmed the logout }
       responses:
         "200":
           description: Where to send the browser
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Redirect" }
+        "409": { $ref: "#/components/responses/Error" }
         "410": { $ref: "#/components/responses/Error" }
 
   /account:
@@ -4208,8 +4246,21 @@ paths:
       tags: [account]
       operationId: regenerateAccountRecoveryCodes
       summary: Replace the recovery codes (shown once)
+      description: >
+        Needs a code of the current factor (authenticator app or recovery code); wrong codes
+        count against the user and too many end the session (401 too_many_codes).
       security: [{ userSession: [] }]
       x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_code:
+                  type: string
+                  description: Code of the authenticator app or a recovery code (422 invalid_current_code otherwise)
       responses:
         "200":
           description: New codes
@@ -4222,6 +4273,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /account/ssh:
     get:
       tags: [account]

@@ -214,8 +214,10 @@ func (s *Service) SessionUser(ctx context.Context, sess UserSession) (directory.
 }
 
 // EnrollBegin starts setting up the second factor during sign-in (stage
-// enroll) or from Mon espace (full session).
-func (s *Service) EnrollBegin(ctx context.Context, sess UserSession) (TOTPSetup, error) {
+// enroll) or from Mon espace (full session). An authenticator app already
+// set up is replaced only after one of its codes, or a recovery code,
+// proves the factor (current).
+func (s *Service) EnrollBegin(ctx context.Context, sess UserSession, current string) (TOTPSetup, error) {
 	if sess.Stage != StageEnroll && sess.Stage != StageFull {
 		return TOTPSetup{}, ErrStage
 	}
@@ -223,7 +225,39 @@ func (s *Service) EnrollBegin(ctx context.Context, sess UserSession) (TOTPSetup,
 	if err != nil {
 		return TOTPSetup{}, err
 	}
+	if err := s.proveFactor(ctx, sess, current); err != nil {
+		return TOTPSetup{}, err
+	}
 	return s.BeginTOTP(ctx, u)
+}
+
+// ErrCurrentCode is returned when a change of the second factor comes
+// without a right code of the current one.
+var ErrCurrentCode = errors.New("sso: a code of the current second factor is required")
+
+// proveFactor checks a current code when the user has a second factor of
+// the single sign-on's own. Too many wrong codes end the session: whoever
+// holds it cannot keep guessing.
+func (s *Service) proveFactor(ctx context.Context, sess UserSession, code string) error {
+	st, err := s.ownMFA(ctx, sess.UserID)
+	if err != nil {
+		return err
+	}
+	if !st.TOTP {
+		return nil
+	}
+	if strings.TrimSpace(code) == "" {
+		return ErrCurrentCode
+	}
+	_, err = s.verifyOwnCode(ctx, sess.UserID, code)
+	switch {
+	case errors.Is(err, ErrTooManyCodes):
+		_ = s.EndSession(ctx, sess)
+		return err
+	case errors.Is(err, ErrInvalidCode):
+		return ErrCurrentCode
+	}
+	return err
 }
 
 // EnrollConfirm confirms the authenticator app; at stage enroll, the
@@ -529,9 +563,15 @@ func (s *Service) Claims(ctx context.Context, c Client, u directory.User, scopes
 	return claims, nil
 }
 
+// ErrLogoutConfirm is returned for a logout request that did not come
+// from an application with an ID token (any page can send a browser to
+// the logout address): the user confirms it first.
+var ErrLogoutConfirm = errors.New("sso: confirm the logout")
+
 // Logout answers an application's logout request: the LibreDS session
-// of this browser ends too.
-func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSession) (string, error) {
+// of this browser ends too. A request without an ID token hint ends a
+// session only once confirmed.
+func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSession, confirmed bool) (string, error) {
 	h, err := s.hydra()
 	if err != nil {
 		return "", err
@@ -539,6 +579,9 @@ func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSessio
 	lr, err := h.LogoutRequest(ctx, challenge)
 	if err != nil {
 		return "", challengeErr(err)
+	}
+	if !lr.RPInitiated && !confirmed && (sess != nil || lr.SessionID != "") {
+		return "", ErrLogoutConfirm
 	}
 	if lr.SessionID != "" {
 		if _, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE hydra_sid = $1`, lr.SessionID); err != nil {

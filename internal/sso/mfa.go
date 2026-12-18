@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -280,12 +281,19 @@ WHERE user_id = $1`, userID, failures, lock.Seconds()); err != nil {
 	return method, nil
 }
 
-// RegenerateRecoveryCodes replaces a user's recovery codes.
-func (s *Service) RegenerateRecoveryCodes(ctx context.Context, u directory.User) ([]string, error) {
+// RegenerateRecoveryCodes replaces a user's recovery codes, once a code
+// of the current factor (authenticator app or recovery code) is given.
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, sess UserSession, u directory.User, current string) ([]string, error) {
 	if linked, err := s.consoleMFA(ctx, u.GUID); err != nil {
 		return nil, err
 	} else if linked {
 		return nil, ErrConsoleMFA
+	}
+	if strings.TrimSpace(current) == "" {
+		return nil, ErrCurrentCode
+	}
+	if err := s.proveFactor(ctx, sess, current); err != nil {
+		return nil, err
 	}
 	codes, err := auth.NewRecoveryCodes()
 	if err != nil {

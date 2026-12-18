@@ -45,6 +45,17 @@ func (s *Service) VerifyLinkedCode(ctx context.Context, directoryGUID, code stri
 	if directoryGUID == "" {
 		return "", ErrInvalidCode
 	}
+	return s.verifyCode(ctx, "directory_guid = $1", directoryGUID, code)
+}
+
+// VerifyAccountCode checks a code of a signed-in console account before a
+// change of its second factor, with the same counting as VerifyLinkedCode.
+func (s *Service) VerifyAccountCode(ctx context.Context, accountID, code string) (string, error) {
+	return s.verifyCode(ctx, "id = $1", accountID, code)
+}
+
+// verifyCode checks a code of the account matched by where ($1 = arg).
+func (s *Service) verifyCode(ctx context.Context, where, arg, code string) (string, error) {
 	method := ""
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var (
@@ -56,8 +67,8 @@ func (s *Service) VerifyLinkedCode(ctx context.Context, directoryGUID, code stri
 		)
 		err := tx.QueryRow(ctx, `
 SELECT id, totp_secret, totp_last_step, mfa_failures, locked_until FROM accounts
-WHERE directory_guid = $1 AND totp_enabled AND NOT disabled
-ORDER BY created_at LIMIT 1 FOR UPDATE`, directoryGUID).Scan(&id, &sealed, &lastStep, &failures, &lockedUntil)
+WHERE `+where+` AND totp_enabled AND NOT disabled
+ORDER BY created_at LIMIT 1 FOR UPDATE`, arg).Scan(&id, &sealed, &lastStep, &failures, &lockedUntil)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidCode
 		}

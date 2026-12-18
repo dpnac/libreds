@@ -37,6 +37,10 @@ func ssoError(err error) error {
 		return errorf(http.StatusUnauthorized, "invalid_code", "invalid code")
 	case errors.Is(err, sso.ErrTooManyCodes):
 		return errTooManyCodes
+	case errors.Is(err, sso.ErrCurrentCode):
+		return errInvalidCurrentCode
+	case errors.Is(err, sso.ErrLogoutConfirm):
+		return errorf(http.StatusConflict, "logout_confirmation_required", "confirm the logout")
 	case errors.Is(err, sso.ErrReauth):
 		return errorf(http.StatusConflict, "reauth_required", "the application asks to sign in again")
 	case errors.Is(err, sso.ErrConsoleMFA):
@@ -567,12 +571,25 @@ func (s *Server) userMFA(w http.ResponseWriter, r *http.Request) error {
 	if err := s.sso.VerifyMFA(r.Context(), sess, req.Code); err != nil {
 		return ssoError(err)
 	}
+	s.sendRotatedCookie(w, sess)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil
 }
 
 func (s *Server) userBeginTOTP(w http.ResponseWriter, r *http.Request) error {
-	setup, err := s.sso.EnrollBegin(r.Context(), *userSessionFrom(r.Context()))
+	var req struct {
+		CurrentCode string `json:"current_code"`
+	}
+	// The body is optional: only replacing an app needs a current code.
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			return err
+		}
+	}
+	setup, err := s.sso.EnrollBegin(r.Context(), *userSessionFrom(r.Context()), req.CurrentCode)
+	if errors.Is(err, sso.ErrTooManyCodes) {
+		s.clearUserCookie(w)
+	}
 	if err != nil {
 		return ssoError(err)
 	}
@@ -592,6 +609,7 @@ func (s *Server) userConfirmTOTP(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return ssoError(err)
 	}
+	s.sendRotatedCookie(w, sess)
 	writeJSON(w, http.StatusOK, map[string]any{"stage": sess.Stage, "expires_at": sess.ExpiresAt, "recovery_codes": codes})
 	return nil
 }
@@ -614,8 +632,16 @@ func (s *Server) userChangePassword(w http.ResponseWriter, r *http.Request) erro
 		}
 		return ssoError(err)
 	}
+	s.sendRotatedCookie(w, sess)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil
+}
+
+// sendRotatedCookie sends the new cookie of a session whose stage changed.
+func (s *Server) sendRotatedCookie(w http.ResponseWriter, sess *sso.UserSession) {
+	if t := sess.Token(); t != "" {
+		s.setUserCookie(w, t)
+	}
 }
 
 // ------------------------------------------------------------ Hydra requests
@@ -674,12 +700,15 @@ func (s *Server) ssoLogout(w http.ResponseWriter, r *http.Request) error {
 	if err := s.requireSSO(); err != nil {
 		return err
 	}
-	var req challengeRequest
+	var req struct {
+		Challenge string `json:"challenge"`
+		Confirm   bool   `json:"confirm"`
+	}
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
 	sess, _ := s.authenticateUser(r)
-	to, err := s.sso.Logout(r.Context(), req.Challenge, sess)
+	to, err := s.sso.Logout(r.Context(), req.Challenge, sess, req.Confirm)
 	if err != nil {
 		return ssoError(err)
 	}
@@ -826,11 +855,20 @@ func (s *Server) accountRevokeOthers(w http.ResponseWriter, r *http.Request) err
 }
 
 func (s *Server) accountRecoveryCodes(w http.ResponseWriter, r *http.Request) error {
-	u, _, err := s.sessionUser(r)
+	var req struct {
+		CurrentCode string `json:"current_code"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	u, sess, err := s.sessionUser(r)
 	if err != nil {
 		return err
 	}
-	codes, err := s.sso.RegenerateRecoveryCodes(r.Context(), u)
+	codes, err := s.sso.RegenerateRecoveryCodes(r.Context(), *sess, u, req.CurrentCode)
+	if errors.Is(err, sso.ErrTooManyCodes) {
+		s.clearUserCookie(w)
+	}
 	if err != nil {
 		return ssoError(err)
 	}

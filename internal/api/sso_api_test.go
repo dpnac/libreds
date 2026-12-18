@@ -255,10 +255,20 @@ func TestSSOAPI(t *testing.T) {
 	if apps := u.must(200, "GET", "/account/apps", nil)["apps"].([]any); len(apps) != 0 {
 		t.Errorf("apps = %v", apps)
 	}
-	if codes2 := strs(u.must(200, "POST", "/account/recovery-codes", nil)["recovery_codes"]); len(codes2) != len(codes) || codes2[0] == codes[0] {
+	// Changing the second factor needs a code of the current one, not
+	// only the open session.
+	u.expectErr(400, "invalid_json", "POST", "/account/recovery-codes", nil)
+	u.expectErr(422, "invalid_current_code", "POST", "/account/recovery-codes", map[string]string{"current_code": ""})
+	u.expectErr(422, "invalid_current_code", "POST", "/account/recovery-codes", map[string]string{"current_code": "AAAA-BBBB-CCCC"})
+	if codes2 := strs(u.must(200, "POST", "/account/recovery-codes", map[string]string{"current_code": codes[len(codes)-1]})["recovery_codes"]); len(codes2) != len(codes) || codes2[0] == codes[0] {
 		t.Errorf("new recovery codes = %v", codes2)
 	} else {
 		codes = codes2
+	}
+	u.expectErr(422, "invalid_current_code", "POST", "/sign-in/totp", nil)
+	u.expectErr(422, "invalid_current_code", "POST", "/sign-in/totp", map[string]string{"current_code": "000000"})
+	if r := u.must(200, "POST", "/sign-in/totp", map[string]string{"current_code": codes[len(codes)-1]}); r["uri"] == nil {
+		t.Errorf("replace the app = %v", r)
 	}
 	ap := u.must(201, "POST", "/account/app-passwords", map[string]any{"name": "Messagerie du téléphone", "usages": []string{"imap", "smtp"}})
 	if !strings.HasPrefix(ap["password"].(string), "lds_app_") {
@@ -398,7 +408,7 @@ func testLinkedAdminMFA(t *testing.T, env *testEnv, admin, u *client, uid, login
 		t.Fatalf("linked account mfa = %v", acc)
 	}
 	u.expectErr(409, "console_mfa", "POST", "/sign-in/totp", nil)
-	u.expectErr(409, "console_mfa", "POST", "/account/recovery-codes", nil)
+	u.expectErr(409, "console_mfa", "POST", "/account/recovery-codes", map[string]string{"current_code": "123456"})
 	if m := admin.must(200, "GET", "/users/"+uid+"/sso", nil)["mfa"].(map[string]any); m["console"] != true {
 		t.Fatalf("user sso mfa = %v", m)
 	}
@@ -560,7 +570,11 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	if loc.Path != sso.LogoutPath || logout == "" {
 		t.Fatalf("logout page = %s", loc)
 	}
-	br.must(200, "POST", "/sign-in/logout", map[string]string{"challenge": logout})
+	// Without an ID token, any page could have sent the browser there:
+	// nothing ends before the user confirms.
+	br.expectErr(409, "logout_confirmation_required", "POST", "/sign-in/logout", map[string]string{"challenge": logout})
+	br.must(200, "GET", "/sign-in/session", nil)
+	br.must(200, "POST", "/sign-in/logout", map[string]any{"challenge": logout, "confirm": true})
 	br.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
 	br.expectErr(410, "sign_in_expired", "POST", "/sign-in/consent", map[string]string{"challenge": "inconnu"})
 

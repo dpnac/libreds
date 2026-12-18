@@ -60,7 +60,13 @@ type UserSession struct {
 	// Current marks the session of the request.
 	Current  bool   `json:"current"`
 	hydraSID string `json:"-"`
+	// token is the new cookie value after a change of stage.
+	token string
 }
+
+// Token returns the session's new cookie value when its stage changed
+// during the request (the former value no longer works), else "".
+func (u *UserSession) Token() string { return u.token }
 
 const sessionCols = `id, user_id::text, user_login, stage, methods, apps, created_at, last_seen_at, expires_at, ip, user_agent, hydra_sid`
 
@@ -150,8 +156,18 @@ func (s *Service) setStage(ctx context.Context, sess *UserSession, stage, method
 		}
 		exp = s.now().Add(time.Duration(st.SessionHours) * time.Hour)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE user_sessions SET stage = $2, methods = $3, expires_at = $4 WHERE id = $1`,
-		sess.ID, stage, sess.Methods, exp); err != nil {
+	// A new stage gets a new secret: a cookie value planted or seen before
+	// the password, the second factor or the enrollment is worth nothing
+	// after them (session fixation).
+	if stage != sess.Stage {
+		secret := randomToken(sessionSecLen)
+		if _, err := s.pool.Exec(ctx, `UPDATE user_sessions SET stage = $2, methods = $3, expires_at = $4, secret_hash = $5 WHERE id = $1`,
+			sess.ID, stage, sess.Methods, exp, hashSecret(secret)); err != nil {
+			return fmt.Errorf("update user session: %w", err)
+		}
+		sess.token = sessionPrefix + sess.ID + "_" + secret
+	} else if _, err := s.pool.Exec(ctx, `UPDATE user_sessions SET methods = $2, expires_at = $3 WHERE id = $1`,
+		sess.ID, sess.Methods, exp); err != nil {
 		return fmt.Errorf("update user session: %w", err)
 	}
 	sess.Stage, sess.ExpiresAt = stage, exp

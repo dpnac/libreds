@@ -316,12 +316,27 @@ func (s *Server) confirmTOTP(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) regenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) error {
-	p := principalFrom(r.Context())
-	codes, err := s.auth.RegenerateRecoveryCodes(r.Context(), p.account)
-	if errors.Is(err, auth.ErrTOTPNotStarted) {
-		return errorf(http.StatusConflict, "totp_not_enabled", "enroll a TOTP authenticator first")
+	var req struct {
+		CurrentCode string `json:"current_code"`
 	}
-	if err != nil {
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	p := principalFrom(r.Context())
+	codes, err := s.auth.RegenerateRecoveryCodes(r.Context(), p.account, req.CurrentCode)
+	switch {
+	case errors.Is(err, auth.ErrTOTPNotStarted):
+		return errorf(http.StatusConflict, "totp_not_enabled", "enroll a TOTP authenticator first")
+	case errors.Is(err, auth.ErrInvalidCode):
+		return errInvalidCurrentCode
+	case errors.Is(err, auth.ErrTooManyCodes):
+		// Whoever holds this session cannot keep guessing.
+		if lerr := s.auth.Logout(context.WithoutCancel(r.Context()), p.session, p.account); lerr != nil {
+			s.log.Warn("end session after too many codes", "err", lerr)
+		}
+		clearSessionCookie(w, s.cfg.SecureCookies())
+		return errTooManyCodes
+	case err != nil:
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string][]string{"recovery_codes": codes})

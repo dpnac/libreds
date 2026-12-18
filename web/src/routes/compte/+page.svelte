@@ -10,6 +10,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
+	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 
 	let status = $state<SSOStatus>({ enabled: false });
@@ -90,21 +91,17 @@
 	// ------------------------------------------------------------ second factor
 	let configuring = $state(false);
 	let codes = $state<string[]>([]);
-	let mfaError = $state('');
 	async function totpDone(r: { recovery_codes: string[] }) {
 		configuring = false;
 		codes = r.recovery_codes;
 		await loadAccount();
 	}
-	async function regenerate() {
-		if (!window.confirm('Les codes de secours actuels ne fonctionneront plus. Continuer ?')) return;
-		mfaError = '';
-		try {
-			codes = (await api<{ recovery_codes: string[] }>('POST', '/account/recovery-codes')).recovery_codes;
-			await loadAccount();
-		} catch (err) {
-			mfaError = errorMessage(err);
-		}
+	// Asking for new recovery codes: a code of the current factor first.
+	let regenerating = $state(false);
+	async function regenerate(current: string) {
+		codes = (await api<{ recovery_codes: string[] }>('POST', '/account/recovery-codes', { current_code: current })).recovery_codes;
+		regenerating = false;
+		await loadAccount();
 	}
 
 	// ------------------------------------------------------------ application passwords
@@ -341,7 +338,10 @@
 							<span class="chip ok">Active</span>
 						</div>
 					{:else if configuring}
-						<TotpSetup onconfirmed={totpDone} oncancel={() => (configuring = false)} />
+						<TotpSetup onconfirmed={totpDone} oncancel={() => (configuring = false)} replace={account.mfa.totp} />
+					{:else if regenerating}
+						<p class="muted small" style="margin: 0">Les codes de secours actuels ne fonctionneront plus.</p>
+						<CurrentCode action="Générer de nouveaux codes" onsubmit={regenerate} oncancel={() => (regenerating = false)} />
 					{:else}
 						<div class="item">
 							<div style="flex: 1">
@@ -362,11 +362,10 @@
 									</div>
 								</div>
 								{#if account.mfa.recovery_codes <= 3}<span class="chip warn">à renouveler</span>{/if}
-								<button type="button" class="btn sm" onclick={regenerate}>Générer de nouveaux codes</button>
+								<button type="button" class="btn sm" onclick={() => ((regenerating = true), (codes = []))}>Générer de nouveaux codes</button>
 							</div>
 						{/if}
 						{#if codes.length}<RecoveryCodes {codes} username={user.login} />{/if}
-						{#if mfaError}<div class="alert error">{mfaError}</div>{/if}
 					{/if}
 				</section>
 

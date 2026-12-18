@@ -37,6 +37,9 @@ var (
 	// errTooManyCodes: the pending sign-in ended after too many wrong
 	// codes (or the account is locked); the password must be typed again.
 	errTooManyCodes = errorf(http.StatusUnauthorized, "too_many_codes", "too many wrong codes: sign in again")
+	// A change of the second factor needs a code of the current one.
+	errInvalidCurrentCode = errorf(http.StatusUnprocessableEntity, "invalid_current_code",
+		"a code of the current second factor (authenticator app or recovery code) is required")
 )
 
 func forbidden(perm string) *Error {

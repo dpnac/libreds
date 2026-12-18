@@ -354,7 +354,7 @@ func TestHydra(t *testing.T) {
 	if loc.Path != LogoutPath {
 		t.Fatalf("logout redirect = %s", loc)
 	}
-	to, err = s.Logout(ctx, loc.Query().Get("logout_challenge"), nil)
+	to, err = s.Logout(ctx, loc.Query().Get("logout_challenge"), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

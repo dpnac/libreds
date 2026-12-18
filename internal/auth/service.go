@@ -603,10 +603,18 @@ func (s *Service) replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, accountID
 }
 
 // RegenerateRecoveryCodes replaces the recovery codes of a signed-in
-// account that has TOTP enabled.
-func (s *Service) RegenerateRecoveryCodes(ctx context.Context, acc Account) ([]string, error) {
+// account that has TOTP enabled, once a current code (authenticator app
+// or recovery code) proves the factor: an open session alone is not
+// enough to take it over. ErrTooManyCodes: the caller ends the session.
+func (s *Service) RegenerateRecoveryCodes(ctx context.Context, acc Account, current string) ([]string, error) {
 	if !acc.TOTPEnabled {
 		return nil, ErrTOTPNotStarted
+	}
+	if strings.TrimSpace(current) == "" {
+		return nil, ErrInvalidCode
+	}
+	if _, err := s.VerifyAccountCode(ctx, acc.ID, current); err != nil {
+		return nil, err
 	}
 	var codes []string
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {

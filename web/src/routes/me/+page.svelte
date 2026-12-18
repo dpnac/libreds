@@ -3,6 +3,7 @@
 	import { errorMessage, formatDate } from '#lib/i18n.ts';
 	import { passwordProblems } from '#lib/password.ts';
 	import { auth, refresh } from '#lib/session.svelte.ts';
+	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 
@@ -14,7 +15,6 @@
 	let confirm = $state('');
 	let pwdMsg = $state<{ ok: boolean; text: string } | null>(null);
 	let codes = $state<string[]>([]);
-	let codesError = $state('');
 
 	const valid = $derived(current !== '' && passwordProblems(password, account.username).length === 0 && password === confirm);
 
@@ -30,19 +30,12 @@
 		}
 	}
 
-	async function regenerate() {
-		if (!confirm_('Les codes de secours actuels ne fonctionneront plus. Continuer ?')) return;
-		codesError = '';
-		try {
-			codes = (await api<{ recovery_codes: string[] }>('POST', '/me/recovery-codes')).recovery_codes;
-			await refresh();
-		} catch (err) {
-			codesError = errorMessage(err);
-		}
-	}
-
-	function confirm_(msg: string): boolean {
-		return window.confirm(msg);
+	// New recovery codes: a code of the current factor first.
+	let regenerating = $state(false);
+	async function regenerate(current: string) {
+		codes = (await api<{ recovery_codes: string[] }>('POST', '/me/recovery-codes', { current_code: current })).recovery_codes;
+		regenerating = false;
+		await refresh();
 	}
 </script>
 
@@ -86,10 +79,12 @@
 			</p>
 			{#if codes.length}
 				<RecoveryCodes {codes} username={account.username} />
+			{:else if regenerating}
+				<p class="muted small" style="margin: 0">Les codes de secours actuels ne fonctionneront plus.</p>
+				<CurrentCode action="Générer de nouveaux codes" onsubmit={regenerate} oncancel={() => (regenerating = false)} />
 			{:else}
-				<div><button type="button" class="btn" onclick={regenerate}>Générer de nouveaux codes de secours</button></div>
+				<div><button type="button" class="btn" onclick={() => (regenerating = true)}>Générer de nouveaux codes de secours</button></div>
 			{/if}
-			{#if codesError}<div class="alert error">{codesError}</div>{/if}
 			<p class="muted small" style="margin: 0">Pour changer d’application, demandez à un autre administrateur de réinitialiser votre double authentification.</p>
 		{:else}
 			<p class="muted" style="margin: 0">Aucune application d’authentification n’est configurée.</p>

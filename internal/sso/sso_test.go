@@ -228,7 +228,7 @@ func TestSignInStages(t *testing.T) {
 	if _, err := s.Authenticate(ctx, token[:len(token)-1]+last); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("tampered token: %v", err)
 	}
-	setup, err := s.EnrollBegin(ctx, got)
+	setup, err := s.EnrollBegin(ctx, got, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestSignInStages(t *testing.T) {
 
 	// Next sign-in: the second factor, then full. A TOTP code is not
 	// accepted twice.
-	_, sess2, err := s.SignIn(ctx, "a.martin", "Mot-de-passe-1", "192.0.2.10", "test")
+	tok2, sess2, err := s.SignIn(ctx, "a.martin", "Mot-de-passe-1", "192.0.2.10", "test")
 	if err != nil || sess2.Stage != StageMFA {
 		t.Fatalf("second sign-in = %v, %v", sess2.Stage, err)
 	}
@@ -258,6 +258,17 @@ func TestSignInStages(t *testing.T) {
 	}
 	if err := s.VerifyMFA(ctx, &sess2, codes[0]); err != nil || sess2.Stage != StageFull {
 		t.Fatalf("recovery code = %v, %v", sess2.Stage, err)
+	}
+	// The full session has a new secret: the cookie value of the pending
+	// one (possibly planted) is worth nothing.
+	if sess2.Token() == "" || sess2.Token() == tok2 {
+		t.Fatal("session secret not renewed at the second factor")
+	}
+	if _, err := s.Authenticate(ctx, tok2); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("former cookie value: %v", err)
+	}
+	if a, err := s.Authenticate(ctx, sess2.Token()); err != nil || a.ID != sess2.ID || a.Stage != StageFull {
+		t.Fatalf("renewed cookie value = %+v, %v", a, err)
 	}
 	_, sess3, _ := s.SignIn(ctx, "a.martin", "Mot-de-passe-1", "192.0.2.10", "test")
 	if err := s.VerifyMFA(ctx, &sess3, codes[0]); !errors.Is(err, ErrInvalidCode) {
