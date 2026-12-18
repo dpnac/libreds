@@ -5,16 +5,16 @@ package dcagent
 import (
 	"bytes"
 	"context"
-	"crypto/md5" //nolint:gosec // G501: RADIUS (RFC 2865) hides User-Password with MD5.
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/md5" //nolint:gosec // G501: RADIUS (RFC 2865) hides User-Password with MD5.
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
 	"fmt"
 	"io"
-	"encoding/pem"
 	"log/slog"
 	"math/big"
 	"net"
@@ -423,4 +423,6 @@ func clientCertFiles(t *testing.T, dir, name string, ca *x509.Certificate, caKey
 	return [2]string{cert, key}
 }
 
-func pemCert(der []byte) []byte { return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}) }
+func pemCert(der []byte) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
