@@ -97,7 +97,8 @@
 		<div class="muted small">Authentification / Cartes à puce</div>
 		<h1>Cartes à puce</h1>
 		<p>
-			Ouverture de session <b>Windows et Linux</b> avec une carte à puce ou une clé PIV (YubiKey, Nitrokey, Token2…) et son code PIN.
+			Ouverture de session <b>Windows et Linux</b> et connexion à l’<b>authentification unique</b> (bouton « Se connecter avec une carte à
+			puce », port 8444) avec une carte à puce, une clé PIV (YubiKey, Nitrokey, Token2…) ou un token USB, et son code PIN.
 			LibreDS signe les certificats avec une <b>autorité dédiée</b>, publiée dans l’annuaire (NTAuth) et sur les postes ; les contrôleurs
 			reçoivent leur certificat KDC et la liste de révocation. Les cartes sont préparées avec <code>libreds-cli smartcard enroll</code> et un
 			code à usage unique, donné ici (fiche de l’utilisateur) ou par l’utilisateur lui-même dans Mon espace.

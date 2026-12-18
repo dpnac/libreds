@@ -67,6 +67,12 @@ const errors: Record<string, string> = {
 	ssh_login_refused: 'Ce compte ne peut pas recevoir de certificat SSH.',
 	ssh_code_unknown: 'Ce code est inconnu, expiré ou déjà utilisé : relancez « libreds-cli ssh login ».',
 	kerberos_disabled: 'La connexion Kerberos n’est pas activée.',
+	certificate_missing:
+		'Aucun certificat n’a été présenté : branchez votre carte ou votre clé, choisissez son certificat quand le navigateur le propose, puis réessayez.',
+	certificate_failed: 'Ce certificat ne permet pas de se connecter (carte suspendue, révoquée, remplacée ou d’une autre autorité).',
+	certificate_disabled: 'La connexion par carte à puce n’est pas activée.',
+	certificate_password: 'Le mot de passe de ce compte doit d’abord être changé : connectez-vous avec votre identifiant et votre mot de passe.',
+	invalid_return: 'Adresse de retour refusée.',
 	kerberos_failed: 'La session de cet ordinateur n’a pas été reconnue : connectez-vous avec votre identifiant et votre mot de passe.',
 	negotiate:
 		'Le navigateur n’a pas transmis la session de cet ordinateur (ordinateur hors domaine ou navigateur non configuré) : connectez-vous avec votre identifiant et votre mot de passe.',

@@ -346,6 +346,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   certificats reconnus par l'émetteur `LibreDS Smart Card CA`. Renouvellement d'un token : numéro ou certificat
   présenté (`CardInfo.Certificate`). `libreds-cli` essaie PIV puis le token (`piv.ErrNoPIV`, `--token`). Test réel :
   SoftHSM (`internal/p11/p11test`, `softhsm2-util`).
+  Connexion SSO par carte (0.8.3) : second port HTTPS (`http.certificate_listen`, défaut 8444 si TLS, `off`),
+  `tls.RequestClientCert` + CA des cartes nommée (`certificateTLS`, `cmd/libreds/tls.go`), `Server.CertificateHandler`
+  ne sert que `GET /sign-in/certificate?origin=&next=` (retour 303 même nom d'hôte, `cert_error=<code>`) ;
+  `smartcard.VerifyLogin` (certificat actuel d'une carte active, UPN) branché par `sso.SetCertificateVerifier` ;
+  `sso.SignInCertificate` (méthode `sc`, vaut MFA : `strongMethod`, pas d'étape `enroll`). Réplica : certificat relayé
+  dans `X-LibreDS-Client-Certificate` (`replica.ClientCertificateHeader`), lu seulement d'un réplica (`isRelay`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

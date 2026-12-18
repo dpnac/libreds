@@ -520,6 +520,8 @@ export interface SSOStatus {
 	enabled: boolean;
 	/** Sign-in with the Kerberos ticket of a domain computer. */
 	kerberos?: boolean;
+	/** Port of the smart card sign-in listener (same host name). */
+	certificate_port?: number;
 	organization?: string;
 	domain?: string;
 }

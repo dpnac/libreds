@@ -225,6 +225,63 @@ certutil -urlcache crl delete
 Côté contrôleurs, le KDC applique la nouvelle liste dès qu'il la reçoit : une carte révoquée n'obtient plus
 de ticket Kerberos, ce qui suffit pour les ouvertures de session en ligne.
 
+## Connexion à l'authentification unique (0.8.3)
+
+La carte ouvre aussi une session de l'**authentification unique** (applications OpenID Connect, Mon espace) :
+sur la page de connexion, le bouton **« Se connecter avec une carte à puce »** apparaît dès que les cartes à
+puce sont activées. Le navigateur propose le certificat de la carte, le système demande le code PIN, et la
+session est ouverte sans mot de passe **ni code de l'application d'authentification** : la carte (quelque
+chose que l'on possède, débloquée par ce que l'on sait) vaut double authentification (`amr` `sc`, `hwk`, `pin`,
+`mfa`), même quand la double authentification est exigée.
+
+Fonctionnement :
+
+- la console ouvre un **second port HTTPS, 8444** (`http.certificate_listen` dans `/etc/libreds/libreds.yaml` :
+  vide = 8444 sur l'adresse de `listen`, `off` = aucun). Seul ce port demande un certificat client, pour que la
+  console et les applications ne le demandent jamais ; il ne sert que cette connexion. Le bouton y envoie le
+  navigateur, qui revient ensuite à la page de connexion (même nom, port habituel) : le cookie de session est
+  commun aux deux ports ;
+- la poignée de main TLS prouve que le navigateur détient la clé de la carte ; la console vérifie ensuite que le
+  certificat est le **certificat actuel d'une carte active** (ni suspendue, ni révoquée, ni remplacée par un
+  renouvellement) de l'autorité des cartes, avec l'UPN du compte. Une suspension ou une révocation est donc
+  prise en compte immédiatement, sans attendre la liste de révocation ;
+- le compte doit être actif et ne pas être un compte de service ; un mot de passe temporaire ou expiré doit
+  d'abord être changé (connexion par mot de passe) ;
+- les refus sont limités par adresse, comme les mots de passe ; chaque connexion est dans le journal
+  (`sso.sign_in`).
+
+Ouvrir le port **TCP 8444** dans le pare-feu, comme le 443, sur le primaire et les réplicas, et sur un point
+d'entrée public du SSO (redirection du 8444 aussi). Derrière un mandataire inverse qui termine le TLS, le
+certificat n'arrive pas jusqu'à LibreDS : laisser `certificate_listen: off` (le bouton n'est pas affiché).
+
+Sur un **réplica**, sa console reçoit la carte et transmet le certificat au primaire (en-tête
+`X-LibreDS-Client-Certificate`, lu seulement depuis l'adresse d'un réplica). Le réplica ne connaît pas
+l'autorité des cartes : il ne la nomme pas au navigateur, qui propose alors tous ses certificats.
+
+### Navigateurs
+
+- **Windows** (Edge, Chrome, Firefox) : le service de propagation des certificats copie le certificat de la
+  carte branchée dans le magasin personnel de l'utilisateur ; le navigateur le propose, Windows demande le PIN.
+  Rien à configurer sur un poste joint par l'agent (l'autorité y est déjà de confiance). Firefox lit le magasin
+  Windows par défaut (`security.osclientcerts.autoload`).
+- **Linux** : le navigateur doit charger le module PKCS#11 de la carte : OpenSC (`opensc-pkcs11.so`, paquet
+  `opensc-pkcs11`) pour les clés PIV, le pilote du fabricant pour un token (`libeTPkcs11.so` de SafeNet
+  Authentication Client…). Firefox : *Paramètres → Vie privée et sécurité → Périphériques de sécurité →
+  Charger*, ou pour tous les utilisateurs une stratégie `/etc/firefox/policies/policies.json` :
+
+  ```json
+  { "policies": { "SecurityDevices": { "Add": { "Carte à puce": "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so" } } } }
+  ```
+
+  Chrome et Chromium (base NSS de l'utilisateur) :
+
+  ```bash
+  modutil -dbdir sql:$HOME/.pki/nssdb -add "Carte à puce" -libfile /usr/lib/x86_64-linux-gnu/opensc-pkcs11.so
+  ```
+
+Si aucun certificat n'est proposé (carte non branchée, module non chargé, choix annulé), la page de connexion
+l'indique et le mot de passe reste possible.
+
 ## Audit
 
 `smartcard.settings_update`, `smartcard.enrollment_create` (création d'un code), `smartcard.enrollment_begin`
@@ -232,9 +289,8 @@ de ticket Kerberos, ce qui suffit pour les ouvertures de session en ligne.
 `smartcard.resume`, `smartcard.revoke`, `smartcard.kdc_cert` (certificat d'un contrôleur). Jamais le PUK, la
 clé de gestion ni le code PIN.
 
-## Hors de la 0.8.1
+## Pas encore pris en charge
 
 Prévu dans les versions 0.8.x : déblocage du PIN en libre-service depuis Mon espace (avec le PUK scellé, clés
-PIV seulement),
-fichier `.p12` sur clé USB pour les usages secondaires, connexion SSO par certificat client, S/MIME, et VPN /
-802.1X par certificat. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
+PIV seulement), fichier `.p12` sur clé USB pour les usages secondaires, S/MIME, et VPN / 802.1X par
+certificat. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.

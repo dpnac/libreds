@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Sign-in of directory users: Mon espace and the applications of the
 	// single sign-on (Hydra sends the browser here with a login_challenge).
-	import { goto } from '$app/navigation';
+	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, ApiError, type SSOStatus, type Stage, type UserSignIn, type UserStage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
@@ -44,6 +44,23 @@
 	$effect(() => {
 		start();
 	});
+
+	// Smart card: a navigation to the certificate listener (another port
+	// of this name, which asks the browser for the card's certificate); it
+	// comes back here signed in, or with cert_error.
+	const certError = page.url.searchParams.get('cert_error') ?? '';
+	function hereWithout(name: string): string {
+		const u = new URL(page.url.href);
+		u.searchParams.delete(name);
+		return u.pathname + u.search;
+	}
+	let certBusy = $state(false);
+	function smartcard() {
+		if (!status.certificate_port) return;
+		certBusy = true;
+		const q = new URLSearchParams({ origin: window.location.origin, next: hereWithout('cert_error') });
+		window.location.assign(`https://${window.location.hostname}:${status.certificate_port}/api/v1/sign-in/certificate?${q}`);
+	}
 
 	// Kerberos: after a first success (explicit button), later visits try
 	// it at once. A refusal brings back the form and forgets the choice.
@@ -123,13 +140,18 @@
 				return;
 			}
 		}
+		if (certError) {
+			// Shown once: a reload does not bring it back.
+			error = errorMessage(new ApiError(401, certError, ''));
+			replaceState(hereWithout('cert_error'), page.state);
+		}
 		try {
 			const s = await api<UserSignIn>('GET', '/sign-in/session');
 			login = s.login;
 			await proceed(s.stage);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) {
-				if (status.kerberos && krbRemembered()) {
+				if (status.kerberos && krbRemembered() && !certError) {
 					step = 'loading';
 					await kerberos(true);
 				} else step = 'credentials';
@@ -274,8 +296,15 @@
 				{#if info}<div class="alert {status.kerberos ? 'info' : 'ok'}">{info}</div>{/if}
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 				<button type="submit" class="btnp" disabled={busy || krbBusy}>Se connecter</button>
-				{#if status.kerberos}
+				{#if status.kerberos || status.certificate_port}
 					<div class="muted small" style="text-align: center">ou</div>
+				{/if}
+				{#if status.certificate_port}
+					<button type="button" class="btn" disabled={busy || krbBusy || certBusy} onclick={smartcard} aria-busy={certBusy}
+						>{certBusy ? 'Connexion…' : 'Se connecter avec une carte à puce'}</button
+					>
+				{/if}
+				{#if status.kerberos}
 					<button type="button" class="btn" disabled={busy || krbBusy} onclick={() => kerberos(false)} aria-busy={krbBusy}
 						>{krbBusy ? 'Connexion…' : 'Utiliser la session de cet ordinateur'}</button
 					>

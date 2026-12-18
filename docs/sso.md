@@ -37,7 +37,7 @@ Page **SSO & applications** de la console :
 
 Les comptes techniques (sauvegarde, liaison LDAP d'une application, imprimantes, scanners…) n'ont
 pas de personne derrière eux pour configurer une application d'authentification. Rangez-les dans une
-OU dédiée, par exemple `OU=Systeme,DC=entreprise,DC=lan`, et choisissez-la dans **OU des comptes de
+OU dédiée, par exemple `OU=Comptes techniques,DC=entreprise,DC=lan`, et choisissez-la dans **OU des comptes de
 service** (plusieurs OU possibles, sous-OU comprises) :
 
 - ces comptes **ne se connectent jamais au SSO** (« Ce compte de service ne peut pas se connecter au
@@ -119,7 +119,7 @@ Portées et informations transmises à l'application :
 - *Si l'application demande la portée « groups »* (par défaut) : tous les groupes de l'utilisateur,
   seulement quand l'application demande `groups` ;
 - *Toujours (tous les groupes)* : pour les applications qui ne demandent que `openid profile email`
-  mais lisent les groupes, comme le fournisseur « OIDC (Generic) » de NetBird ;
+  mais lisent les groupes, comme certains fournisseurs « OIDC générique » ;
 - *Toujours (seulement les groupes autorisés)* : l'application ne reçoit que ceux de ses groupes
   autorisés dont l'utilisateur est membre (appartenance imbriquée comprise), jamais les autres groupes
   de l'annuaire (Domain Admins…). Exige au moins un groupe autorisé.
@@ -199,6 +199,14 @@ Les tickets NTLM (navigateur hors domaine, nom absent de la liste) sont refusés
 retrouve le formulaire. Les tickets refusés sont limités par adresse ; les connexions Kerberos
 réussies, et celles d'un compte désactivé, sont dans l'audit (`sso.sign_in`).
 Permissions : `sso.read` pour voir l'état, `sso.write` pour le reste (audit `sso.kerberos.*`).
+
+### Connexion par carte à puce (0.8.3)
+
+Quand les [cartes à puce](cartes-a-puce.md) sont activées, la page de connexion propose **« Se connecter
+avec une carte à puce »** : le navigateur présente le certificat de la carte sur le port 8444 de la console
+(`http.certificate_listen`), l'utilisateur saisit son code PIN, et la session est ouverte sans mot de passe
+ni code de l'application d'authentification (la carte vaut double authentification). Détails, pare-feu et
+réglage des navigateurs : [cartes-a-puce.md](cartes-a-puce.md#connexion-à-lauthentification-unique-083).
 
 ### Administrateurs de la console
 
