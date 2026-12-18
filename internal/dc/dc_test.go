@@ -391,6 +391,38 @@ func TestInstallAgainstSamba(t *testing.T) {
 	if again, _ := s.Poll(ctx, dc1); again != nil {
 		t.Fatalf("SYSVOL reconfigured twice: %+v", again)
 	}
+	if sp.TLS {
+		t.Fatal("SYSVOL through TLS before the companions can")
+	}
+
+	// Every companion can copy SYSVOL through TLS (upgraded): the
+	// replication moves to TLS once (audit item 11).
+	for {
+		if j, _ := s.Poll(ctx, dc2); j == nil {
+			break
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE domain_controllers SET facts = facts || '{"sysvol_tls": true}'`); err != nil {
+		t.Fatal(err)
+	}
+	dc1, _ = s.Get(ctx, dc1.ID)
+	src, err = s.Poll(ctx, dc1)
+	sp = dcproto.SysvolSourcePayload{}
+	if err != nil || src == nil || src.Kind != dcproto.JobSysvolSource || json.Unmarshal(src.Payload, &sp) != nil || !sp.TLS {
+		t.Fatalf("sysvol source through TLS = %+v, %v", src, err)
+	}
+	dc2, _ = s.Get(ctx, dc2.ID)
+	tgt, err = s.Poll(ctx, dc2)
+	tp = dcproto.SysvolTargetPayload{}
+	if err != nil || tgt == nil || tgt.Kind != dcproto.JobSysvolTarget || json.Unmarshal(tgt.Payload, &tp) != nil || !tp.TLS {
+		t.Fatalf("sysvol target through TLS = %+v, %v", tgt, err)
+	}
+	if again, _ := s.Poll(ctx, dc1); again != nil {
+		t.Fatalf("SYSVOL moved to TLS twice: %+v", again)
+	}
+	if again, _ := s.Poll(ctx, dc2); again != nil {
+		t.Fatalf("SYSVOL moved to TLS twice (replica): %+v", again)
+	}
 	var seen int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE action = 'dc.seen_address'`).Scan(&seen); err != nil || seen != 1 {
 		t.Fatalf("seen address audited %d times, %v", seen, err)

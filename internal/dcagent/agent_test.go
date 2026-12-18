@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +139,8 @@ func testAgent(t *testing.T, hostname, realm string) (*Agent, *fakeRunner) {
 		prefixes: func() []netip.Prefix {
 			return []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8"), netip.MustParsePrefix("203.0.113.7/24")}
 		},
+		sysvolProxy: newSysvolProxy("127.0.0.1:0", "127.0.0.1:1"), sysvolHelper: "/usr/bin/libreds-dc", sysvolPort: "873",
+		ctx: t.Context(),
 	}
 	return a, f
 }
@@ -299,6 +302,43 @@ func TestJoinAndSysvol(t *testing.T) {
 	if read(t, filepath.Join(a.Paths.StateDir, "rsyncd.secrets")) != "libreds-sysvol:rsync-secret\n" {
 		t.Fatal("rsyncd.secrets")
 	}
+	if a.sysvolProxy.addr() != nil {
+		t.Fatal("SYSVOL TLS listener without TLS")
+	}
+
+	// Through TLS (audit item 11): the module on the loopback, the
+	// companion serving it; the replica's rsync through sysvol-connect.
+	sp, _ = json.Marshal(dcproto.SysvolSourcePayload{Replicas: []string{"10.0.0.11"}, Secret: "rsync-secret", TLS: true})
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolSource, Payload: sp}); !res.OK {
+		t.Fatalf("sysvol source TLS = %+v", res)
+	}
+	conf = read(t, filepath.Join(a.Paths.StateDir, "rsyncd.conf"))
+	if !strings.Contains(conf, "address = 127.0.0.1\nport = 8873\n") || !strings.Contains(conf, "hosts allow = 127.0.0.1\n") {
+		t.Fatalf("rsyncd.conf TLS =\n%s", conf)
+	}
+	if a.sysvolProxy.addr() == nil || a.state.SysvolSource == nil || !a.state.SysvolSource.TLS {
+		t.Fatalf("SYSVOL TLS not served: %+v", a.state.SysvolSource)
+	}
+	tp, _ = json.Marshal(dcproto.SysvolTargetPayload{PrimaryAddress: "10.0.0.10", Secret: "rsync-secret", IntervalSeconds: 300, TLS: true})
+	f.calls, f.envs = nil, nil
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolTarget, Payload: tp}); !res.OK {
+		t.Fatalf("sysvol target TLS = %+v", res)
+	}
+	found := false
+	for i, c := range f.calls {
+		if strings.HasPrefix(c, "rsync -rlt") {
+			found = slices.Equal(f.envs[i], []string{"RSYNC_CONNECT_PROG='/usr/bin/libreds-dc' sysvol-connect %H"})
+		}
+	}
+	if !found {
+		t.Fatalf("rsync through TLS: calls %v envs %v", f.calls, f.envs)
+	}
+	// Back to clear rsync (an older replica joined): the port is freed.
+	sp, _ = json.Marshal(dcproto.SysvolSourcePayload{Replicas: []string{"10.0.0.11"}, Secret: "rsync-secret"})
+	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolSource, Payload: sp}); !res.OK || a.sysvolProxy.addr() != nil {
+		t.Fatalf("sysvol source without TLS = %+v", res)
+	}
+
 	bad, _ := json.Marshal(dcproto.SysvolSourcePayload{Replicas: []string{"10.0.0.11 ; rm"}, Secret: "x"})
 	if res := a.runJob(ctx, dcproto.Job{Kind: dcproto.JobSysvolSource, Payload: bad}); res.OK {
 		t.Fatal("bad replica address accepted")

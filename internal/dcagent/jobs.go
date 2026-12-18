@@ -509,7 +509,10 @@ func (a *Agent) join(ctx context.Context, l *log, p dcproto.JoinPayload) (string
 	return a.waitForTLS(ctx, l, p.Address)
 }
 
-// sysvolSource serves SYSVOL read-only over rsync to the replicas.
+// sysvolSource serves SYSVOL read-only over rsync to the replicas: with
+// TLS, the rsync module listens on the loopback and the companion serves
+// it through TLS (sysvoltls.go); without, to the replicas' addresses
+// (older replicas).
 func (a *Agent) sysvolSource(ctx context.Context, l *log, p dcproto.SysvolSourcePayload) error {
 	for _, r := range p.Replicas {
 		if _, err := netip.ParseAddr(r); err != nil {
@@ -517,13 +520,18 @@ func (a *Agent) sysvolSource(ctx context.Context, l *log, p dcproto.SysvolSource
 		}
 	}
 	secrets := filepath.Join(a.Paths.StateDir, "rsyncd.secrets")
+	listen, allow := "", strings.Join(p.Replicas, " ")
+	if p.TLS {
+		listen = fmt.Sprintf("address = 127.0.0.1\nport = %d\n", dcproto.SysvolLocalPort)
+		allow = "127.0.0.1"
+	}
 	conf := fmt.Sprintf(`# libreds-dc: SYSVOL, read-only, for the replicas
 uid = root
 gid = root
 use chroot = yes
 max connections = 4
 pid file = /run/libreds-dc-rsyncd.pid
-
+%s
 [sysvol]
 	path = %s
 	comment = SYSVOL (LibreDS)
@@ -532,22 +540,65 @@ pid file = /run/libreds-dc-rsyncd.pid
 	secrets file = %s
 	hosts allow = %s
 	hosts deny = *
-`, a.Paths.Sysvol, dcproto.SysvolUser, secrets, strings.Join(p.Replicas, " "))
+`, listen, a.Paths.Sysvol, dcproto.SysvolUser, secrets, allow)
 	if err := writeFile(secrets, []byte(dcproto.SysvolUser+":"+p.Secret+"\n"), 0o600); err != nil {
 		return err
 	}
 	if err := writeFile(filepath.Join(a.Paths.StateDir, "rsyncd.conf"), []byte(conf), 0o644); err != nil {
 		return err
 	}
-	l.printf("module rsync [sysvol] ouvert à : %s", strings.Join(p.Replicas, ", "))
+	if !p.TLS {
+		// rsync takes the port back.
+		if err := a.sysvolProxy.configure(a.baseContext(), a.Log.Warn, false, nil, ""); err != nil {
+			return err
+		}
+	}
+	a.state.SysvolSource = &SysvolSourceConfig{Replicas: p.Replicas, TLS: p.TLS}
+	if err := a.saveState(); err != nil {
+		return err
+	}
+	if p.TLS {
+		l.printf("module rsync [sysvol] servi en TLS (port %d) à : %s", dcproto.SysvolPort, strings.Join(p.Replicas, ", "))
+	} else {
+		l.printf("module rsync [sysvol] ouvert à : %s", strings.Join(p.Replicas, ", "))
+	}
 	if _, err := a.run(ctx, l, nil, "systemctl", "enable", "libreds-dc-rsyncd"); err != nil {
 		return err
 	}
 	if _, err := a.run(ctx, l, nil, "systemctl", "restart", "libreds-dc-rsyncd"); err != nil {
 		return err
 	}
+	if p.TLS {
+		if err := a.sysvolProxy.configure(a.baseContext(), a.Log.Warn, true, p.Replicas, p.Secret); err != nil {
+			return err
+		}
+	}
 	a.setSysvol(&dcproto.SysvolStatus{Role: "source", OK: true})
 	return nil
+}
+
+// baseContext is Run's context: what must outlive a job.
+func (a *Agent) baseContext() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+// serveSysvolTLS opens the SYSVOL TLS listener of the primary when its
+// configuration asks for it (after a restart of the companion), with the
+// secret of rsyncd.secrets.
+func (a *Agent) serveSysvolTLS(ctx context.Context) error {
+	src := a.state.SysvolSource
+	if src == nil || !src.TLS {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(a.Paths.StateDir, "rsyncd.secrets"))
+	if err != nil {
+		return fmt.Errorf("SYSVOL secret: %w", err)
+	}
+	_, secret, _ := strings.Cut(strings.TrimSpace(string(data)), ":")
+	return a.sysvolProxy.configure(ctx, a.Log.Warn, true, src.Replicas, secret)
 }
 
 // sysvolTarget configures the periodic pull on a replica and runs a first
@@ -559,7 +610,7 @@ func (a *Agent) sysvolTarget(ctx context.Context, l *log, p dcproto.SysvolTarget
 	if err := writeFile(a.rsyncPasswordFile(), []byte(p.Secret+"\n"), 0o600); err != nil {
 		return err
 	}
-	a.state.Sysvol = &SysvolConfig{PrimaryAddress: p.PrimaryAddress, IntervalSeconds: p.IntervalSeconds}
+	a.state.Sysvol = &SysvolConfig{PrimaryAddress: p.PrimaryAddress, IntervalSeconds: p.IntervalSeconds, TLS: p.TLS}
 	if err := a.saveState(); err != nil {
 		return err
 	}
@@ -594,7 +645,12 @@ func (a *Agent) pullSysvol(ctx context.Context, l *log) error {
 		return errors.New("SYSVOL non configuré")
 	}
 	src := "rsync://" + dcproto.SysvolUser + "@" + cfg.PrimaryAddress + "/sysvol/"
-	out, err := a.run(ctx, l, nil, "rsync", "-rlt", "--delete-after", "--itemize-changes", "--timeout=120",
+	var env []string
+	if cfg.TLS {
+		// rsync reaches the primary through this program's TLS tunnel.
+		env = []string{"RSYNC_CONNECT_PROG=" + shellQuote(a.sysvolHelper) + " sysvol-connect %H"}
+	}
+	out, err := a.run(ctx, l, env, "rsync", "-rlt", "--delete-after", "--itemize-changes", "--timeout=120",
 		"--password-file="+a.rsyncPasswordFile(), src, strings.TrimSuffix(a.Paths.Sysvol, "/")+"/")
 	if err == nil && strings.TrimSpace(out) != "" {
 		_, err = a.run(ctx, l, nil, "samba-tool", "ntacl", "sysvolreset")
@@ -650,3 +706,6 @@ func localPrefixes() []netip.Prefix {
 	}
 	return out
 }
+
+// shellQuote quotes s for sh.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

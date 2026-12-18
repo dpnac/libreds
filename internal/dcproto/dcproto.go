@@ -103,6 +103,9 @@ type Facts struct {
 	// (those of its automatic certificate), if any: the primary issues
 	// the console a certificate for them.
 	ConsoleNames []string `json:"console_names,omitempty"`
+	// SysvolTLS: the companion copies SYSVOL through TLS (0.7.3, see
+	// SysvolSourcePayload.TLS).
+	SysvolTLS bool `json:"sysvol_tls,omitempty"`
 }
 
 // EnrollResponse carries the companion's long-lived secret.
@@ -157,6 +160,12 @@ type SysvolSourcePayload struct {
 	// Replicas are the addresses allowed to pull.
 	Replicas []string `json:"replicas"`
 	Secret   string   `json:"secret"`
+	// TLS: the rsync module listens on the loopback only (port
+	// SysvolLocalPort) and the companion serves it on SysvolPort through
+	// TLS, the replica and the primary proving to each other that they
+	// know Secret, bound to the TLS session. Set once the primary and
+	// every replica announce Facts.SysvolTLS.
+	TLS bool `json:"tls,omitempty"`
 }
 
 // SysvolTargetPayload is the payload of JobSysvolTarget.
@@ -165,7 +174,16 @@ type SysvolTargetPayload struct {
 	Secret         string `json:"secret"`
 	// Interval between two pulls.
 	IntervalSeconds int `json:"interval_seconds"`
+	// TLS: pull through the companion's TLS tunnel (SysvolSourcePayload.TLS).
+	TLS bool `json:"tls,omitempty"`
 }
+
+// Ports of the SYSVOL copy: the primary's companion serves SysvolPort
+// (rsync's) through TLS and relays to the rsync module on the loopback.
+const (
+	SysvolPort      = 873
+	SysvolLocalPort = 8873
+)
 
 // JobResult reports how a job ended.
 type JobResult struct {

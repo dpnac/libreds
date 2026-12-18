@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ type State struct {
 	Secret       string `json:"secret"`
 	// Sysvol is set on a replica once SYSVOL pulls are configured.
 	Sysvol *SysvolConfig `json:"sysvol,omitempty"`
+	// SysvolSource is set on the primary once it serves SYSVOL.
+	SysvolSource *SysvolSourceConfig `json:"sysvol_source,omitempty"`
 	// LAPSPending is a root password not acknowledged by the console yet;
 	// LAPSDone the last change asked (its nonce).
 	LAPSPending *lapsclient.Pending `json:"laps_pending,omitempty"`
@@ -46,6 +49,15 @@ type State struct {
 type SysvolConfig struct {
 	PrimaryAddress  string `json:"primary_address"`
 	IntervalSeconds int    `json:"interval_seconds"`
+	// TLS: through the primary companion's TLS tunnel (sysvoltls.go).
+	TLS bool `json:"tls,omitempty"`
+}
+
+// SysvolSourceConfig is how the primary serves SYSVOL (the secret stays
+// in rsyncd.secrets).
+type SysvolSourceConfig struct {
+	Replicas []string `json:"replicas"`
+	TLS      bool     `json:"tls,omitempty"`
 }
 
 // Agent is the companion.
@@ -62,6 +74,14 @@ type Agent struct {
 	// sysvolRetry spaces the attempts of a replica's first SYSVOL copy,
 	// sent while the primary may still be opening its share.
 	sysvolRetry time.Duration
+	// sysvolProxy serves SYSVOL through TLS on the primary; sysvolHelper
+	// is this program, run by rsync on a replica (sysvol-connect), and
+	// sysvolPort the port it connects to.
+	sysvolProxy  *sysvolProxy
+	sysvolHelper string
+	sysvolPort   string
+	// ctx is Run's: what outlives a job (the SYSVOL listener).
+	ctx         context.Context //nolint:containedctx // see above.
 	client      *http.Client
 	state       State
 
@@ -93,7 +113,13 @@ type Agent struct {
 
 // New returns an Agent using the real system.
 func New(paths Paths, version string, log *slog.Logger) *Agent {
-	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now, setRootPassword: chpasswdRoot, radiusPorts: [2]int{1812, 1813}}
+	helper, err := os.Executable()
+	if err != nil {
+		helper = "/usr/bin/libreds-dc"
+	}
+	return &Agent{Paths: paths, Version: version, Log: log, runner: ExecRunner{}, hostname: os.Hostname, addresses: localAddresses, prefixes: localPrefixes, ldapsPort: "636", sysvolRetry: 15 * time.Second, now: time.Now, setRootPassword: chpasswdRoot, radiusPorts: [2]int{1812, 1813},
+		sysvolProxy:  newSysvolProxy(fmt.Sprintf(":%d", dcproto.SysvolPort), fmt.Sprintf("127.0.0.1:%d", dcproto.SysvolLocalPort)),
+		sysvolHelper: helper, sysvolPort: strconv.Itoa(dcproto.SysvolPort)}
 }
 
 func (a *Agent) statePath() string { return filepath.Join(a.Paths.StateDir, "state.json") }
@@ -295,7 +321,7 @@ func (a *Agent) Enroll(ctx context.Context, url, token, caFile, caSHA256 string)
 
 // facts describes the host.
 func (a *Agent) facts(ctx context.Context) dcproto.Facts {
-	f := dcproto.Facts{Arch: runtime.GOARCH, Companion: a.Version, BindRevision: dcproto.BindRevision}
+	f := dcproto.Facts{Arch: runtime.GOARCH, Companion: a.Version, BindRevision: dcproto.BindRevision, SysvolTLS: true}
 	if data, err := os.ReadFile("/etc/os-release"); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			if v, ok := strings.CutPrefix(line, "PRETTY_NAME="); ok {
@@ -321,6 +347,7 @@ func (a *Agent) facts(ctx context.Context) dcproto.Facts {
 // Run polls for jobs and reports health until ctx ends.
 func (a *Agent) Run(ctx context.Context) error {
 	a.Log.Info("libreds-dc started", "version", a.Version, "url", a.state.URL, "role", a.state.Role)
+	a.ctx = ctx
 	go func() {
 		if err := a.ServeRADIUS(ctx); err != nil {
 			a.Log.Error("RADIUS helper socket unavailable", "err", err)
@@ -352,6 +379,11 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = 0
 		}
 		if time.Now().After(nextPolicy) {
+			// The primary serves SYSVOL through TLS (again after a restart,
+			// or once the port is free).
+			if err := a.serveSysvolTLS(ctx); err != nil {
+				a.Log.Warn("SYSVOL TLS not served", "err", err)
+			}
 			if a.notePolicy(a.syncPolicy(ctx)) {
 				// The reported error is gone: say so now, not in two minutes.
 				nextHealth = time.Now()

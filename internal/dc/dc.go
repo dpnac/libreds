@@ -582,6 +582,11 @@ func (s *Service) Poll(ctx context.Context, c Controller) (*dcproto.Job, error) 
 			if err := s.queueConsoleCerts(ctx, tx, c); err != nil {
 				return err
 			}
+			if c.Facts.SysvolTLS {
+				if err := s.upgradeSysvol(ctx, tx); err != nil {
+					return err
+				}
+			}
 		}
 		var j dcproto.Job
 		var sealed []byte
@@ -1140,8 +1145,30 @@ func (s *Service) primary(ctx context.Context, q db.Querier) (Controller, error)
 	return scanController(q.QueryRow(ctx, `SELECT `+controllerColumns+` FROM domain_controllers WHERE role = 'primary'`))
 }
 
+// sysvolTLSReady is true when the primary and every active replica can
+// copy SYSVOL through TLS.
+const sysvolTLSReady = `(SELECT COALESCE(bool_and(COALESCE((facts->>'sysvol_tls')::boolean, false)), false)
+    FROM domain_controllers WHERE status = 'active')`
+
+// upgradeSysvol moves SYSVOL replication to TLS, once, when the last
+// companion able to do it is there (the controllers were upgraded).
+func (s *Service) upgradeSysvol(ctx context.Context, tx pgx.Tx) error {
+	tag, err := tx.Exec(ctx, `
+UPDATE domain_controllers SET sysvol_tls = true
+WHERE role = 'primary' AND status = 'active' AND NOT sysvol_tls AND `+sysvolTLSReady+`
+  AND EXISTS (SELECT 1 FROM domain_controllers WHERE role = 'replica' AND status = 'active')`)
+	if err != nil {
+		return fmt.Errorf("upgrade SYSVOL replication: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	return s.queueSysvol(ctx, tx)
+}
+
 // queueSysvol (re)configures SYSVOL replication: the primary serves it
-// to every active replica, which pull it periodically.
+// to every active replica, which pull it periodically; through TLS when
+// every companion can.
 func (s *Service) queueSysvol(ctx context.Context, tx pgx.Tx) error {
 	creds, err := s.credentials(ctx, tx)
 	if err != nil {
@@ -1186,12 +1213,19 @@ SELECT id, host(address), COALESCE(host(seen_address), '') FROM domain_controlle
 			}
 		}
 	}
-	if err := s.enqueueJob(ctx, tx, primary.ID, dcproto.JobSysvolSource, dcproto.SysvolSourcePayload{Replicas: addrs, Secret: secret}); err != nil {
+	var useTLS bool
+	if err := tx.QueryRow(ctx, `SELECT `+sysvolTLSReady).Scan(&useTLS); err != nil {
+		return fmt.Errorf("SYSVOL through TLS: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE domain_controllers SET sysvol_tls = $1 WHERE role = 'primary'`, useTLS); err != nil {
+		return fmt.Errorf("SYSVOL through TLS: %w", err)
+	}
+	if err := s.enqueueJob(ctx, tx, primary.ID, dcproto.JobSysvolSource, dcproto.SysvolSourcePayload{Replicas: addrs, Secret: secret, TLS: useTLS}); err != nil {
 		return err
 	}
 	for _, r := range reps {
 		if err := s.enqueueJob(ctx, tx, r.id, dcproto.JobSysvolTarget, dcproto.SysvolTargetPayload{
-			PrimaryAddress: primary.Address, Secret: secret, IntervalSeconds: 300,
+			PrimaryAddress: primary.Address, Secret: secret, IntervalSeconds: 300, TLS: useTLS,
 		}); err != nil {
 			return err
 		}

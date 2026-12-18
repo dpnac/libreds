@@ -32,6 +32,8 @@ const usage = `usage: libreds-dc <command>
   radius-helper ...
             run by FreeRADIUS: asks the companion to check a password or
             authorize a user (RADIUS / 802.1X)
+  sysvol-connect HOST
+            run by rsync on a replica: SYSVOL through TLS to the primary
   version   print the version
 `
 
@@ -47,6 +49,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Args[1] == "sysvol-connect" {
+		// Standard input and output are rsync's connection: no logs there.
+		code := dcagent.SysvolConnectMain(ctx, os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+		stop()
+		os.Exit(code)
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	a := dcagent.New(dcagent.DefaultPaths(), version, log)
 
