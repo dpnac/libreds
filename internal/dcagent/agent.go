@@ -114,6 +114,10 @@ type Agent struct {
 	// empty).
 	tacacs     tacacsRuntime
 	tacacsAddr string
+
+	// Smart card logon (smartcard.go); tests replace restarting Samba.
+	pkinit       pkinitRuntime
+	sambaRestart func(ctx context.Context) error
 }
 
 // New returns an Agent using the real system.

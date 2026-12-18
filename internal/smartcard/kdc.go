@@ -70,11 +70,14 @@ ON CONFLICT (controller_id) DO UPDATE SET hostname = EXCLUDED.hostname, cert_ser
 }
 
 // KDCNeedsCertificate reports whether a controller's KDC certificate
-// (PEM) must be replaced: none, another key, another authority, or less
-// than KDCRenew left.
-func KDCNeedsCertificate(certPEM string, ca *x509.Certificate, pub any, now time.Time) bool {
+// (PEM) must be replaced: none, another key, another authority, another
+// name, or less than KDCRenew left.
+func KDCNeedsCertificate(certPEM string, ca *x509.Certificate, pub any, fqdn string, now time.Time) bool {
 	c, err := parsePEMCert(certPEM)
 	if err != nil || ca == nil {
+		return true
+	}
+	if fqdn != "" && c.VerifyHostname(fqdn) != nil {
 		return true
 	}
 	if c.CheckSignatureFrom(ca) != nil || now.Add(KDCRenew).After(c.NotAfter) {

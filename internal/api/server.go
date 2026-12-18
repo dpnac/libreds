@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
+	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -76,6 +77,8 @@ type Options struct {
 	SSH *sshca.Service
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
+	// SmartCard is the smart card authority (nil: off).
+	SmartCard *smartcard.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
 	// AgentDir holds the agent installers and libreds-cli for Windows,
@@ -93,27 +96,28 @@ type Options struct {
 
 // Server is the HTTP API.
 type Server struct {
-	cfg      config.Config
-	pool     *pgxpool.Pool
-	auth     *auth.Service
-	dc       *dc.Service
-	dir      *dirsvc.Service
-	queue    *tasks.Queue
-	ep       *endpoints.Service
-	log      *slog.Logger
-	version  string
-	caSHA256 string
-	links    *adminlink.Linker
-	started  time.Time
-	updates  *updates.Checker
-	proxies  []netip.Prefix
-	origins  map[string]bool
-	authRate *limiter
-	apppass  *apppass.Store
-	devices  *devices.Service
-	ssh      *sshca.Service
-	radius   *radius.Service
-	agentMSI *agentFile
+	cfg       config.Config
+	pool      *pgxpool.Pool
+	auth      *auth.Service
+	dc        *dc.Service
+	dir       *dirsvc.Service
+	queue     *tasks.Queue
+	ep        *endpoints.Service
+	log       *slog.Logger
+	version   string
+	caSHA256  string
+	links     *adminlink.Linker
+	started   time.Time
+	updates   *updates.Checker
+	proxies   []netip.Prefix
+	origins   map[string]bool
+	authRate  *limiter
+	apppass   *apppass.Store
+	devices   *devices.Service
+	ssh       *sshca.Service
+	radius    *radius.Service
+	smartcard *smartcard.Service
+	agentMSI  *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
 	sso        *sso.Service
@@ -142,6 +146,7 @@ func New(o Options) (*Server, error) {
 		devices:    o.Devices,
 		ssh:        o.SSH,
 		radius:     o.RADIUS,
+		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
 		sso:        o.SSO,

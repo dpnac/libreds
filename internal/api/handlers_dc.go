@@ -15,6 +15,7 @@ import (
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/radius"
+	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/updates"
 )
 
@@ -246,7 +247,7 @@ func (s *Server) dcHeartbeat(w http.ResponseWriter, r *http.Request) error {
 
 // dcPolicy returns what the companion applies on its controller: the sudo
 // rules for all servers, with the NetBIOS name winbind prefixes to groups,
-// and the LAPS exchange for root's password.
+// the LAPS exchange for root's password, RADIUS, TACACS+ and PKINIT.
 func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 	o, err := org.Get(r.Context(), s.pool)
 	if err != nil {
@@ -280,6 +281,13 @@ func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 			return err //nolint:wrapcheck // already wrapped.
 		}
 		if p.TACACS, err = s.radius.SyncTACACS(r.Context(), rc, o.ADDomain, req.Features, req.TACACS); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+	}
+	if s.smartcard != nil {
+		c := controllerFrom(r.Context())
+		sc := smartcard.Controller{ID: c.ID, Hostname: c.Hostname}
+		if p.SmartCard, err = s.smartcard.Sync(r.Context(), sc, o.ADDomain, req.Features, req.SmartCard); err != nil {
 			return err //nolint:wrapcheck // already wrapped.
 		}
 	}

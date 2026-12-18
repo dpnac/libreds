@@ -65,7 +65,7 @@ func TestLAPSRoot(t *testing.T) {
 
 	// Nothing asked: the feature is announced, nothing reported.
 	must(t, a.syncPolicy(ctx))
-	if len(reqs) != 1 || !slices.Equal(reqs[0].Features, []string{agentproto.FeatureLAPS, dcproto.FeatureRADIUS, dcproto.FeatureTACACS}) || reqs[0].LAPS != nil {
+	if len(reqs) != 1 || !slices.Equal(reqs[0].Features, []string{agentproto.FeatureLAPS, dcproto.FeatureRADIUS, dcproto.FeatureTACACS, dcproto.FeatureSmartCard}) || reqs[0].LAPS != nil {
 		t.Fatalf("requests = %+v", reqs)
 	}
 

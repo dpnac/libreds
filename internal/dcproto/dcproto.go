@@ -269,6 +269,37 @@ type Policy struct {
 	// TACACS configures the TACACS+ server of the companion (nil: off, or
 	// a console before 0.7.5).
 	TACACS *TACACS `json:"tacacs,omitempty"`
+	// SmartCard configures PKINIT in the KDC (nil: smart cards off, or a
+	// console before 0.8.0).
+	SmartCard *SmartCard `json:"smartcard,omitempty"`
+}
+
+// FeatureSmartCard is announced by companions that configure PKINIT.
+const FeatureSmartCard = "smartcard"
+
+// SmartCard is what the KDC needs for smart card logon (PKINIT).
+type SmartCard struct {
+	// Revision changes whenever the authority or the CRL does.
+	Revision string `json:"revision"`
+	// CA is the smart card authority (PEM): the KDC trusts the user
+	// certificates it issued.
+	CA string `json:"ca"`
+	// CRL is its revocation list (DER).
+	CRL []byte `json:"crl"`
+	// Certificate is the KDC certificate (PEM) signed for the request the
+	// companion sent (SmartCardReport.CSR), when a new one is needed.
+	Certificate string `json:"certificate,omitempty"`
+}
+
+// SmartCardReport is the state of PKINIT on the controller.
+type SmartCardReport struct {
+	// Revision is the configuration applied (SmartCard.Revision).
+	Revision string `json:"revision,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// Certificate is the KDC certificate in use (PEM); CSR a request for
+	// the KDC key (PEM), signed again when the certificate must change.
+	Certificate string `json:"certificate,omitempty"`
+	CSR         string `json:"csr,omitempty"`
 }
 
 // FeatureRADIUS is announced by companions that configure FreeRADIUS.
@@ -383,6 +414,8 @@ type PolicyRequest struct {
 	LAPS     *agentproto.LAPSReport `json:"laps,omitempty"`
 	RADIUS   *RADIUSReport          `json:"radius,omitempty"`
 	TACACS   *TACACSReport          `json:"tacacs,omitempty"`
+	// SmartCard is sent by companions that announce FeatureSmartCard.
+	SmartCard *SmartCardReport `json:"smartcard,omitempty"`
 }
 
 // ConsoleURL checks the console's address given at enrollment and returns

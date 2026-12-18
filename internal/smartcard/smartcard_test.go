@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/testdb"
@@ -345,12 +346,15 @@ func TestKDCCertificate(t *testing.T) {
 	}
 	c, _ := parsePEMCert(certPEM)
 	ca, _ := parsePEMCert(st.CA)
-	if KDCNeedsCertificate(certPEM, ca, &key.PublicKey, time.Now()) || !KDCNeedsCertificate(certPEM, ca, &key.PublicKey, time.Now().Add(340*24*time.Hour)) {
+	if KDCNeedsCertificate(certPEM, ca, &key.PublicKey, "dc1.entreprise.lan", time.Now()) || !KDCNeedsCertificate(certPEM, ca, &key.PublicKey, "", time.Now().Add(340*24*time.Hour)) {
 		t.Fatal("renewal check")
 	}
 	other, _ := rsa.GenerateKey(rand.Reader, 2048)
-	if !KDCNeedsCertificate(certPEM, ca, &other.PublicKey, time.Now()) {
+	if !KDCNeedsCertificate(certPEM, ca, &other.PublicKey, "", time.Now()) {
 		t.Fatal("new key not noticed")
+	}
+	if !KDCNeedsCertificate(certPEM, ca, &key.PublicKey, "dc2.entreprise.lan", time.Now()) {
+		t.Fatal("new name not noticed")
 	}
 	if _, err := exec.LookPath("openssl"); err == nil {
 		f := filepath.Join(t.TempDir(), "k.pem")
@@ -427,5 +431,45 @@ func TestPublish(t *testing.T) {
 	}
 	if err := s.Publish(ctx); err != nil || f.cas != 1 || f.crls != 2 {
 		t.Fatalf("after a suspension: %v %+v", err, f)
+	}
+}
+
+func TestSync(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	const id = "00000000-0000-0000-0000-000000000002"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO domain_controllers (id, hostname, role, address) VALUES ($1, 'dc2', 'replica', '192.0.2.2')`, id); err != nil {
+		t.Fatalf("controller row: %v", err)
+	}
+	c := Controller{ID: id, Hostname: "dc2"}
+	all := []string{dcproto.FeatureRADIUS, dcproto.FeatureSmartCard}
+	// Off: nothing to apply.
+	if p, err := s.Sync(ctx, c, "entreprise.lan", all, nil); err != nil || p != nil {
+		t.Fatalf("disabled: %v %v", p, err)
+	}
+	enable(t, s)
+	if p, err := s.Sync(ctx, c, "entreprise.lan", []string{dcproto.FeatureRADIUS}, nil); err != nil || p != nil {
+		t.Fatalf("feature not announced: %v %v", p, err)
+	}
+	csr, _ := request(t, 2048)
+	p, err := s.Sync(ctx, c, "entreprise.lan", all, &dcproto.SmartCardReport{CSR: string(csr)})
+	if err != nil || p == nil || p.Certificate == "" || p.CA == "" || len(p.CRL) == 0 || p.Revision == "" {
+		t.Fatalf("first sync: %+v %v", p, err)
+	}
+	if cert, _ := parsePEMCert(p.Certificate); cert == nil || cert.VerifyHostname("dc2.entreprise.lan") != nil {
+		t.Fatal("KDC certificate name")
+	}
+	// The certificate in use is kept; the report is recorded.
+	q, err := s.Sync(ctx, c, "entreprise.lan", all, &dcproto.SmartCardReport{CSR: string(csr), Certificate: p.Certificate, Revision: p.Revision, Error: "essai"})
+	if err != nil || q.Certificate != "" || q.Revision != p.Revision {
+		t.Fatalf("second sync: %+v %v", q, err)
+	}
+	var rev, msg string
+	if err := s.pool.QueryRow(ctx, `SELECT revision, error FROM smartcard_kdc WHERE controller_id = $1`, id).Scan(&rev, &msg); err != nil || rev != p.Revision || msg != "essai" {
+		t.Fatalf("report = %q %q %v", rev, msg, err)
+	}
+	// A bad request does not fail the policy.
+	if r, err := s.Sync(ctx, c, "entreprise.lan", all, &dcproto.SmartCardReport{CSR: "pas une demande"}); err != nil || r == nil || r.Certificate != "" {
+		t.Fatalf("bad request: %+v %v", r, err)
 	}
 }

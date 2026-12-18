@@ -130,7 +130,15 @@ func (a *Agent) syncPolicy(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	err = errors.Join(a.applySudo(ctx, p), a.applyRADIUS(ctx, p.RADIUS, p.NetBIOS), a.applyTACACS(ctx, p.TACACS, p.NetBIOS))
+	scErr := a.applySmartCard(ctx, p.SmartCard)
+	if errors.Is(scErr, errNoKDCCertificate) {
+		// The KDC key was just made: its request goes with the next
+		// policy request, answered with the certificate.
+		if p2, ferr := a.fetchPolicy(ctx); ferr == nil {
+			scErr = a.applySmartCard(ctx, p2.SmartCard)
+		}
+	}
+	err = errors.Join(a.applySudo(ctx, p), a.applyRADIUS(ctx, p.RADIUS, p.NetBIOS), a.applyTACACS(ctx, p.TACACS, p.NetBIOS), scErr)
 	// A new root password is reported at once.
 	if a.laps().Rotate(ctx, p.LAPS) {
 		if _, rerr := a.fetchPolicy(ctx); rerr != nil {
@@ -140,13 +148,14 @@ func (a *Agent) syncPolicy(ctx context.Context) error {
 	return err
 }
 
-// fetchPolicy sends the LAPS, RADIUS and TACACS+ reports and returns the
-// controllers' policy.
+// fetchPolicy sends the LAPS, RADIUS, TACACS+ and PKINIT reports and
+// returns the controllers' policy.
 func (a *Agent) fetchPolicy(ctx context.Context) (dcproto.Policy, error) {
 	l := a.laps()
 	rep := a.radiusReport(ctx)
 	trep := a.tacacsReport()
-	req := dcproto.PolicyRequest{Features: append(l.Features(), dcproto.FeatureRADIUS, dcproto.FeatureTACACS), LAPS: l.Report(ctx), RADIUS: rep, TACACS: trep}
+	req := dcproto.PolicyRequest{Features: append(l.Features(), dcproto.FeatureRADIUS, dcproto.FeatureTACACS, dcproto.FeatureSmartCard),
+		LAPS: l.Report(ctx), RADIUS: rep, TACACS: trep, SmartCard: a.smartcardReport()}
 	var p dcproto.Policy
 	if _, err := a.call(ctx, "/dc/policy", true, req, &p); err != nil {
 		var ae *apiError

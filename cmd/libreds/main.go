@@ -34,12 +34,14 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/selftls"
+	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
@@ -224,6 +226,19 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc.SSH = sshSvc
 	radiusSvc := radius.New(e.pool, box)
 	radiusSvc.Dir = func(ctx context.Context) (radius.Directory, error) { return dirSvc, nil }
+	scSvc := smartcard.New(e.pool, box)
+	scSvc.Dir = func(ctx context.Context) (smartcard.Directory, error) { return dirSvc, nil }
+	scSvc.Domain = func(ctx context.Context) (string, error) {
+		o, err := org.Get(ctx, e.pool)
+		return o.ADDomain, err //nolint:wrapcheck // already wrapped.
+	}
+	scSvc.Organization = func(ctx context.Context) (string, error) {
+		o, err := org.Get(ctx, e.pool)
+		return o.Name, err //nolint:wrapcheck // already wrapped.
+	}
+	scSvc.Publisher = func(ctx context.Context) (smartcard.Publisher, error) {
+		return dcSvc.Directory(ctx) //nolint:wrapcheck // already wrapped.
+	}
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 
 	// Single sign-on: Hydra runs on the primary only, next to the console.
@@ -250,6 +265,19 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts
 	dirSvc.SetSessionRevoker(ssoSvc)
 	dirSvc.AddCertificateRevoker(sshSvc)
+	// Disabled or deleted accounts lose their smart card certificates.
+	dirSvc.AddCertificateRevoker(scSvc)
+	if rep == nil {
+		// The authority and its revocation list are published in the
+		// directory, where the domain members read them.
+		queue.Handle("smartcard.publish", func(ctx context.Context, _ tasks.Task) error {
+			if err := scSvc.PruneEnrollments(ctx); err != nil {
+				return err //nolint:wrapcheck // already wrapped.
+			}
+			return scSvc.Publish(ctx) //nolint:wrapcheck // already wrapped.
+		})
+		queue.Every("smartcard.publish", 5*time.Minute)
+	}
 	if hydra != nil {
 		hydra.OnReady = ssoSvc.Reconcile
 		queue.Handle("sso.reconcile", func(ctx context.Context, _ tasks.Task) error {
@@ -364,7 +392,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 	})
 	if err != nil {
 		return err

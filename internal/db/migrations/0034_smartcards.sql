@@ -86,5 +86,9 @@ CREATE TABLE smartcard_kdc (
     cert_serial   text NOT NULL,
     certificate   bytea NOT NULL,
     not_after     timestamptz NOT NULL,
-    updated_at    timestamptz NOT NULL DEFAULT now()
+    updated_at    timestamptz NOT NULL DEFAULT now(),
+    -- What the companion last reported.
+    revision      text NOT NULL DEFAULT '',
+    error         text NOT NULL DEFAULT '',
+    reported_at   timestamptz
 );
