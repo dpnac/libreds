@@ -65,6 +65,10 @@ auth:
   session_ttl: 8h
   idle_timeout: 30m
   require_totp: true
+  # Wrong console passwords, per account and address (IPv6: /64): each one
+  # delays the next attempt (1 s, 2 s… up to 1 min); max_failures of them
+  # block that address for lockout_duration. 50 per hour from all addresses
+  # block the account everywhere for lockout_duration.
   max_failures: 10
   lockout_duration: 15m
   min_password_length: 12

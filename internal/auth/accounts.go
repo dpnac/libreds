@@ -240,6 +240,13 @@ WHERE id::text = $1`, id, hash, mustChange)
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	// A new password lifts the sign-in blocks of the account (throttle.go).
+	if _, err := q.Exec(ctx, `DELETE FROM login_throttle WHERE username = $1`, username); err != nil {
+		return fmt.Errorf("lift sign-in blocks: %w", err)
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM login_failures WHERE username = $1`, username); err != nil {
+		return fmt.Errorf("lift sign-in blocks: %w", err)
+	}
 	return nil
 }
 

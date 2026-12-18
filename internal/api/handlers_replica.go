@@ -62,12 +62,9 @@ func (s *Server) joinController(w http.ResponseWriter, r *http.Request) error {
 		return fe.err()
 	}
 	ctx := r.Context()
-	_, sess, err := s.auth.Login(ctx, req.Username, req.Password)
-	if errors.Is(err, auth.ErrInvalidCredentials) {
-		return errorf(http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
-	}
+	_, sess, err := s.auth.Login(ctx, req.Username, req.Password, rateKey(clientIP(ctx)))
 	if err != nil {
-		return err
+		return loginError(w, err)
 	}
 	acc, err := auth.GetAccount(ctx, s.pool, sess.AccountID)
 	if err != nil {

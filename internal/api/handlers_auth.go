@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -187,17 +189,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		return fieldErrors{"username": "required", "password": "required"}.err()
 	}
-	token, sess, err := s.auth.Login(r.Context(), req.Username, req.Password)
-	if errors.Is(err, auth.ErrInvalidCredentials) {
-		return errorf(http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
-	}
+	token, sess, err := s.auth.Login(r.Context(), req.Username, req.Password, rateKey(clientIP(r.Context())))
 	if err != nil {
-		return err
+		return loginError(w, err)
 	}
 	setSessionCookie(w, token, s.cfg.SecureCookies())
 	s.syncDirectoryAdmin(r.Context(), sess.AccountID, req.Password)
 	writeJSON(w, http.StatusOK, stageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
 	return nil
+}
+
+// loginError answers a refused console sign-in.
+func loginError(w http.ResponseWriter, err error) error {
+	var t *auth.ThrottledError
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		return errorf(http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+	case errors.As(err, &t):
+		secs := int(math.Ceil(t.RetryAfter.Seconds()))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		e := errorf(http.StatusTooManyRequests, "login_throttled", "too many wrong passwords for this account from this address: retry later")
+		e.Details = map[string]any{"retry_after": secs, "blocked": t.Blocked}
+		return e
+	}
+	return err
 }
 
 type sessionResponse struct {

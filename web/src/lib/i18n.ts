@@ -15,6 +15,8 @@ const errors: Record<string, string> = {
 	too_many_codes: 'Trop de codes incorrects : reconnectez-vous avec votre mot de passe.',
 	console_mfa: 'Votre double authentification est celle de votre compte d’administrateur : gérez-la depuis la console.',
 	rate_limited: 'Trop de tentatives. Réessayez dans une minute.',
+	login_throttled:
+		'Trop de mots de passe incorrects pour ce compte depuis cette adresse : patientez quelques secondes avant de réessayer (15 minutes si l’adresse est bloquée).',
 	invalid_setup_token: 'Jeton d’initialisation incorrect.',
 	setup_done: 'L’instance est déjà initialisée.',
 	password_policy: 'Le mot de passe ne respecte pas la politique.',

@@ -299,8 +299,13 @@ paths:
         Sets the session cookie. The returned stage says what comes next:
         `mfa` (send a code to /auth/mfa), `enroll` (enroll TOTP),
         `password` (change the password) or `full`.
-        Repeated failures lock the account temporarily; the response does
-        not reveal whether the username exists or is locked.
+        Wrong passwords are counted per name typed and source address (IPv6: /64):
+        each one delays the next attempt from that address (1 s, 2 s, 4 s… up to
+        1 min), auth.max_failures of them block the address for this name for
+        auth.lockout_duration, and 50 within an hour from all addresses block the
+        name everywhere. A refused attempt answers 429 login_throttled with
+        Retry-After and details retry_after (seconds) and blocked, before the
+        password is checked; unknown names get the same answers.
       security: []
       requestBody:
         required: true

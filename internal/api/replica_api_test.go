@@ -81,6 +81,7 @@ func TestReplicaJoin(t *testing.T) {
 	}
 	expect(join(map[string]any{"ca_sha256": strings.Repeat("ab", 32)}), 409, "fingerprint_mismatch")
 	expect(join(map[string]any{"password": "wrong-password"}), 401, "invalid_credentials")
+	primary.unthrottle()
 	expect(join(map[string]any{"code": "000000"}), 401, "invalid_code")
 	// RBAC: a read-only administrator cannot add a controller.
 	expect(join(map[string]any{"username": "lecteur1", "password": "Lecteur-passw0rd", "code": roCodes[0]}), 403, "forbidden")

@@ -101,9 +101,12 @@ type loginRow struct {
 	mustChange         bool
 }
 
-// Login checks a username and password. On success it creates a session
-// at the next required stage and returns its token.
-func (s *Service) Login(ctx context.Context, username, password string) (string, Session, error) {
+// Login checks a username and password typed from source (the client's
+// address; IPv6 reduced to its /64). On success it creates a session at
+// the next required stage and returns its token. Wrong passwords slow down
+// and then block that source for that name (see throttle.go): a
+// *ThrottledError is returned before the password is checked.
+func (s *Service) Login(ctx context.Context, username, password, source string) (string, Session, error) {
 	username = NormalizeUsername(username)
 	var (
 		token string
@@ -127,33 +130,50 @@ FROM accounts WHERE username = $1 FOR UPDATE`, short).Scan(
 					&r.id, &r.username, &r.hash, &r.disabled, &r.failed, &r.lockedUntil, &r.totpEnabled, &r.mustChange)
 			}
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
-			_, _ = VerifyPassword(password, dummyHash)
-			return s.loginFailure(ctx, tx, "", username, "unknown_account")
-		}
-		if err != nil {
+		known := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("load account: %w", err)
 		}
-		now := s.now()
-		if r.lockedUntil != nil && r.lockedUntil.After(now) {
+		name := username
+		if known {
+			name = r.username
+		}
+		if t, err := s.throttled(ctx, tx, name, source); err != nil {
+			return err
+		} else if t != nil {
+			reason := "throttled"
+			if t.Blocked {
+				reason = "locked"
+			}
+			return s.loginFailure(ctx, tx, r.id, name, reason, t)
+		}
+		if !known {
 			_, _ = VerifyPassword(password, dummyHash)
-			return s.loginFailure(ctx, tx, r.id, r.username, "locked")
+			if err := s.throttleFailure(ctx, tx, name, source); err != nil {
+				return err
+			}
+			return s.loginFailure(ctx, tx, "", username, "unknown_account", nil)
+		}
+		// Locked by wrong second factor codes (see MFALockout).
+		if r.lockedUntil != nil && r.lockedUntil.After(s.now()) {
+			_, _ = VerifyPassword(password, dummyHash)
+			return s.loginFailure(ctx, tx, r.id, r.username, "locked", nil)
 		}
 		ok, err := VerifyPassword(password, r.hash)
 		if err != nil {
 			return fmt.Errorf("verify password: %w", err)
 		}
 		if !ok {
-			if err := s.countFailure(ctx, tx, r.id); err != nil {
+			if err := s.throttleFailure(ctx, tx, name, source); err != nil {
 				return err
 			}
-			return s.loginFailure(ctx, tx, r.id, r.username, "bad_password")
+			return s.loginFailure(ctx, tx, r.id, r.username, "bad_password", nil)
 		}
 		if r.disabled {
-			return s.loginFailure(ctx, tx, r.id, r.username, "disabled")
+			return s.loginFailure(ctx, tx, r.id, r.username, "disabled", nil)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE accounts SET failed_logins = 0, locked_until = NULL WHERE id = $1`, r.id); err != nil {
-			return fmt.Errorf("reset failures: %w", err)
+		if err := s.throttleSuccess(ctx, tx, name, source); err != nil {
+			return err
 		}
 		stage := s.stageAfterPassword(r.totpEnabled, r.mustChange)
 		token, sess, err = s.createSession(ctx, tx, r.id, stage)
@@ -191,21 +211,9 @@ func stageAfterMFA(mustChange bool) Stage {
 	return StageFull
 }
 
-func (s *Service) countFailure(ctx context.Context, tx pgx.Tx, id string) error {
-	_, err := tx.Exec(ctx, `
-UPDATE accounts SET
-    failed_logins = CASE WHEN failed_logins + 1 >= $2 THEN 0 ELSE failed_logins + 1 END,
-    locked_until  = CASE WHEN failed_logins + 1 >= $2 THEN now() + make_interval(secs => $3) ELSE locked_until END
-WHERE id = $1`, id, s.cfg.MaxFailures, s.cfg.LockoutDuration.Seconds())
-	if err != nil {
-		return fmt.Errorf("count login failure: %w", err)
-	}
-	return nil
-}
-
-// loginFailure records the failure and returns a sentinel that makes InTx
-// commit: it is turned into ErrInvalidCredentials by the caller.
-func (s *Service) loginFailure(ctx context.Context, tx pgx.Tx, id, username, reason string) error {
+// loginFailure records the failure, commits, and returns ret, or
+// ErrInvalidCredentials when ret is nil.
+func (s *Service) loginFailure(ctx context.Context, tx pgx.Tx, id, username, reason string, ret *ThrottledError) error {
 	ctx = withAccountActor(ctx, id, username)
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Action: "auth.login", TargetType: "account", TargetID: id, TargetName: username,
@@ -215,6 +223,9 @@ func (s *Service) loginFailure(ctx context.Context, tx pgx.Tx, id, username, rea
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit login failure: %w", err)
+	}
+	if ret != nil {
+		return ret
 	}
 	return ErrInvalidCredentials
 }

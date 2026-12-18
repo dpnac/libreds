@@ -121,6 +121,15 @@ type client struct {
 	base string
 }
 
+// unthrottle lets the next console sign-in through at once (the delays
+// after a wrong password are tested in auth.TestLoginThrottle).
+func (e *testEnv) unthrottle() {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE login_throttle SET next_attempt_at = now() - interval '1 second'`); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *testEnv) client() *client {
 	jar, _ := cookiejar.New(nil)
 	return &client{env: e, hc: &http.Client{Jar: jar, Transport: e.srv.Client().Transport}}
@@ -264,6 +273,7 @@ func TestSignInFlow(t *testing.T) {
 	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
 	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": "Wrong-passw0rd"})
 	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": "nobody", "password": adminPass})
+	env.unthrottle()
 	// Organisation domains are accepted after the login, other ones are not.
 	for _, u := range []string{adminUser + "@entreprise.lan", adminUser + "@Entreprise.FR", "ENTREPRISE\\" + adminUser} {
 		if b := c.must(200, "POST", "/auth/login", map[string]string{"username": u, "password": adminPass}); b["stage"] != "enroll" {
@@ -412,15 +422,32 @@ func TestAdminsAndRBAC(t *testing.T) {
 	admin.expectErr(404, "not_found", "GET", "/admins/not-a-uuid", nil)
 }
 
+// TestLockout: wrong passwords slow down and then block the address that
+// types them, not the account (see auth.TestLoginThrottle for the clock).
 func TestLockout(t *testing.T) {
 	env := newTestEnv(t)
 	env.setupAdmin()
 	c := env.client()
-	for range env.server.cfg.Auth.MaxFailures {
-		c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": "Wrong-passw0rd"})
+	wrong := map[string]string{"username": adminUser, "password": "Wrong-passw0rd"}
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", wrong)
+	// At once: refused before the password is checked, with the delay.
+	r := c.do("POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	if r.status != 429 || r.errCode() != "login_throttled" || r.header.Get("Retry-After") != "1" {
+		t.Fatalf("second attempt = %d %v %v", r.status, r.body, r.header)
 	}
-	// Locked: even the right password is refused, without saying why.
-	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	for range env.server.cfg.Auth.MaxFailures - 1 {
+		env.unthrottle()
+		c.expectErr(401, "invalid_credentials", "POST", "/auth/login", wrong)
+	}
+	// Blocked: even the right password is refused.
+	r = c.do("POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	if r.status != 429 || r.errCode() != "login_throttled" || r.body["error"].(map[string]any)["details"].(map[string]any)["blocked"] != true {
+		t.Fatalf("blocked = %d %v", r.status, r.body)
+	}
+	var n int
+	if err := env.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_events WHERE action = 'auth.login' AND details->>'reason' = 'locked'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("locked audit entries = %d, %v", n, err)
+	}
 }
 
 // TestMFAGuessing: wrong codes count against the account whatever the
