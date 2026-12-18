@@ -175,7 +175,7 @@ func (s *Service) Revoke(ctx context.Context, id, reason string) (Card, error) {
 // RevokeCertificates follows the account's life (dirsvc): a disabled
 // account's cards are suspended, a deleted account's revoked; a password
 // reset changes nothing (the card is another credential).
-func (s *Service) RevokeCertificates(ctx context.Context, u directory.User, reason string) error {
+func (s *Service) RevokeCertificates(ctx context.Context, u directory.User, reason string) (int, error) {
 	var status []string
 	switch reason {
 	case "disabled":
@@ -183,11 +183,11 @@ func (s *Service) RevokeCertificates(ctx context.Context, u directory.User, reas
 	case "deleted":
 		status = []string{StatusActive, StatusSuspended, StatusPending}
 	default:
-		return nil
+		return 0, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id, status FROM smartcards WHERE user_id = $1 AND status = ANY($2)`, u.GUID, status)
 	if err != nil {
-		return fmt.Errorf("list smart cards: %w", err)
+		return 0, fmt.Errorf("list smart cards: %w", err)
 	}
 	type card struct{ id, status string }
 	var cards []card
@@ -195,25 +195,29 @@ func (s *Service) RevokeCertificates(ctx context.Context, u directory.User, reas
 		var c card
 		if err := rows.Scan(&c.id, &c.status); err != nil {
 			rows.Close()
-			return fmt.Errorf("list smart cards: %w", err)
+			return 0, fmt.Errorf("list smart cards: %w", err)
 		}
 		cards = append(cards, c)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("list smart cards: %w", err)
+		return 0, fmt.Errorf("list smart cards: %w", err)
 	}
+	n := 0
 	for _, c := range cards {
 		if reason == "disabled" {
 			_, err = s.Suspend(ctx, c.id, "account_disabled")
 		} else {
 			_, err = s.Revoke(ctx, c.id, ReasonDeparture)
 		}
-		if err != nil && !errors.Is(err, ErrState) {
-			return err
+		switch {
+		case err == nil:
+			n++
+		case !errors.Is(err, ErrState):
+			return n, err
 		}
 	}
-	return nil
+	return n, nil
 }
 
 func deref(t *time.Time) time.Time {

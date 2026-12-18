@@ -118,6 +118,9 @@ type Service struct {
 	Domain func(ctx context.Context) (string, error)
 	// Organization returns the organization's name, for the CA subject.
 	Organization func(ctx context.Context) (string, error)
+	// Publisher opens the directory to publish the authority and the CRL.
+	Publisher func(ctx context.Context) (Publisher, error)
+	pub       published
 }
 
 // New returns a Service.

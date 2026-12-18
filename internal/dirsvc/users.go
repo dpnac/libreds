@@ -278,7 +278,7 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 }
 
 // revokeSessions ends the single sign-on sessions and application tokens,
-// and revokes the SSH certificates, of an account disabled, deleted or
+// and revokes the SSH certificates and smart cards, of an account disabled, deleted or
 // whose password an administrator reset.
 func (s *Service) revokeSessions(ctx context.Context, u directory.User, reason string) error {
 	if s.sessions != nil {
@@ -286,8 +286,8 @@ func (s *Service) revokeSessions(ctx context.Context, u directory.User, reason s
 			return fmt.Errorf("revoke sessions: %w", err)
 		}
 	}
-	if s.certs != nil {
-		if _, err := s.certs.RevokeCertificates(ctx, u, reason); err != nil {
+	for _, r := range s.certs {
+		if _, err := r.RevokeCertificates(ctx, u, reason); err != nil {
 			return fmt.Errorf("revoke certificates: %w", err)
 		}
 	}

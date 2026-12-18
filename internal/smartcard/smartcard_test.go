@@ -278,19 +278,19 @@ func TestLifecycle(t *testing.T) {
 
 	// The account's life: disabled suspends, deleted revokes.
 	u := dir[userGUID]
-	if err := s.RevokeCertificates(ctx, u, "password_reset"); err != nil {
+	if _, err := s.RevokeCertificates(ctx, u, "password_reset"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ = s.Card(ctx, id); c.Status != StatusActive {
 		t.Fatalf("password reset changed the card: %+v", c)
 	}
-	if err := s.RevokeCertificates(ctx, u, "disabled"); err != nil {
+	if _, err := s.RevokeCertificates(ctx, u, "disabled"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ = s.Card(ctx, id); c.Status != StatusSuspended || c.Reason != "account_disabled" {
 		t.Fatalf("after disable: %+v", c)
 	}
-	if err := s.RevokeCertificates(ctx, u, "deleted"); err != nil {
+	if _, err := s.RevokeCertificates(ctx, u, "deleted"); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ = s.Card(ctx, id); c.Status != StatusRevoked || c.Reason != ReasonDeparture {
@@ -380,5 +380,52 @@ func TestKDCCertificate(t *testing.T) {
 	}
 	if got := crlSerials(t, s); got[serialHex(c.SerialNumber)] != 4 {
 		t.Fatalf("CRL = %v", got)
+	}
+}
+
+type fakePublisher struct{ cas, crls int }
+
+func (f *fakePublisher) PublishCertificationAuthority(_ context.Context, name string, _ []byte) error {
+	if name != CAName {
+		return errors.New("name")
+	}
+	f.cas++
+	return nil
+}
+
+func (f *fakePublisher) PublishRevocationList(_ context.Context, folder, name string, der []byte) error {
+	if folder != "LibreDS" || name != CAName {
+		return errors.New("name")
+	}
+	if _, err := x509.ParseRevocationList(der); err != nil {
+		return err
+	}
+	f.crls++
+	return nil
+}
+
+func TestPublish(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	f := &fakePublisher{}
+	s.Publisher = func(context.Context) (Publisher, error) { return f, nil }
+	if err := s.Publish(ctx); err != nil || f.cas != 0 {
+		t.Fatalf("published while off: %v %+v", err, f)
+	}
+	enable(t, s)
+	for range 2 {
+		if err := s.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if f.cas != 1 || f.crls != 1 {
+		t.Fatalf("published %+v", f)
+	}
+	_, is := enroll(t, s, userGUID, "", "22222222")
+	if _, err := s.Suspend(ctx, is.Card.ID, "lost"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Publish(ctx); err != nil || f.cas != 1 || f.crls != 2 {
+		t.Fatalf("after a suspension: %v %+v", err, f)
 	}
 }

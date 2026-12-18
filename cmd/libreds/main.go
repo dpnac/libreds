@@ -249,7 +249,7 @@ func runServe(ctx context.Context, args []string) error {
 	// Computers let their browsers send Kerberos tickets to the SSO name.
 	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts
 	dirSvc.SetSessionRevoker(ssoSvc)
-	dirSvc.SetCertificateRevoker(sshSvc)
+	dirSvc.AddCertificateRevoker(sshSvc)
 	if hydra != nil {
 		hydra.OnReady = ssoSvc.Reconcile
 		queue.Handle("sso.reconcile", func(ctx context.Context, _ tasks.Task) error {

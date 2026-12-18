@@ -46,7 +46,7 @@ func (e *testEnv) useTestDirectory() {
 	e.samba = d
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
 	e.server.dir.SetRevoker(e.server.apppass)
-	e.server.dir.SetCertificateRevoker(e.server.ssh)
+	e.server.dir.AddCertificateRevoker(e.server.ssh)
 	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
 	box := e.server.devices.Box
 	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },
