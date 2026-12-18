@@ -31,7 +31,7 @@ https://claude.ai/code/artifact/8f2966fd-bab9-4025-ab8f-6638375201ed
 | `cmd/libreds-dc` | Go | Compagnon des contrôleurs : santé, réplication, synchro SYSVOL |
 | PostgreSQL | — | État LibreDS + **file de tâches** (pas de NATS : moins de dépendances) |
 | Ory Hydra | reconditionné en `libreds-hydra` | Serveur OIDC/OAuth 2.0 ; LibreDS fournit login + consent + MFA |
-| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes, certificats KDC et de carte à puce (pas SSH : autorité intégrée) |
+| step-ca | Recommends | Certificats machines, LDAPS, points d'entrée internes (pas SSH ni cartes à puce : autorités intégrées) |
 | FreeRADIUS | Recommends | RADIUS / 802.1X (PEAP-MSCHAPv2 contre l'AD, EAP-TLS avec les certificats machines) |
 
 Connecteurs derrière des interfaces Go (`UserProvider`, `GroupProvider`, `DNSProvider`,
@@ -100,7 +100,7 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
    durées de conservation par journal, demandes des personnes (export, effacement) avec échéance.
 10. **Carte à puce / PKINIT** : ouverture de session Windows et Linux avec une clé USB ou une carte PIV ;
    paire de clés générée sur la carte, code PIN jamais transmis ; certificat de connexion (UPN,
-   extension SID pour la liaison forte) émis par step-ca ; certificats KDC des contrôleurs et PKINIT
+   extension SID pour la liaison forte) émis par une autorité intégrée (pas step-ca) ; certificats KDC des contrôleurs et PKINIT
    du KDC Samba ; CA publiée dans NTAuth par l'agent ou une GPO ; CRL servie par les contrôleurs ;
    attribution, suspension, renouvellement, révocation (perte, départ en un clic) ; SSSD `p11_child`
    sous Linux. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
@@ -320,6 +320,20 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   mot de passe d'`Administrator` posé par l'entrée standard (`InputRunner`). `secretbox` refuse une `master.key`
   non ordinaire, lisible par groupe/autres ou d'un autre propriétaire. URL de la console en `http` : boucle locale
   seulement (`dcproto.ConsoleURL`) ; `api_url` d'un fournisseur DNS en `https` (`Field.Destination`, clé ressaisie).
+- Cartes à puce (0.8.0, migration `0034`, tables `smartcard_settings` à une ligne, `smartcards`, `smartcard_enrollments`,
+  `smartcard_revoked`, `smartcard_kdc`) : `internal/smartcard` (autorité RSA 3072 scellée, données associées
+  `smartcard-ca` ; certificats de connexion UPN + extension SID + CDP LDAP ; certificats KDC ; CRL 7 jours refaite chaque
+  jour ou à chaque révocation ; `Publish` écrit racine, NTAuth, AIA et CDP dans l'annuaire ; `Sync` →
+  `dcproto.Policy.SmartCard`, `Revision` = `revisionOf(ca, crl)`). PUK et clé de gestion aléatoires scellés (`smartcard-puk:`
+  / `smartcard-mgmt:` + id), renvoyés seulement à `libreds-cli` par `POST /smartcards/enroll/begin` (code à usage unique,
+  15 min, haché) ; une carte neuve reprend les secrets de la dernière ligne `pending`/`revoked` du même numéro
+  (`previousSecrets`). Comptes : `dirsvc` suspend à la désactivation, révoque à la suppression (`RevokeCertificates`).
+  Compagnon : `dcagent/smartcard.go` (clé KDC locale, `kdc.conf` via drop-in `KRB5_CONFIG`, CRL remplacée à chaud).
+  Agents : `winagent` (Root + NTAuth, marqueurs `smartcard-root`/`smartcard-ntauth`), `linuxagent/smartcard.go` (SSSD
+  `certmap`, `crl_file`, PAM `pam-auth-update`/`authselect`). Client : `internal/piv` (PIV en Go pur : APDU, YubiKey,
+  PC/SC par le socket de pcscd sous Linux, `winscard.dll` sous Windows ; simulateur `piv/pivsim`), `internal/scenroll`
+  (parcours d'enrôlement, `CheckPIN`), `cmd/libreds-cli/smartcard.go`. Test réel : `LIBREDS_TEST_VPCD=127.0.0.1:35963`
+  (vsmartcard `vpcd` + pcscd lancé avec `--disable-polkit`). Doc `docs/cartes-a-puce.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

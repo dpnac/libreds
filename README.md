@@ -4,17 +4,17 @@ Console d'annuaire open source (DPNAC), façon Microsoft Entra ID, qui **pilote 
 Samba AD DC, Ory Hydra, OpenSSH, FreeRADIUS, SSSD/realmd. Voir [CLAUDE.md](CLAUDE.md) pour l'architecture
 et la feuille de route.
 
-## État : 0.7.6 (socle, annuaire, serveurs Linux, ordinateurs Windows, SSO, LAPS, autorité SSH, RADIUS et TACACS+)
+## État : 0.8.0 (socle, annuaire, serveurs Linux, ordinateurs Windows, SSO, LAPS, autorité SSH, RADIUS, TACACS+ et cartes à puce)
 
 Phases 1 et 2 de la feuille de route, points d'entrée publics, mots de passe d'application pour la
 messagerie, et début de la phase 4 : serveurs Linux et ordinateurs Windows joints au domaine par
 `libreds-agent`, règles d'accès et règles sudo ; phase 3 : authentification unique (OpenID Connect) et
-Mon espace ; phase 5 : administrateurs locaux gérés ([LAPS](docs/laps.md)) ; [autorité SSH](docs/ssh.md) (certificats courts, `libreds-cli`) ; [Wi-Fi et VPN](docs/radius.md) (RADIUS / 802.1X par FreeRADIUS sur les contrôleurs) ; [équipements réseau](docs/tacacs.md) (TACACS+ sur les contrôleurs : privilège et commandes des administrateurs). Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
+Mon espace ; phase 5 : administrateurs locaux gérés ([LAPS](docs/laps.md)) ; [autorité SSH](docs/ssh.md) (certificats courts, `libreds-cli`) ; [Wi-Fi et VPN](docs/radius.md) (RADIUS / 802.1X par FreeRADIUS sur les contrôleurs) ; [équipements réseau](docs/tacacs.md) (TACACS+ sur les contrôleurs : privilège et commandes des administrateurs) ; [cartes à puce](docs/cartes-a-puce.md) (ouverture de session Windows et Linux avec une clé PIV, PKINIT). Voir les notes de version [0.1.0](docs/notes-0.1.0.md),
 [0.1.1](docs/notes-0.1.1.md) et [0.1.2](docs/notes-0.1.2.md) (corrections), [0.2.0](docs/notes-0.2.0.md),
 [0.2.1](docs/notes-0.2.1.md), [0.3.0](docs/notes-0.3.0.md), [0.3.1](docs/notes-0.3.1.md),
 [0.3.2](docs/notes-0.3.2.md), [0.3.3](docs/notes-0.3.3.md), [0.3.4](docs/notes-0.3.4.md),
 [0.4.0](docs/notes-0.4.0.md), [0.4.1](docs/notes-0.4.1.md), [0.4.2](docs/notes-0.4.2.md),
-[0.4.3](docs/notes-0.4.3.md), [0.4.4](docs/notes-0.4.4.md), [0.4.5](docs/notes-0.4.5.md), [0.4.6](docs/notes-0.4.6.md), [0.4.7](docs/notes-0.4.7.md), [0.4.8](docs/notes-0.4.8.md), [0.4.9](docs/notes-0.4.9.md), [0.4.10](docs/notes-0.4.10.md), [0.4.11](docs/notes-0.4.11.md), [0.4.12](docs/notes-0.4.12.md), [0.4.13](docs/notes-0.4.13.md), [0.5.0](docs/notes-0.5.0.md), [0.5.1](docs/notes-0.5.1.md), [0.5.2](docs/notes-0.5.2.md), [0.6.0](docs/notes-0.6.0.md), [0.6.1](docs/notes-0.6.1.md), [0.6.2](docs/notes-0.6.2.md), [0.6.3](docs/notes-0.6.3.md), [0.7.0](docs/notes-0.7.0.md), [0.7.1](docs/notes-0.7.1.md), [0.7.2](docs/notes-0.7.2.md), [0.7.3](docs/notes-0.7.3.md), [0.7.4](docs/notes-0.7.4.md), [0.7.5](docs/notes-0.7.5.md) et [0.7.6](docs/notes-0.7.6.md),
+[0.4.3](docs/notes-0.4.3.md), [0.4.4](docs/notes-0.4.4.md), [0.4.5](docs/notes-0.4.5.md), [0.4.6](docs/notes-0.4.6.md), [0.4.7](docs/notes-0.4.7.md), [0.4.8](docs/notes-0.4.8.md), [0.4.9](docs/notes-0.4.9.md), [0.4.10](docs/notes-0.4.10.md), [0.4.11](docs/notes-0.4.11.md), [0.4.12](docs/notes-0.4.12.md), [0.4.13](docs/notes-0.4.13.md), [0.5.0](docs/notes-0.5.0.md), [0.5.1](docs/notes-0.5.1.md), [0.5.2](docs/notes-0.5.2.md), [0.6.0](docs/notes-0.6.0.md), [0.6.1](docs/notes-0.6.1.md), [0.6.2](docs/notes-0.6.2.md), [0.6.3](docs/notes-0.6.3.md), [0.7.0](docs/notes-0.7.0.md), [0.7.1](docs/notes-0.7.1.md), [0.7.2](docs/notes-0.7.2.md), [0.7.3](docs/notes-0.7.3.md), [0.7.4](docs/notes-0.7.4.md), [0.7.5](docs/notes-0.7.5.md), [0.7.6](docs/notes-0.7.6.md) et [0.8.0](docs/notes-0.8.0.md),
 et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en service.
 
 - Serveur Go `libreds` : API REST ([`internal/api/openapi.yaml`](internal/api/openapi.yaml), servie sur
@@ -44,6 +44,9 @@ et le [plan de recette](docs/recette-0.1.0.md) à dérouler avant la mise en ser
 - Wi-Fi d'entreprise, 802.1X filaire et VPN : FreeRADIUS installé et configuré sur les contrôleurs par
   `libreds-dc` (PEAP-MSCHAPv2, PAP, MS-CHAP contre l'annuaire), clients RADIUS à secret scellé, politiques
   par groupe avec VLAN, journal des authentifications.
+- Cartes à puce : ouverture de session Windows et Linux avec une clé PIV (PKINIT du KDC Samba, SSSD),
+  autorité intégrée publiée dans NTAuth, enrôlement par `libreds-cli` (clé générée sur la carte, PIN jamais
+  transmis), suspension et révocation.
 - Console SvelteKit : les sections des phases suivantes (appareils, politiques…) annoncent la
   phase qui les livre.
 - Paquets `.deb`/`.rpm` (GoReleaser + nfpm), unité systemd durcie, CI.
