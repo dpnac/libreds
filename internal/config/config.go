@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,6 +65,10 @@ type HTTP struct {
 	// and to decide whether cookies are marked Secure.
 	PublicURL string `yaml:"public_url"`
 	TLS       TLS    `yaml:"tls"`
+	// CertificateListen is the address of the listener that asks the
+	// browsers for a client certificate (smart card sign-in to the SSO).
+	// Empty: port 8444 on the host of Listen when TLS is on; "off": none.
+	CertificateListen string `yaml:"certificate_listen"`
 	// TrustedProxies lists reverse proxy addresses (IP or CIDR) whose
 	// X-Forwarded-For header is trusted for client IP attribution.
 	TrustedProxies []string `yaml:"trusted_proxies"`
@@ -211,6 +217,15 @@ func (c Config) Validate() error {
 	if c.HTTP.TLS.Auto && strings.HasPrefix(c.HTTP.PublicURL, "http://") {
 		errs = append(errs, errors.New("http.public_url must start with https:// when http.tls.auto is on"))
 	}
+	if l := c.HTTP.CertificateListen; l != "" && l != "off" {
+		if _, p, err := net.SplitHostPort(l); err != nil {
+			errs = append(errs, fmt.Errorf("http.certificate_listen %q must be host:port or off", l))
+		} else if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			errs = append(errs, fmt.Errorf("http.certificate_listen %q: bad port", l))
+		} else if l == c.HTTP.Listen {
+			errs = append(errs, errors.New("http.certificate_listen must differ from http.listen"))
+		}
+	}
 	if c.Database.URL == "" {
 		errs = append(errs, errors.New("database.url is required"))
 	}
@@ -240,6 +255,35 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("workers.concurrency, poll_interval and task_timeout must be positive"))
 	}
 	return errors.Join(errs...)
+}
+
+// CertificateAddr is the address of the client certificate listener,
+// empty when there is none (no TLS on the listener, or "off").
+func (c Config) CertificateAddr() string {
+	if c.HTTP.CertificateListen == "off" || (c.HTTP.TLS.CertFile == "" && !c.HTTP.TLS.Auto) {
+		return ""
+	}
+	if c.HTTP.CertificateListen != "" {
+		return c.HTTP.CertificateListen
+	}
+	host, _, err := net.SplitHostPort(c.HTTP.Listen)
+	if err != nil {
+		return ""
+	}
+	return net.JoinHostPort(host, "8444")
+}
+
+// CertificatePort is the port of CertificateAddr, 0 without listener.
+func (c Config) CertificatePort() int {
+	_, p, err := net.SplitHostPort(c.CertificateAddr())
+	if err != nil {
+		return 0
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // SecureCookies reports whether session cookies must carry the Secure flag.

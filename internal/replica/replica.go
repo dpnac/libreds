@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -154,6 +155,11 @@ ON CONFLICT (singleton) DO UPDATE SET primary_url = $1, ca_pem = $2, joined_at =
 	return nil
 }
 
+// ClientCertificateHeader carries, from a replica's console to the
+// primary's, the client certificate (DER, base64) the browser presented
+// to the replica. The primary reads it only from its replicas.
+const ClientCertificateHeader = "X-LibreDS-Client-Certificate"
+
 // Relay forwards requests to the primary. The Host header is kept, so
 // that the primary's same-origin checks see the replica's own origin;
 // cookies are those of the replica's address. clientIP gives the address
@@ -175,6 +181,12 @@ func Relay(m *Mode, clientIP func(*http.Request) string, onError func(http.Respo
 			pr.Out.Header.Set("X-Forwarded-For", clientIP(pr.In))
 			pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
+			// The client certificate of the smart card sign-in: its key
+			// was proven to this console during the handshake.
+			pr.Out.Header.Del(ClientCertificateHeader)
+			if pr.In.TLS != nil && len(pr.In.TLS.PeerCertificates) > 0 {
+				pr.Out.Header.Set(ClientCertificateHeader, base64.StdEncoding.EncodeToString(pr.In.TLS.PeerCertificates[0].Raw))
+			}
 		},
 		ModifyResponse: func(res *http.Response) error {
 			// The replica's own middleware already set these.

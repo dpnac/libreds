@@ -4135,6 +4135,11 @@ paths:
                 properties:
                   enabled: { type: boolean }
                   kerberos: { type: boolean, description: The Kerberos sign-in is on. }
+                  certificate_port:
+                    type: integer
+                    description: |
+                      Port of the smart card sign-in listener (same host name), present when smart
+                      cards and that listener are on.
                   organization: { type: string }
                   domain: { type: string }
     post:
@@ -4190,6 +4195,31 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
+  /sign-in/certificate:
+    get:
+      tags: [sign-in]
+      operationId: signInCertificate
+      summary: Sign in with a smart card certificate (TLS client certificate)
+      description: |
+        A browser navigation to the certificate listener (`http.certificate_listen`, port 8444 by
+        default), which asks for a client certificate: the TLS handshake proves the key held by the
+        card or token. The certificate must be the current one of an active card of the smart card
+        authority, with the account's UPN; the account must be enabled and not a service account.
+        The card stands for the password and the second factor (amr `sc`, `hwk`, `pin`, `mfa`). A
+        replica's console relays the certificate to the primary in `X-LibreDS-Client-Certificate`,
+        read only from a replica's address. The answer is a 303 to `origin` + `next` (a page under
+        /connexion or /compte of the same host name), with `cert_error=<code>` on a refusal
+        (certificate_missing, certificate_failed, certificate_disabled, certificate_password,
+        account_disabled, service_account, sso_disabled, rate_limited). Refusals of a certificate are
+        limited per address.
+      security: []
+      parameters:
+        - { name: origin, in: query, required: true, schema: { type: string }, description: "Console origin (https, same host name)" }
+        - { name: next, in: query, required: true, schema: { type: string }, description: "Page to go back to (path under /connexion or /compte)" }
+      responses:
+        "303":
+          description: Back to the sign-in page (session cookie set, or cert_error)
+        "400": { $ref: "#/components/responses/Error" }
   /sign-in/session:
     get:
       tags: [sign-in]

@@ -92,6 +92,9 @@ type Options struct {
 	// SSOHosts lists the names restricted to the single sign-on (endpoint
 	// service "sso"); nil: none.
 	SSOHosts func(context.Context) (map[string]bool, error)
+	// CertificatePort is the port of the listener that asks browsers for
+	// a client certificate (smart card sign-in); 0: none.
+	CertificatePort int
 }
 
 // Server is the HTTP API.
@@ -123,6 +126,7 @@ type Server struct {
 	sso        *sso.Service
 	ssoProxy   http.Handler
 	ssoHosts   *ssoHostCache
+	certPort   int
 	branding   *branding.Service
 	// Failed directory-password checks, per account and address, and per
 	// address (auth clients give the address of the person signing in).
@@ -152,6 +156,7 @@ func New(o Options) (*Server, error) {
 		sso:        o.SSO,
 		ssoProxy:   o.SSOProxy,
 		ssoHosts:   &ssoHostCache{load: o.SSOHosts},
+		certPort:   o.CertificatePort,
 		branding:   branding.New(o.Pool),
 
 		// Directory password failures behind /auth/check: 5, then one a
@@ -422,6 +427,8 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/sign-in", access: public, handler: s.ssoStatus},
 		{method: "POST", path: "/sign-in", access: public, limited: true, handler: s.userSignIn},
 		{method: "POST", path: "/sign-in/kerberos", access: public, limited: true, handler: s.userSignInKerberos},
+		// Limited in the handler: refusals come back to the sign-in page.
+		{method: "GET", path: "/sign-in/certificate", access: public, handler: s.userSignInCertificate},
 		{method: "GET", path: "/sign-in/session", access: user, userStages: userAllStages, handler: s.userSession},
 		{method: "POST", path: "/sign-in/sign-out", access: user, userStages: userAllStages, handler: s.userSignOut},
 		{method: "POST", path: "/sign-in/mfa", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFA},

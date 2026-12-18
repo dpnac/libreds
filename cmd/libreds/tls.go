@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"log/slog"
 	"net"
@@ -172,4 +173,59 @@ func ipStrings(ips []net.IP) []string {
 		out = append(out, ip.String())
 	}
 	return out
+}
+
+// certPort is the port of the smart card sign-in listener, 0 without one.
+func certPort(cfg config.Config, tlsCfg *tls.Config) int {
+	if tlsCfg == nil {
+		return 0
+	}
+	return cfg.CertificatePort()
+}
+
+// certificateTLS is the console's TLS configuration asking the browsers
+// for a client certificate (smart card sign-in). The certificate is not
+// verified here (the handler does it against the cards); the handshake
+// proves the key. loginCA gives the smart card CA, named to the browsers
+// so that they offer the right certificate; nil (a replica): no name, the
+// browsers offer them all.
+func certificateTLS(ctx context.Context, base *tls.Config, loginCA func(context.Context) (*x509.Certificate, error), log *slog.Logger) *tls.Config {
+	var pool atomic.Pointer[x509.CertPool]
+	var loaded atomic.Int64
+	load := func() *x509.CertPool {
+		if loginCA == nil {
+			return nil
+		}
+		if p := pool.Load(); p != nil && time.Since(time.Unix(0, loaded.Load())) < time.Minute {
+			return p
+		}
+		lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		p := x509.NewCertPool()
+		ca, err := loginCA(lctx)
+		switch {
+		case err != nil:
+			log.Warn("smart card CA not loaded for the sign-in listener", "err", err)
+			if old := pool.Load(); old != nil {
+				return old
+			}
+		case ca != nil:
+			p.AddCert(ca)
+		}
+		pool.Store(p)
+		loaded.Store(time.Now().UnixNano())
+		return p
+	}
+	cfg := base.Clone()
+	cfg.ClientAuth = tls.RequestClientCert
+	cfg.NextProtos = []string{"h2", "http/1.1"}
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		NextProtos: cfg.NextProtos,
+		GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) {
+			c := cfg.Clone()
+			c.ClientCAs = load()
+			return c, nil
+		},
+	}
 }

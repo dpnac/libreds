@@ -100,3 +100,36 @@ func TestPackagedConfig(t *testing.T) {
 		t.Fatalf("packaged http = %+v", c.HTTP)
 	}
 }
+
+func TestCertificateAddr(t *testing.T) {
+	cases := []struct {
+		name   string
+		http   HTTP
+		addr   string
+		port   int
+		reject bool
+	}{
+		{"auto TLS", HTTP{Listen: ":443", TLS: TLS{Auto: true}}, ":8444", 8444, false},
+		{"address kept", HTTP{Listen: "192.0.2.10:443", TLS: TLS{Auto: true}}, "192.0.2.10:8444", 8444, false},
+		{"no TLS", HTTP{Listen: "127.0.0.1:8080"}, "", 0, false},
+		{"off", HTTP{Listen: ":443", TLS: TLS{Auto: true}, CertificateListen: "off"}, "", 0, false},
+		{"set", HTTP{Listen: ":443", TLS: TLS{Auto: true}, CertificateListen: ":9443"}, ":9443", 9443, false},
+		{"bad", HTTP{Listen: ":443", TLS: TLS{Auto: true}, CertificateListen: "9443"}, "9443", 0, true},
+		{"same", HTTP{Listen: ":443", TLS: TLS{Auto: true}, CertificateListen: ":443"}, ":443", 443, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := Default()
+			cfg.HTTP = c.http
+			if got := cfg.CertificateAddr(); got != c.addr {
+				t.Errorf("addr = %q, want %q", got, c.addr)
+			}
+			if got := cfg.CertificatePort(); got != c.port {
+				t.Errorf("port = %d, want %d", got, c.port)
+			}
+			if err := cfg.Validate(); (err != nil) != c.reject {
+				t.Errorf("validate = %v, reject %v", err, c.reject)
+			}
+		})
+	}
+}

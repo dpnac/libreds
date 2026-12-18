@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -262,6 +263,20 @@ func runServe(ctx context.Context, args []string) error {
 	ssoSvc.SetKerberosDirectory(func(ctx context.Context) (sso.KerberosDirectory, error) {
 		return dcSvc.Directory(ctx)
 	})
+	// Smart card sign-in: the certificate presented on the certificate
+	// listener must be the current one of an active card.
+	ssoSvc.SetCertificateVerifier(func(ctx context.Context, cert *x509.Certificate) (string, error) {
+		c, err := scSvc.VerifyLogin(ctx, cert)
+		switch {
+		case errors.Is(err, smartcard.ErrDisabled):
+			return "", sso.ErrCertificateDisabled
+		case errors.Is(err, smartcard.ErrLoginRefused):
+			return "", fmt.Errorf("%w: %w", sso.ErrCertificateFailed, err)
+		case err != nil:
+			return "", err //nolint:wrapcheck // wrapped by smartcard.
+		}
+		return c.UserID, nil
+	})
 	// Computers let their browsers send Kerberos tickets to the SSO name.
 	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts
 	dirSvc.SetSessionRevoker(ssoSvc)
@@ -394,6 +409,7 @@ func runServe(ctx context.Context, args []string) error {
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
 		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
 		return err
@@ -407,6 +423,26 @@ func runServe(ctx context.Context, args []string) error {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+
+	// Smart card sign-in: a second listener asks the browsers for a client
+	// certificate, so that the console's own port never does.
+	var certSrv *http.Server
+	if addr := e.cfg.CertificateAddr(); addr != "" && tlsCfg != nil {
+		var loginCA func(context.Context) (*x509.Certificate, error)
+		if rep == nil {
+			loginCA = scSvc.LoginCA
+		}
+		certSrv = &http.Server{
+			Addr:              addr,
+			Handler:           srv.CertificateHandler(),
+			TLSConfig:         certificateTLS(ctx, tlsCfg, loginCA, log),
+			ReadHeaderTimeout: 10 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      60 * time.Second,
+			IdleTimeout:       120 * time.Second,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
+		}
 	}
 
 	hydraDone := make(chan struct{})
@@ -444,6 +480,15 @@ func runServe(ctx context.Context, args []string) error {
 		}
 		errc <- err
 	}()
+	if certSrv != nil {
+		go func() {
+			log.Info("smart card sign-in listener", "listen", certSrv.Addr)
+			if err := certSrv.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				// The console goes on without it.
+				log.Warn("smart card sign-in listener stopped", "listen", certSrv.Addr, "err", err)
+			}
+		}()
+	}
 
 	select {
 	case <-ctx.Done():
@@ -457,6 +502,9 @@ func runServe(ctx context.Context, args []string) error {
 	defer cancel()
 	if err := httpSrv.Shutdown(shutdownCtx); err != nil {
 		log.Warn("http shutdown", "err", err)
+	}
+	if certSrv != nil {
+		_ = certSrv.Shutdown(shutdownCtx)
 	}
 	stopWorkers()
 	<-workersDone

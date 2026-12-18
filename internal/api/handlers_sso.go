@@ -324,6 +324,15 @@ func (s *Server) ssoStatus(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		resp["kerberos"] = st.Enabled && k.Enabled
+		if st.Enabled && s.certPort != 0 && s.sso.CertificateSignIn() && s.smartcard != nil {
+			ca, err := s.smartcard.LoginCA(r.Context())
+			if err != nil {
+				return err //nolint:wrapcheck // logged by writeError.
+			}
+			if ca != nil {
+				resp["certificate_port"] = s.certPort
+			}
+		}
 	}
 	if o, err := org.Get(r.Context(), s.pool); err == nil {
 		resp["organization"] = o.Name

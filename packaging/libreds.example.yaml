@@ -24,6 +24,11 @@ http:
     auto: true
     cert_file: ""
     key_file: ""
+  # Smart card sign-in to the SSO: a second HTTPS port, which asks the
+  # browsers for their card's certificate (the console's own port never
+  # does). Empty: port 8444 on the address of listen; "off": none. Open it
+  # in the firewall, like 443, on the primary and the replicas.
+  certificate_listen: ""
   # Reverse proxies allowed to set X-Forwarded-For (IP or CIDR).
   trusted_proxies: []
   # Public names (Let's Encrypt certificates) are managed in the console,
