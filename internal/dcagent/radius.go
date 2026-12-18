@@ -820,7 +820,7 @@ func validRADIUSID(s string) bool {
 }
 
 // validRADIUSSecret: printable ASCII but the quote and the backslash
-// (as the console checks).
+// (as the console checks), and no FreeRADIUS expansion.
 func validRADIUSSecret(s string) bool {
 	if len(s) < 8 || len(s) > 128 {
 		return false
@@ -830,7 +830,10 @@ func validRADIUSSecret(s string) bool {
 			return false
 		}
 	}
-	return true
+	// FreeRADIUS expands ${...} and $ENV{...} in its configuration: such a
+	// secret would be replaced by another value (the console refuses $ in
+	// new secrets).
+	return !strings.Contains(s, "${") && !strings.Contains(s, "$ENV{")
 }
 
 // radiusAddress returns a client's IPv4 address or network.

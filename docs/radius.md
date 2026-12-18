@@ -66,7 +66,7 @@ Un client est un équipement (ou un réseau d'équipements) autorisé à interro
 - **Adresse** : une adresse IPv4 (`192.0.2.10`) ou un réseau (`192.0.2.0/28` pour un groupe de bornes).
   IPv6 n'est pas encore pris en charge (`ipv4_only`) ;
 - **Secret partagé** : généré par LibreDS (24 caractères, recommandé) ou saisi (8 à 128 caractères ASCII
-  imprimables, sans guillemet ni barre oblique inverse).
+  imprimables, sans guillemet, barre oblique inverse ni `$`, que FreeRADIUS interpréterait).
 
 Le secret n'est affiché **qu'une fois** : le saisir sur l'équipement. LibreDS le conserve scellé avec la
 clé maîtresse (il doit le transmettre à FreeRADIUS) ; il n'apparaît ni dans l'audit ni dans les journaux.

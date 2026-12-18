@@ -494,7 +494,7 @@
 					<label class="row"><input type="radio" name="sec" value={false} bind:group={cOwnSecret} /> Généré par LibreDS (24 caractères, recommandé)</label>
 					<label class="row"><input type="radio" name="sec" value={true} bind:group={cOwnSecret} /> Saisi (secret déjà configuré sur l’équipement)</label>
 					{#if cOwnSecret}
-						<input class="inp mono" type="password" autocomplete="new-password" bind:value={cSecret} placeholder="8 à 128 caractères, sans espace, guillemet ni \" aria-label="Secret partagé" />
+						<input class="inp mono" type="password" autocomplete="new-password" bind:value={cSecret} placeholder="8 à 128 caractères, sans espace, guillemet, \ ni $" aria-label="Secret partagé" />
 					{/if}
 					<span class="muted small">Il est affiché une seule fois, puis conservé chiffré pour les contrôleurs.</span>
 				</fieldset>

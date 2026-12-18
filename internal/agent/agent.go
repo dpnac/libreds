@@ -275,9 +275,9 @@ func (a *Agent) Join(ctx context.Context, o JoinOptions) error {
 }
 
 func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
-	url := strings.TrimSuffix(strings.TrimSpace(o.URL), "/")
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return errors.New("--url doit commencer par https://")
+	url, err := dcproto.ConsoleURL(o.URL)
+	if err != nil {
+		return err //nolint:wrapcheck // explicit.
 	}
 	if o.Token == "" {
 		return errors.New("--token est requis")
@@ -311,7 +311,7 @@ func (a *Agent) enroll(ctx context.Context, o JoinOptions) error {
 		return err
 	}
 	var resp agentproto.EnrollResponse
-	err := a.call(ctx, "/agent/enroll", false, agentproto.EnrollRequest{Token: o.Token, Facts: a.Facts()}, &resp)
+	err = a.call(ctx, "/agent/enroll", false, agentproto.EnrollRequest{Token: o.Token, Facts: a.Facts()}, &resp)
 	var ae *APIError
 	if errors.As(err, &ae) {
 		switch ae.Code {

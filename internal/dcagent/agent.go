@@ -282,9 +282,9 @@ const ConsoleCAFile = "console-ca.crt"
 // caSHA256, when set, pins the console's CA: the certificate in the chain
 // the console presents whose SHA-256 matches is saved and trusted.
 func (a *Agent) Enroll(ctx context.Context, url, token, caFile, caSHA256 string) (dcproto.EnrollResponse, error) {
-	url = strings.TrimSuffix(strings.TrimSpace(url), "/")
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return dcproto.EnrollResponse{}, errors.New("--url must start with https://")
+	url, err := dcproto.ConsoleURL(url)
+	if err != nil {
+		return dcproto.EnrollResponse{}, err //nolint:wrapcheck // explicit.
 	}
 	if caSHA256 != "" {
 		if caFile != "" {

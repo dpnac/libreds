@@ -32,17 +32,19 @@ func TestCheckAddress(t *testing.T) {
 
 func TestValidSecret(t *testing.T) {
 	for s, want := range map[string]bool{
-		"Secret-Fictif-01":         true,
-		"abcdefgh":                 true,
-		"abcdefg":                  false,
-		strings.Repeat("a", 128):   true,
-		strings.Repeat("a", 129):   false,
-		"avec espace":              false,
-		`guillemet"dedans`:         false,
-		`barre\oblique`:            false,
-		"accentué-secret":          false,
-		"tab\tulation":             false,
-		"!#$%&'()*+,-./:;<=>?@[]^": true,
+		"Secret-Fictif-01":        true,
+		"abcdefgh":                true,
+		"abcdefg":                 false,
+		strings.Repeat("a", 128):  true,
+		strings.Repeat("a", 129):  false,
+		"avec espace":             false,
+		`guillemet"dedans`:        false,
+		`barre\oblique`:           false,
+		"accentué-secret":         false,
+		"tab\tulation":            false,
+		"!#%&'()*+,-./:;<=>?@[]^": true,
+		"secret-${confdir}":       false,
+		"dollar$dedans":           false,
 	} {
 		if got := validSecret(s); got != want {
 			t.Errorf("validSecret(%q) = %v", s, got)

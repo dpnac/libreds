@@ -226,6 +226,19 @@ func TestSettingsAndEndpoints(t *testing.T) {
 	if zs, err := s.CheckProvider(ctx, p.ID); err != nil || fmt.Sprint(zs) != "[entreprise.fr.]" {
 		t.Errorf("CheckProvider = %v, %v", zs, err)
 	}
+	// The API's address: https only (http on the loopback), and a new one
+	// asks for the key again, never sent to a host it was not given for.
+	if _, err := s.CreateProvider(ctx, ProviderInput{Name: "Clair", Kind: "powerdns", Config: map[string]string{"api_url": "http://dns.example.test"},
+		Secrets: map[string]string{"api_key": "k"}}); !errors.As(err, &fe) || fe["api_url"] != "https_required" {
+		t.Errorf("http API address: %v", err)
+	}
+	if _, err := s.UpdateProvider(ctx, p.ID, ProviderInput{Name: "PowerDNS", Config: map[string]string{"api_url": "https://dns.example.test"}}); !errors.As(err, &fe) ||
+		fe["api_key"] != "required_again" {
+		t.Errorf("new API address without the key: %v", err)
+	}
+	if _, err := s.UpdateProvider(ctx, p.ID, ProviderInput{Name: "PowerDNS", Config: map[string]string{"api_url": e.url + "/"}, Zones: []string{"entreprise.fr"}}); err != nil {
+		t.Errorf("same API address: %v", err)
+	}
 	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action LIKE 'dns_provider.%' AND (after::text LIKE '%'||$1||'%' OR details::text LIKE '%'||$1||'%')`, testKey); n != 0 {
 		t.Error("the DNS API key is in the audit log")
 	}
@@ -266,7 +279,7 @@ func TestSettingsAndEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n := e.count(t, `SELECT count(*) FROM audit_events WHERE action IN ('endpoint.create', 'endpoint.renew', 'endpoint.delete',
-  'dns_provider.create', 'dns_provider.update', 'dns_provider.delete', 'endpoints.settings')`); n != 8 {
+  'dns_provider.create', 'dns_provider.update', 'dns_provider.delete', 'endpoints.settings')`); n != 9 {
 		t.Errorf("audit entries = %d", n)
 	}
 }

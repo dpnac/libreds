@@ -4804,7 +4804,7 @@ components:
         address: { type: string, description: IPv4 address or network (CIDR) }
         description: { type: string, maxLength: 256 }
         enabled: { type: boolean }
-        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote or backslash" }
+        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote, backslash or $" }
     RadiusClientSecret:
       type: object
       properties:
@@ -4884,7 +4884,7 @@ components:
         address: { type: string, description: IPv4 or IPv6 address or network (CIDR) }
         description: { type: string, maxLength: 256 }
         enabled: { type: boolean }
-        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote or backslash" }
+        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote, backslash or $" }
     TacacsDeviceSecret:
       type: object
       properties:

@@ -505,3 +505,18 @@ func TestRADIUSDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidRADIUSSecret(t *testing.T) {
+	for s, want := range map[string]bool{
+		"Fictif-Secret-1":       true,
+		"ancien$secret":         true, // a lone $ is not expanded (secrets of 0.7.5)
+		"secret-${confdir}":     false,
+		"secret-$ENV{HOME}-123": false,
+		`guillemet"dedans`:      false,
+		"court":                 false,
+	} {
+		if got := validRADIUSSecret(s); got != want {
+			t.Errorf("validRADIUSSecret(%q) = %v", s, got)
+		}
+	}
+}

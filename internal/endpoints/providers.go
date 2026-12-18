@@ -37,6 +37,10 @@ type Field struct {
 	Optional bool     `json:"optional,omitempty"`
 	Default  string   `json:"default,omitempty"`
 	Options  []string `json:"options,omitempty"`
+	// Destination: where the secrets are sent (an API's address). It
+	// must use https, and changing it asks for the secrets again, so that
+	// stored credentials never go to a new host.
+	Destination bool `json:"destination,omitempty"`
 }
 
 // Kind is a type of DNS provider.
@@ -59,7 +63,7 @@ var kinds = []Kind{
 	{
 		ID: "powerdns", Name: "PowerDNS",
 		Fields: []Field{
-			{Name: "api_url"},
+			{Name: "api_url", Destination: true},
 			{Name: "server_id", Optional: true, Default: "localhost"},
 			{Name: "api_key", Secret: true},
 		},

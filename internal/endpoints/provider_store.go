@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -120,7 +122,7 @@ func (s *Service) getProvider(ctx context.Context, q db.Querier, id string) (DNS
 
 // normalize checks the input against its kind. stored holds the secrets
 // already saved (update). It returns the config and secrets to store.
-func (s *Service) normalize(in *ProviderInput, stored map[string]string) (cfg, secrets map[string]string, err error) {
+func (s *Service) normalize(in *ProviderInput, stored, storedCfg map[string]string) (cfg, secrets map[string]string, err error) {
 	fe := FieldErrors{}
 	in.Name = strings.TrimSpace(in.Name)
 	switch {
@@ -175,6 +177,26 @@ func (s *Service) normalize(in *ProviderInput, stored map[string]string) (cfg, s
 		}
 		values[f.Name] = v
 	}
+	moved := false
+	for _, f := range k.Fields {
+		if !f.Destination || values[f.Name] == "" {
+			continue
+		}
+		if !secureDestination(values[f.Name]) {
+			fe[f.Name] = "https_required"
+		}
+		if storedCfg != nil && strings.TrimRight(values[f.Name], "/") != strings.TrimRight(storedCfg[f.Name], "/") {
+			moved = true
+		}
+	}
+	if moved {
+		// A new address: the stored secrets are not sent there.
+		for _, f := range k.Fields {
+			if f.Secret && strings.TrimSpace(in.Secrets[f.Name]) == "" && stored[f.Name] != "" {
+				fe[f.Name] = "required_again"
+			}
+		}
+	}
 	if _, err := s.Build(in.Kind, values); err != nil {
 		var bfe FieldErrors
 		if !errors.As(err, &bfe) {
@@ -209,7 +231,7 @@ func nameTaken(err error) bool {
 
 // CreateProvider adds a DNS provider.
 func (s *Service) CreateProvider(ctx context.Context, in ProviderInput) (DNSProvider, error) {
-	cfg, secrets, err := s.normalize(&in, nil)
+	cfg, secrets, err := s.normalize(&in, nil, nil)
 	if err != nil {
 		return DNSProvider{}, err
 	}
@@ -255,7 +277,7 @@ func (s *Service) UpdateProvider(ctx context.Context, id string, in ProviderInpu
 			return err
 		}
 		in.Kind = before.Kind
-		cfg, secrets, err := s.normalize(&in, stored)
+		cfg, secrets, err := s.normalize(&in, stored, before.Config)
 		if err != nil {
 			return err
 		}
@@ -411,4 +433,18 @@ func (s *Service) Route(ctx context.Context, hostname string) (Route, error) {
 		return r, errors.Join(errs...)
 	}
 	return r, nil
+}
+
+// secureDestination accepts https://, and http:// on the loopback only (a
+// DNS server on the console's host).
+func secureDestination(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
 }

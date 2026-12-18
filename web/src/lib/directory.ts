@@ -179,6 +179,8 @@ const fieldCodes: Record<string, string> = {
 	no_users: 'pas d’utilisateurs pour un compte de service',
 	low_contrast: 'trop claire : le texte blanc des boutons ne serait pas lisible (contraste 4,5:1 au moins)',
 	invalid_url: 'adresse https:// ou mailto: attendue',
+	https_required: 'adresse https:// attendue (http:// seulement sur cette machine)',
+	required_again: 'à saisir de nouveau : l’adresse de l’API a changé',
 	too_large: 'image trop lourde (logo 256 Ko, fond 2 Mo au plus)',
 	unsupported_type: 'format non pris en charge (PNG, JPEG, WebP ; SVG pour le logo)',
 	unsafe_svg: 'SVG refusé : scripts, liens externes et contenus actifs sont interdits',

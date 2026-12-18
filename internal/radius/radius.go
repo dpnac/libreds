@@ -1147,7 +1147,8 @@ func validSecret(s string) bool {
 		return false
 	}
 	for _, r := range s {
-		if r < 0x21 || r > 0x7e || r == '"' || r == '\\' {
+		// $ starts FreeRADIUS' expansions (${...}, $ENV{...}).
+		if r < 0x21 || r > 0x7e || r == '"' || r == '\\' || r == '$' {
 			return false
 		}
 	}

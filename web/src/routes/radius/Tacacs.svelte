@@ -464,7 +464,7 @@
 					<label class="row"><input type="radio" name="tsec" value={false} bind:group={dOwnSecret} /> Généré par LibreDS (24 caractères, recommandé)</label>
 					<label class="row"><input type="radio" name="tsec" value={true} bind:group={dOwnSecret} /> Saisi (secret déjà configuré sur l’équipement)</label>
 					{#if dOwnSecret}
-						<input class="inp mono" type="password" autocomplete="new-password" bind:value={dSecret} placeholder="8 à 128 caractères, sans espace, guillemet ni \" aria-label="Secret partagé" />
+						<input class="inp mono" type="password" autocomplete="new-password" bind:value={dSecret} placeholder="8 à 128 caractères, sans espace, guillemet, \ ni $" aria-label="Secret partagé" />
 					{/if}
 					<span class="muted small">Il est affiché une seule fois, puis conservé chiffré pour les contrôleurs.</span>
 				</fieldset>

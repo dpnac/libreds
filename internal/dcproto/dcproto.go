@@ -10,6 +10,9 @@ package dcproto
 
 import (
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -377,4 +380,24 @@ type PolicyRequest struct {
 	LAPS     *agentproto.LAPSReport `json:"laps,omitempty"`
 	RADIUS   *RADIUSReport          `json:"radius,omitempty"`
 	TACACS   *TACACSReport          `json:"tacacs,omitempty"`
+}
+
+// ConsoleURL checks the console's address given at enrollment and returns
+// it without a trailing slash: https://, or http:// on the loopback only
+// (the console installed on the same host), so that the enrollment token
+// and the machine's secret never cross the network in clear.
+func ConsoleURL(raw string) (string, error) {
+	s := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("adresse de la console invalide %q : https://nom attendu", raw)
+	}
+	if u.Scheme == "http" {
+		host := u.Hostname()
+		ip := net.ParseIP(host)
+		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
+			return "", fmt.Errorf("adresse de la console %q : http:// n'est accepté que sur cette machine (127.0.0.1, localhost) ; utilisez https://", raw)
+		}
+	}
+	return s, nil
 }
