@@ -87,6 +87,9 @@ func (s *Server) joinController(w http.ResponseWriter, r *http.Request) error {
 		if errors.Is(err, auth.ErrInvalidCode) {
 			return errorf(http.StatusUnauthorized, "invalid_code", "invalid verification code")
 		}
+		if errors.Is(err, auth.ErrTooManyCodes) {
+			return errTooManyCodes
+		}
 		return err
 	}
 	perms, err := rbac.AccountPermissions(ctx, s.pool, acc.ID)

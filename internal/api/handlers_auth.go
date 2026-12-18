@@ -261,6 +261,10 @@ func (s *Server) mfa(w http.ResponseWriter, r *http.Request) error {
 	if errors.Is(err, auth.ErrInvalidCode) {
 		return errorf(http.StatusUnauthorized, "invalid_code", "invalid verification code")
 	}
+	if errors.Is(err, auth.ErrTooManyCodes) {
+		clearSessionCookie(w, s.cfg.SecureCookies())
+		return errTooManyCodes
+	}
 	if err != nil {
 		return err
 	}

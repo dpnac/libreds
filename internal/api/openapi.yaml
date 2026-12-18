@@ -347,6 +347,13 @@ paths:
       tags: [auth]
       operationId: verifyMfa
       summary: Second factor (TOTP code or recovery code)
+      description: |
+        Wrong codes count against the account, apart from wrong passwords
+        (a right password does not clear them; a right code does): the
+        5th wrong code in a row ends the pending sign-in (401
+        too_many_codes), and every auth.max_failures wrong codes lock the
+        account (auth.lockout_duration, doubled at each new lockout, at
+        most a day).
       x-stages: [mfa]
       requestBody:
         required: true
@@ -3655,6 +3662,13 @@ paths:
       tags: [sign-in]
       operationId: signInMfa
       summary: Give the second factor (TOTP code or recovery code)
+      description: |
+        Wrong codes count against the user, whatever the session: the 5th
+        wrong code in a row ends the pending sign-in (401 too_many_codes,
+        the password must be typed again), every 10 lock the second factor
+        (15 minutes, doubled at each new lockout, at most a day). For a
+        console administrator mirrored in the directory, the console
+        account's counter and lockout apply.
       security: [{ userSession: [] }]
       x-user-stages: [mfa]
       requestBody:
@@ -5011,7 +5025,7 @@ components:
           type: string
           description: |
             Stable error code, e.g. unauthorized, forbidden, stage_required,
-            invalid_credentials, invalid_code, password_policy (details.problems:
+            invalid_credentials, invalid_code, too_many_codes, password_policy (details.problems:
             too_short, too_long, no_upper, no_lower, no_digit, no_special,
             contains_username), invalid_setup_token,
             validation_failed, rate_limited, not_found, setup_done,

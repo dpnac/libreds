@@ -164,7 +164,7 @@ func (s *Server) authenticateAuthClient(r *http.Request) (context.Context, error
 	}
 	c, err := s.apppass.AuthenticateClient(r.Context(), token, ip)
 	if errors.Is(err, apppass.ErrInvalidToken) {
-		if !s.authRate.allow(ip) {
+		if !s.authRate.allow(rateKey(ip)) {
 			return nil, errRateLimited
 		}
 		return nil, errUnauthorized
@@ -195,7 +195,7 @@ func (s *Server) checkCredentials(w http.ResponseWriter, r *http.Request) error 
 	// address (spraying many accounts), so that an attacker elsewhere
 	// cannot lock a person or the whole server out.
 	limited := !apppass.LooksLikePassword(req.Password)
-	ip := strings.TrimSpace(req.RemoteIP)
+	ip := rateKey(strings.TrimSpace(req.RemoteIP))
 	userKey := "check:" + c.ID + ":" + ip + ":" + strings.ToLower(strings.TrimSpace(req.Username))
 	addrKey := "check:" + c.ID + ":" + ip
 	if limited && (s.checkUserFail.blocked(userKey) || s.checkAddrFail.blocked(addrKey)) {

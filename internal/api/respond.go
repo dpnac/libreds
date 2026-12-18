@@ -34,6 +34,9 @@ var (
 	errUnauthorized = errorf(http.StatusUnauthorized, "unauthorized", "authentication required")
 	errNotFound     = errorf(http.StatusNotFound, "not_found", "resource not found")
 	errRateLimited  = errorf(http.StatusTooManyRequests, "rate_limited", "too many requests, retry later")
+	// errTooManyCodes: the pending sign-in ended after too many wrong
+	// codes (or the account is locked); the password must be typed again.
+	errTooManyCodes = errorf(http.StatusUnauthorized, "too_many_codes", "too many wrong codes: sign in again")
 )
 
 func forbidden(perm string) *Error {

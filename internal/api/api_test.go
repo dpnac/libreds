@@ -423,6 +423,58 @@ func TestLockout(t *testing.T) {
 	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
 }
 
+// TestMFAGuessing: wrong codes count against the account whatever the
+// session, a right password does not clear them, the 5th in a row ends the
+// pending sign-in, every MaxFailures lock the account (audit item 6).
+func TestMFAGuessing(t *testing.T) {
+	env := newTestEnv(t)
+	c := env.setupAdmin()
+	c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	secret, _ := c.enroll()
+	c.must(204, "POST", "/auth/logout", nil)
+	login := func(c *client) {
+		t.Helper()
+		if b := c.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass}); b["stage"] != "mfa" {
+			t.Fatalf("stage = %v", b["stage"])
+		}
+	}
+	wrong := map[string]string{"code": "000000"}
+
+	// A second pending sign-in, opened before the lockout.
+	other := env.client()
+	login(other)
+
+	login(c)
+	for range auth.MFASessionTries - 1 {
+		c.expectErr(401, "invalid_code", "POST", "/auth/mfa", wrong)
+	}
+	c.expectErr(401, "too_many_codes", "POST", "/auth/mfa", wrong)
+	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
+
+	// The right password does not clear the wrong codes: 5 more lock.
+	login(c)
+	for range auth.MFASessionTries - 1 {
+		c.expectErr(401, "invalid_code", "POST", "/auth/mfa", wrong)
+	}
+	c.expectErr(401, "too_many_codes", "POST", "/auth/mfa", wrong)
+	c.expectErr(401, "invalid_credentials", "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
+	// The other pending sign-in is over too, even with the right code.
+	other.expectErr(401, "too_many_codes", "POST", "/auth/mfa", map[string]string{"code": auth.GenerateTOTP(secret, time.Now())})
+
+	// Once the lockout is over, a right code clears the counter.
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `UPDATE accounts SET locked_until = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	login(c)
+	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", wrong)
+	c.must(200, "POST", "/auth/mfa", map[string]string{"code": auth.GenerateTOTP(secret, time.Now().Add(30*time.Second))})
+	var n int
+	if err := env.pool.QueryRow(ctx, `SELECT mfa_failures FROM accounts WHERE username = $1`, adminUser).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("mfa_failures = %d, %v", n, err)
+	}
+}
+
 func TestRequestHardening(t *testing.T) {
 	env := newTestEnv(t)
 	c := env.client()

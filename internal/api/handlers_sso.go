@@ -35,6 +35,8 @@ func ssoError(err error) error {
 		return errorf(http.StatusForbidden, "account_disabled", "this account is disabled")
 	case errors.Is(err, sso.ErrInvalidCode):
 		return errorf(http.StatusUnauthorized, "invalid_code", "invalid code")
+	case errors.Is(err, sso.ErrTooManyCodes):
+		return errTooManyCodes
 	case errors.Is(err, sso.ErrConsoleMFA):
 		return errorf(http.StatusConflict, "console_mfa", "the second factor is the one of the console account: manage it from the console")
 	case errors.Is(err, sso.ErrAppNotAllowed):
@@ -393,8 +395,8 @@ func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
 		return fieldErrors{"username": "required", "password": "required"}.err()
 	}
 	ip := clientIP(r.Context())
-	userKey := "sso:" + ip + ":" + strings.ToLower(strings.TrimSpace(req.Username))
-	addrKey := "sso:" + ip
+	userKey := "sso:" + rateKey(ip) + ":" + strings.ToLower(strings.TrimSpace(req.Username))
+	addrKey := "sso:" + rateKey(ip)
 	if s.checkUserFail.blocked(userKey) || s.checkAddrFail.blocked(addrKey) {
 		w.Header().Set("Retry-After", "60")
 		return errRateLimited
@@ -422,7 +424,7 @@ func (s *Server) userSignInKerberos(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	ip := clientIP(r.Context())
-	addrKey := "sso-krb:" + ip
+	addrKey := "sso-krb:" + rateKey(ip)
 	if s.checkAddrFail.blocked(addrKey) {
 		w.Header().Set("Retry-After", "60")
 		return errRateLimited

@@ -275,7 +275,7 @@ func (s *Server) authenticateDevice(r *http.Request) (context.Context, error) {
 	}
 	d, err := s.devices.Authenticate(r.Context(), token)
 	if errors.Is(err, devices.ErrInvalidToken) {
-		if !s.authRate.allow(ip) {
+		if !s.authRate.allow(rateKey(ip)) {
 			return nil, errRateLimited
 		}
 		return nil, errUnauthorized

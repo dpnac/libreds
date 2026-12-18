@@ -156,6 +156,14 @@ func (s *Service) VerifyMFA(ctx context.Context, sess *UserSession, code string)
 		return ErrStage
 	}
 	method, err := s.VerifyCode(ctx, sess.UserID, code)
+	if errors.Is(err, ErrTooManyCodes) {
+		// The pending sign-in ends: the password must be typed again.
+		_ = s.EndSession(ctx, *sess)
+		if u, uerr := s.dir.User(ctx, sess.UserID); uerr == nil {
+			s.recordSignIn(ctx, u, audit.Failure, "too_many_codes")
+		}
+		return err
+	}
 	if err != nil {
 		return err
 	}

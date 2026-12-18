@@ -19,6 +19,10 @@ import (
 // ErrInvalidCode means a wrong TOTP or recovery code.
 var ErrInvalidCode = errors.New("sso: invalid code")
 
+// ErrTooManyCodes means too many wrong codes in a row, or a locked
+// second factor: the pending sign-in ends.
+var ErrTooManyCodes = errors.New("sso: too many wrong codes")
+
 // ErrConsoleMFA means the second factor is the one of the user's console
 // administrator account: it is managed from the console.
 var ErrConsoleMFA = errors.New("sso: second factor managed by the console account")
@@ -192,6 +196,8 @@ func (s *Service) VerifyCode(ctx context.Context, userID, code string) (string, 
 	switch {
 	case errors.Is(err, auth.ErrInvalidCode):
 		return "", ErrInvalidCode
+	case errors.Is(err, auth.ErrTooManyCodes):
+		return "", ErrTooManyCodes
 	case err != nil:
 		return "", fmt.Errorf("linked console account: %w", err)
 	case m == "recovery_code":
@@ -201,46 +207,70 @@ func (s *Service) VerifyCode(ctx context.Context, userID, code string) (string, 
 	}
 }
 
+// verifyOwnCode checks a code of the single sign-on's own second factor.
+// Wrong codes count against the user (see auth.MFALockout), whatever the
+// session: ErrTooManyCodes means the pending sign-in must end.
 func (s *Service) verifyOwnCode(ctx context.Context, userID, code string) (string, error) {
 	method := ""
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		var sealed []byte
-		var last int64
-		var codes [][]byte
-		err := tx.QueryRow(ctx, `SELECT totp_secret, totp_last_step, recovery_codes FROM user_mfa WHERE user_id = $1 AND totp_enabled FOR UPDATE`, userID).
-			Scan(&sealed, &last, &codes)
+		var (
+			sealed      []byte
+			last        int64
+			codes       [][]byte
+			failures    int
+			lockedUntil *time.Time
+		)
+		err := tx.QueryRow(ctx, `
+SELECT totp_secret, totp_last_step, recovery_codes, failures, locked_until
+FROM user_mfa WHERE user_id = $1 AND totp_enabled FOR UPDATE`, userID).
+			Scan(&sealed, &last, &codes, &failures, &lockedUntil)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidCode
 		}
 		if err != nil {
 			return fmt.Errorf("load user mfa: %w", err)
 		}
+		if lockedUntil != nil && lockedUntil.After(s.now()) {
+			return ErrTooManyCodes
+		}
 		if codeRe.MatchString(code) {
 			secret, err := s.box.Open(sealed, mfaAD(userID))
 			if err != nil {
 				return fmt.Errorf("open totp secret: %w", err)
 			}
-			step, ok := auth.VerifyTOTP(secret, code, s.now(), last)
-			if !ok {
-				return ErrInvalidCode
-			}
-			method = MethodOTP
-			_, err = tx.Exec(ctx, `UPDATE user_mfa SET totp_last_step = $2 WHERE user_id = $1`, userID, step)
-			if err != nil {
-				return fmt.Errorf("store totp step: %w", err)
-			}
-			return nil
-		}
-		h := auth.HashRecoveryCode(code)
-		for i, c := range codes {
-			if bytes.Equal(c, h) {
-				rest := append(codes[:i:i], codes[i+1:]...)
-				if _, err := tx.Exec(ctx, `UPDATE user_mfa SET recovery_codes = $2, updated_at = now() WHERE user_id = $1`, userID, rest); err != nil {
-					return fmt.Errorf("use recovery code: %w", err)
+			if step, ok := auth.VerifyTOTP(secret, code, s.now(), last); ok {
+				method = MethodOTP
+				if _, err := tx.Exec(ctx, `UPDATE user_mfa SET totp_last_step = $2, failures = 0 WHERE user_id = $1`, userID, step); err != nil {
+					return fmt.Errorf("store totp step: %w", err)
 				}
-				method = MethodRecovery
 				return nil
 			}
+		} else {
+			h := auth.HashRecoveryCode(code)
+			for i, c := range codes {
+				if bytes.Equal(c, h) {
+					rest := append(codes[:i:i], codes[i+1:]...)
+					if _, err := tx.Exec(ctx, `UPDATE user_mfa SET recovery_codes = $2, failures = 0, updated_at = now() WHERE user_id = $1`, userID, rest); err != nil {
+						return fmt.Errorf("use recovery code: %w", err)
+					}
+					method = MethodRecovery
+					return nil
+				}
+			}
+		}
+		failures++
+		lock := auth.MFALockout(failures, auth.MFAMaxFailures, auth.MFALockoutBase)
+		if _, err := tx.Exec(ctx, `
+UPDATE user_mfa SET failures = $2,
+    locked_until = CASE WHEN $3::float8 > 0 THEN now() + make_interval(secs => $3::float8) ELSE locked_until END
+WHERE user_id = $1`, userID, failures, lock.Seconds()); err != nil {
+			return fmt.Errorf("count mfa failure: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit mfa failure: %w", err)
+		}
+		if auth.MFAEndsSession(failures) {
+			return ErrTooManyCodes
 		}
 		return ErrInvalidCode
 	})

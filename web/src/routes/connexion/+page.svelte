@@ -194,7 +194,8 @@
 			} catch (err) {
 				code = '';
 				// Too many wrong codes end the pending sign-in.
-				if (err instanceof ApiError && err.status === 401 && err.code === 'unauthorized') step = 'credentials';
+				if (err instanceof ApiError && err.status === 401 && (err.code === 'unauthorized' || err.code === 'too_many_codes'))
+					step = 'credentials';
 				throw err;
 			}
 		});

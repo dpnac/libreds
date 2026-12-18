@@ -478,7 +478,7 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) wrap(rt route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if rt.limited && !s.authRate.allow(clientIP(r.Context())) {
+		if rt.limited && !s.authRate.allow(rateKey(clientIP(r.Context()))) {
 			w.Header().Set("Retry-After", "60")
 			writeError(w, r, s.log, errRateLimited)
 			return

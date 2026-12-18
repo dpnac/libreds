@@ -299,6 +299,37 @@ func TestSSOAPI(t *testing.T) {
 	}
 	u2.expectErr(401, "unauthorized", "GET", "/account", nil)
 
+	// Wrong codes count against the user, whatever the session: a right
+	// password does not clear them, the 5th in a row ends the pending
+	// sign-in, 10 lock the second factor (audit item 6).
+	wrong := map[string]string{"code": "000000"}
+	signIn := func() {
+		t.Helper()
+		if b := u2.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": newPass}); b["stage"] != sso.StageMFA {
+			t.Fatalf("sign-in = %v", b)
+		}
+	}
+	for range 2 {
+		signIn()
+		for range auth.MFASessionTries - 1 {
+			u2.expectErr(401, "invalid_code", "POST", "/sign-in/mfa", wrong)
+		}
+		u2.expectErr(401, "too_many_codes", "POST", "/sign-in/mfa", wrong)
+		u2.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
+	}
+	signIn()
+	u2.expectErr(401, "too_many_codes", "POST", "/sign-in/mfa", map[string]string{"code": codes[2]})
+	if _, err := env.pool.Exec(context.Background(), `UPDATE user_mfa SET locked_until = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	signIn()
+	u2.must(200, "POST", "/sign-in/mfa", map[string]string{"code": codes[2]})
+	var failures int
+	if err := env.pool.QueryRow(context.Background(), `SELECT failures FROM user_mfa`).Scan(&failures); err != nil || failures != 0 {
+		t.Fatalf("failures = %d, %v", failures, err)
+	}
+	u2.must(204, "POST", "/sign-in/sign-out", nil)
+
 	// Administrators: sessions and second factor of a user.
 	us := admin.must(200, "GET", "/users/"+uid+"/sso", nil)
 	if us["mfa"].(map[string]any)["totp"] != true || len(us["sessions"].([]any)) != 1 {
@@ -391,6 +422,23 @@ func testLinkedAdminMFA(t *testing.T, env *testEnv, admin, u *client, uid, login
 	u.expectErr(401, "invalid_code", "POST", "/sign-in/mfa", map[string]string{"code": codes[0]})
 	c.expectErr(401, "invalid_code", "POST", "/auth/mfa", map[string]string{"code": codes[0]})
 	u.must(204, "POST", "/sign-in/sign-out", nil)
+
+	// Wrong codes in the single sign-on count against the console account.
+	if _, err := env.pool.Exec(ctx, `UPDATE accounts SET mfa_failures = 0 WHERE username = 'lecture1'`); err != nil {
+		t.Fatal(err)
+	}
+	u.must(200, "POST", "/sign-in", map[string]string{"username": login, "password": password})
+	for range auth.MFASessionTries - 1 {
+		u.expectErr(401, "invalid_code", "POST", "/sign-in/mfa", map[string]string{"code": "000000"})
+	}
+	u.expectErr(401, "too_many_codes", "POST", "/sign-in/mfa", map[string]string{"code": "000000"})
+	var failures int
+	if err := env.pool.QueryRow(ctx, `SELECT mfa_failures FROM accounts WHERE username = 'lecture1'`).Scan(&failures); err != nil || failures != auth.MFASessionTries {
+		t.Fatalf("console account failures = %d, %v", failures, err)
+	}
+	if _, err := env.pool.Exec(ctx, `UPDATE accounts SET mfa_failures = 0 WHERE username = 'lecture1'`); err != nil {
+		t.Fatal(err)
+	}
 
 	// A disabled console account no longer stands for the user's factor.
 	link(uid, true)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,7 +39,8 @@ ORDER BY a.created_at LIMIT 1`, directoryGUID).Scan(&recoveryCodes)
 // VerifyLinkedCode checks a TOTP code (shared replay protection with the
 // console) or a recovery code (used once) of the console account mirrored
 // by a directory account. It returns "totp" or "recovery_code", or
-// ErrInvalidCode.
+// ErrInvalidCode. Wrong codes count against the console account (see
+// MFALockout); ErrTooManyCodes means the pending sign-in must end.
 func (s *Service) VerifyLinkedCode(ctx context.Context, directoryGUID, code string) (string, error) {
 	if directoryGUID == "" {
 		return "", ErrInvalidCode
@@ -46,45 +48,64 @@ func (s *Service) VerifyLinkedCode(ctx context.Context, directoryGUID, code stri
 	method := ""
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var (
-			id       string
-			sealed   []byte
-			lastStep int64
+			id          string
+			sealed      []byte
+			lastStep    int64
+			failures    int
+			lockedUntil *time.Time
 		)
 		err := tx.QueryRow(ctx, `
-SELECT id, totp_secret, totp_last_step FROM accounts
+SELECT id, totp_secret, totp_last_step, mfa_failures, locked_until FROM accounts
 WHERE directory_guid = $1 AND totp_enabled AND NOT disabled
-ORDER BY created_at LIMIT 1 FOR UPDATE`, directoryGUID).Scan(&id, &sealed, &lastStep)
+ORDER BY created_at LIMIT 1 FOR UPDATE`, directoryGUID).Scan(&id, &sealed, &lastStep, &failures, &lockedUntil)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrInvalidCode
 		}
 		if err != nil {
 			return fmt.Errorf("load linked account: %w", err)
 		}
+		if lockedUntil != nil && lockedUntil.After(s.now()) {
+			return ErrTooManyCodes
+		}
+		ok := false
 		if totpCodeRe.MatchString(code) {
 			secret, err := s.box.Open(sealed, []byte(id))
 			if err != nil {
 				return fmt.Errorf("open totp secret: %w", err)
 			}
-			step, ok := VerifyTOTP(secret, code, s.now(), lastStep)
-			if !ok {
-				return ErrInvalidCode
+			var step int64
+			if step, ok = VerifyTOTP(secret, code, s.now(), lastStep); ok {
+				if _, err := tx.Exec(ctx, `UPDATE accounts SET totp_last_step = $2 WHERE id = $1`, id, step); err != nil {
+					return fmt.Errorf("store totp step: %w", err)
+				}
+				method = "totp"
 			}
-			if _, err := tx.Exec(ctx, `UPDATE accounts SET totp_last_step = $2 WHERE id = $1`, id, step); err != nil {
-				return fmt.Errorf("store totp step: %w", err)
-			}
-			method = "totp"
-			return nil
-		}
-		tag, err := tx.Exec(ctx, `
+		} else {
+			tag, err := tx.Exec(ctx, `
 UPDATE recovery_codes SET used_at = now()
 WHERE account_id = $1 AND code_hash = $2 AND used_at IS NULL`, id, HashRecoveryCode(code))
-		if err != nil {
-			return fmt.Errorf("use recovery code: %w", err)
+			if err != nil {
+				return fmt.Errorf("use recovery code: %w", err)
+			}
+			if ok = tag.RowsAffected() == 1; ok {
+				method = "recovery_code"
+			}
 		}
-		if tag.RowsAffected() != 1 {
+		if !ok {
+			if err := s.countMFAFailure(ctx, tx, id, failures+1); err != nil {
+				return err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return fmt.Errorf("commit mfa failure: %w", err)
+			}
+			if MFAEndsSession(failures + 1) {
+				return ErrTooManyCodes
+			}
 			return ErrInvalidCode
 		}
-		method = "recovery_code"
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET mfa_failures = 0 WHERE id = $1`, id); err != nil {
+			return fmt.Errorf("reset failures: %w", err)
+		}
 		return nil
 	})
 	if err != nil {

@@ -1,9 +1,30 @@
 package api
 
 import (
+	"net/netip"
 	"sync"
 	"time"
 )
+
+// rateKey is the part of a client address that rate limits count: the
+// address itself for IPv4, its /64 network for IPv6 (one subscriber
+// usually gets a whole /64, so counting single addresses would give an
+// attacker billions of fresh ones).
+func rateKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	a = a.Unmap()
+	if a.Is4() {
+		return a.String()
+	}
+	p, err := a.WithZone("").Prefix(64)
+	if err != nil {
+		return ip
+	}
+	return p.String()
+}
 
 // limiter is a per-key token bucket used to slow down credential guessing
 // on unauthenticated endpoints. Account lockout is the second line.

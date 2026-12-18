@@ -47,6 +47,9 @@ var (
 	ErrWrongStage         = errors.New("operation not allowed at this sign-in stage")
 	ErrTOTPEnabled        = errors.New("a TOTP authenticator is already enrolled")
 	ErrTOTPNotStarted     = errors.New("TOTP enrollment was not started")
+	// ErrTooManyCodes: too many wrong codes, or the account is locked;
+	// the pending sign-in is over.
+	ErrTooManyCodes = errors.New("too many wrong verification codes")
 )
 
 // Session is an authenticated (or partially authenticated) console session.
@@ -352,7 +355,8 @@ WHERE id = $1 RETURNING expires_at`, sess.ID, h, string(stage), ttl.Seconds()).S
 var totpCodeRe = regexp.MustCompile(`^\s*\d{3}\s?\d{3}\s*$`)
 
 // VerifyMFA checks a TOTP or recovery code for a session at StageMFA.
-// Failures count towards the account lockout.
+// Wrong codes are counted per account apart from wrong passwords (see
+// MFALockout): a right password does not clear them.
 func (s *Service) VerifyMFA(ctx context.Context, sess Session, code string) (string, Session, error) {
 	if sess.Stage != StageMFA {
 		return "", Session{}, ErrWrongStage
@@ -363,16 +367,36 @@ func (s *Service) VerifyMFA(ctx context.Context, sess Session, code string) (str
 	)
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var (
-			username   string
-			sealed     []byte
-			lastStep   int64
-			mustChange bool
+			username    string
+			sealed      []byte
+			lastStep    int64
+			mustChange  bool
+			failures    int
+			lockedUntil *time.Time
 		)
 		err := tx.QueryRow(ctx, `
-SELECT username, totp_secret, totp_last_step, must_change_password
-FROM accounts WHERE id = $1 FOR UPDATE`, sess.AccountID).Scan(&username, &sealed, &lastStep, &mustChange)
+SELECT username, totp_secret, totp_last_step, must_change_password, mfa_failures, locked_until
+FROM accounts WHERE id = $1 FOR UPDATE`, sess.AccountID).Scan(&username, &sealed, &lastStep, &mustChange, &failures, &lockedUntil)
 		if err != nil {
 			return fmt.Errorf("load account: %w", err)
+		}
+		actx := withAccountActor(ctx, sess.AccountID, username)
+		if lockedUntil != nil && lockedUntil.After(s.now()) {
+			// Locked meanwhile (from another pending sign-in): this one
+			// ends too, even with a right code.
+			if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sess.ID); err != nil {
+				return fmt.Errorf("end locked session: %w", err)
+			}
+			if err := audit.Record(actx, tx, audit.Entry{
+				Action: "auth.login", TargetType: "account", TargetID: sess.AccountID, TargetName: username,
+				Outcome: audit.Failure, Details: map[string]string{"reason": "locked"},
+			}); err != nil {
+				return err
+			}
+			if err := tx.Commit(ctx); err != nil {
+				return fmt.Errorf("commit locked mfa: %w", err)
+			}
+			return ErrTooManyCodes
 		}
 		method := "totp"
 		ok := false
@@ -398,28 +422,34 @@ WHERE account_id = $1 AND code_hash = $2 AND used_at IS NULL`, sess.AccountID, H
 			ok = tag.RowsAffected() == 1
 		}
 		if !ok {
-			if err := s.countFailure(ctx, tx, sess.AccountID); err != nil {
+			if err := s.countMFAFailure(ctx, tx, sess.AccountID, failures+1); err != nil {
 				return err
 			}
-			// A lockout ends the pending sign-in.
-			if _, err := tx.Exec(ctx, `
-DELETE FROM sessions s USING accounts a
-WHERE s.id = $1 AND a.id = s.account_id AND a.locked_until > now()`, sess.ID); err != nil {
-				return fmt.Errorf("end locked session: %w", err)
+			details := map[string]string{"reason": "bad_" + method}
+			ended := MFAEndsSession(failures + 1)
+			if ended {
+				// Too many wrong codes: this pending sign-in ends (the
+				// lockout, if any, ends the other ones at their next code).
+				if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sess.ID); err != nil {
+					return fmt.Errorf("end pending session: %w", err)
+				}
+				details["session"] = "ended"
 			}
-			actx := withAccountActor(ctx, sess.AccountID, username)
 			if err := audit.Record(actx, tx, audit.Entry{
 				Action: "auth.login", TargetType: "account", TargetID: sess.AccountID, TargetName: username,
-				Outcome: audit.Failure, Details: map[string]string{"reason": "bad_" + method},
+				Outcome: audit.Failure, Details: details,
 			}); err != nil {
 				return err
 			}
 			if err := tx.Commit(ctx); err != nil {
 				return fmt.Errorf("commit mfa failure: %w", err)
 			}
+			if ended {
+				return ErrTooManyCodes
+			}
 			return ErrInvalidCode
 		}
-		if _, err := tx.Exec(ctx, `UPDATE accounts SET failed_logins = 0 WHERE id = $1`, sess.AccountID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET failed_logins = 0, mfa_failures = 0 WHERE id = $1`, sess.AccountID); err != nil {
 			return fmt.Errorf("reset failures: %w", err)
 		}
 		next := stageAfterMFA(mustChange)
@@ -436,6 +466,20 @@ WHERE s.id = $1 AND a.id = s.account_id AND a.locked_until > now()`, sess.ID); e
 		return "", Session{}, err
 	}
 	return token, out, nil
+}
+
+// countMFAFailure stores the failures-th wrong code in a row of an account
+// and locks it when MFALockout says so.
+func (s *Service) countMFAFailure(ctx context.Context, q db.Querier, id string, failures int) error {
+	lock := MFALockout(failures, s.cfg.MaxFailures, s.cfg.LockoutDuration)
+	_, err := q.Exec(ctx, `
+UPDATE accounts SET mfa_failures = $2,
+    locked_until = CASE WHEN $3::float8 > 0 THEN now() + make_interval(secs => $3::float8) ELSE locked_until END
+WHERE id = $1`, id, failures, lock.Seconds())
+	if err != nil {
+		return fmt.Errorf("count mfa failure: %w", err)
+	}
+	return nil
 }
 
 // TOTPEnrollment is returned when enrollment starts. The secret is shown

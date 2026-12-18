@@ -187,3 +187,26 @@ func TestStageAfterPassword(t *testing.T) {
 		}
 	}
 }
+
+func TestMFALockout(t *testing.T) {
+	base := 15 * time.Minute
+	for _, tc := range []struct {
+		failures int
+		want     time.Duration
+	}{
+		{0, 0}, {1, 0}, {9, 0}, {10, base}, {11, 0}, {19, 0}, {20, 2 * base}, {30, 4 * base},
+		{60, 32 * base}, {70, 64 * base}, {80, 24 * time.Hour}, {1000, 24 * time.Hour},
+	} {
+		if got := MFALockout(tc.failures, 10, base); got != tc.want {
+			t.Errorf("MFALockout(%d) = %v, want %v", tc.failures, got, tc.want)
+		}
+	}
+	if MFALockout(10, 0, base) != 0 {
+		t.Error("no lockout without a maximum")
+	}
+	for n, want := range map[int]bool{0: false, 4: false, 5: true, 6: false, 10: true} {
+		if MFAEndsSession(n) != want {
+			t.Errorf("MFAEndsSession(%d) != %v", n, want)
+		}
+	}
+}

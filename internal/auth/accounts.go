@@ -247,7 +247,7 @@ WHERE id::text = $1`, id, hash, mustChange)
 // signs it out everywhere; it must enroll again at next sign-in.
 func ResetMFA(ctx context.Context, q db.Querier, id string) error {
 	tag, err := q.Exec(ctx, `
-UPDATE accounts SET totp_secret = NULL, totp_enabled = false, totp_last_step = 0, updated_at = now()
+UPDATE accounts SET totp_secret = NULL, totp_enabled = false, totp_last_step = 0, mfa_failures = 0, updated_at = now()
 WHERE id::text = $1`, id)
 	if err != nil {
 		return fmt.Errorf("reset mfa: %w", err)
