@@ -12,6 +12,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/samba"
+	"github.com/dpnac/libreds/internal/smartcard"
 )
 
 // useTestDirectory points the directory service at the Samba test DC
@@ -47,6 +48,11 @@ func (e *testEnv) useTestDirectory() {
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
 	e.server.dir.SetRevoker(e.server.apppass)
 	e.server.dir.AddCertificateRevoker(e.server.ssh)
+	if e.server.smartcard != nil {
+		e.server.dir.AddCertificateRevoker(e.server.smartcard)
+		dir := e.server.dir
+		e.server.smartcard.Dir = func(context.Context) (smartcard.Directory, error) { return dir, nil }
+	}
 	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
 	box := e.server.devices.Box
 	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },

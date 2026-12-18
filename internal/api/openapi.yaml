@@ -60,6 +60,10 @@ tags:
       rules by group with a privilege level and the commands allowed,
       sign-ins, commands and accounting. Administrators sign in with their
       directory password (PAP or ASCII login).
+  - name: smartcards
+    description: >
+      Smart card logon (PIV): integrated authority, KDC certificates of the controllers (PKINIT), CRL,
+      enrollment with libreds-cli, suspension and revocation.
   - name: ssh
     description: >
       Built-in SSH certificate authority: short user certificates (Mon espace
@@ -3182,6 +3186,282 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /smartcards/settings:
+    get:
+      tags: [smartcards]
+      operationId: getSmartcardSettings
+      summary: Settings of smart card logon and the authority's certificate
+      x-permission: smartcards.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [smartcards]
+      operationId: updateSmartcardSettings
+      summary: Enable smart card logon, change the certificate lifetime or self enrollment
+      description: >
+        The authority (RSA 3072, key sealed by the master key) is created the first time smart cards are
+        enabled; it is then published in the directory (trusted roots, NTAuth, AIA, CDP) and sent to the
+        controllers (PKINIT) and the computers.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                validity_days: { type: integer, minimum: 30, maximum: 1095 }
+                self_enroll: { type: boolean }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardSettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /smartcards/controllers:
+    get:
+      tags: [smartcards]
+      operationId: listSmartcardControllers
+      summary: KDC certificates of the controllers and the state of PKINIT they report
+      x-permission: smartcards.read
+      responses:
+        "200":
+          description: Controllers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  controllers: { type: array, items: { $ref: "#/components/schemas/SmartcardKDC" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /smartcards:
+    get:
+      tags: [smartcards]
+      operationId: listSmartcards
+      summary: Every smart card (enrolling ones while their code lives)
+      x-permission: smartcards.read
+      responses:
+        "200":
+          description: Cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards: { type: array, items: { $ref: "#/components/schemas/Smartcard" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /smartcards/{id}/suspend:
+    post:
+      tags: [smartcards]
+      operationId: suspendSmartcard
+      summary: Suspend a card (on hold in the CRL; can be resumed)
+      description: A card of a privileged account (linked administrator, administration groups) needs admins.write.
+      x-permission: smartcards.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Smartcard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /smartcards/{id}/resume:
+    post:
+      tags: [smartcards]
+      operationId: resumeSmartcard
+      summary: Resume a suspended card
+      description: A card of a privileged account (linked administrator, administration groups) needs admins.write.
+      x-permission: smartcards.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Smartcard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /smartcards/{id}/revoke:
+    post:
+      tags: [smartcards]
+      operationId: revokeSmartcard
+      summary: Revoke a card for good
+      description: A card of a privileged account (linked administrator, administration groups) needs admins.write.
+      x-permission: smartcards.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, enum: [key_compromise, departure, superseded, cessation] }
+      responses:
+        "200":
+          description: Card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Smartcard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /users/{id}/smartcards:
+    get:
+      tags: [smartcards]
+      operationId: listUserSmartcards
+      summary: Smart cards of a user
+      x-permission: smartcards.read
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string,  } }
+      responses:
+        "200":
+          description: Cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cards: { type: array, items: { $ref: "#/components/schemas/Smartcard" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /users/{id}/smartcards/enrollments:
+    post:
+      tags: [smartcards]
+      operationId: createSmartcardEnrollment
+      summary: One-time code to enroll a card for the user (or renew one) with libreds-cli
+      description: >
+        The code (XXXX-XXXX-XXXX, 15 minutes) is shown once and stored hashed; libreds-cli smartcard enroll
+        uses it on an enrollment station. A privileged account needs admins.write.
+      x-permission: smartcards.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string,  } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                renew_card: { type: string, format: uuid, description: Card to renew (same card, new key) }
+      responses:
+        "201":
+          description: Code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardEnrollment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /smartcards/enroll/begin:
+    post:
+      tags: [smartcards]
+      operationId: beginSmartcardEnrollment
+      summary: Start an enrollment with its code (libreds-cli; public, rate limited)
+      description: >
+        Returns the session secret for /smartcards/enroll/issue and the PIV secrets to set on the card:
+        a random PUK (new card) and management key, sealed by LibreDS and never shown to the user.
+        A refusal (card already enrolled) does not use the code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, serial]
+              properties:
+                code: { type: string }
+                serial: { type: string }
+                model: { type: string }
+                version: { type: string }
+      responses:
+        "200":
+          description: Enrollment session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardBegun" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /smartcards/enroll/issue:
+    post:
+      tags: [smartcards]
+      operationId: issueSmartcardCertificate
+      summary: Sign the request the card made for its key (libreds-cli; public, rate limited)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secret, csr]
+              properties:
+                secret: { type: string, description: Secret returned by /smartcards/enroll/begin }
+                csr: { type: string, description: PKCS#10 request (PEM) signed by the card, RSA 2048 to 4096 }
+      responses:
+        "200":
+          description: Certificate for the PIV authentication slot (9A)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  certificate: { type: string }
+                  ca: { type: string }
+                  card: { $ref: "#/components/schemas/Smartcard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /radius/settings:
     get:
       tags: [radius]
@@ -4320,6 +4600,75 @@ paths:
               schema: { type: string, format: binary }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /account/smartcards:
+    get:
+      tags: [account]
+      operationId: getAccountSmartcards
+      summary: The user's smart cards
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Cards
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  self_enroll: { type: boolean }
+                  mfa: { type: boolean, description: The user has a second factor (needed to enroll) }
+                  cards: { type: array, items: { $ref: "#/components/schemas/Smartcard" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/smartcards/enrollments:
+    post:
+      tags: [account]
+      operationId: createAccountSmartcardEnrollment
+      summary: One-time code to enroll a card with libreds-cli on the user's computer
+      description: Needs a fresh code of the user's second factor; a user without one is refused (mfa_required).
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_code]
+              properties:
+                current_code: { type: string }
+                renew_card: { type: string, format: uuid }
+      responses:
+        "201":
+          description: Code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardEnrollment" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /account/smartcards/{id}/revoke:
+    post:
+      tags: [account]
+      operationId: revokeAccountSmartcard
+      summary: Declare one of the user's cards lost or stolen (revoked for good)
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Smartcard" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /account/ssh/certificate:
     post:
       tags: [account]
@@ -4809,6 +5158,65 @@ components:
         used: { type: integer }
         created_at: { type: string, format: date-time }
         created_by: { type: string }
+    SmartcardSettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        validity_days: { type: integer, minimum: 30, maximum: 1095 }
+        self_enroll: { type: boolean }
+        ca: { type: string, description: Authority certificate (PEM), once created }
+        ca_sha256: { type: string }
+        ca_not_after: { type: string, format: date-time }
+        crl_number: { type: integer }
+        crl_updated_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    Smartcard:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string }
+        login: { type: string }
+        upn: { type: string }
+        status: { type: string, enum: [pending, active, suspended, revoked] }
+        card_serial: { type: string }
+        card_model: { type: string }
+        card_version: { type: string }
+        cert_serial: { type: string }
+        not_before: { type: string, format: date-time }
+        not_after: { type: string, format: date-time }
+        reason: { type: string }
+        enrolled_by: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SmartcardEnrollment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, description: Shown once (XXXX-XXXX-XXXX) }
+        login: { type: string }
+        renewal: { type: boolean }
+        expires_at: { type: string, format: date-time }
+    SmartcardBegun:
+      type: object
+      properties:
+        secret: { type: string }
+        login: { type: string }
+        upn: { type: string }
+        display_name: { type: string }
+        renewal: { type: boolean }
+        puk: { type: string, description: New card only }
+        management_key: { type: string, description: Hexadecimal, 24 bytes }
+    SmartcardKDC:
+      type: object
+      properties:
+        controller_id: { type: string, format: uuid }
+        hostname: { type: string }
+        not_after: { type: string, format: date-time }
+        revision: { type: string }
+        error: { type: string }
+        reported_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     SSHSettings:
       type: object
       properties:

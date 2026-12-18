@@ -322,7 +322,9 @@ export const scopeLabels: Record<string, string> = {
 	'devices.write': 'Gérer les ordinateurs',
 	'devices.secrets': 'Afficher et renouveler les mots de passe administrateur local',
 	'policies.write': 'Gérer les règles d’accès et sudo',
-	'sso.read': 'Lire les applications SSO'
+	'sso.read': 'Lire les applications SSO',
+	'smartcards.read': 'Lire les cartes à puce',
+	'smartcards.write': 'Gérer les cartes à puce (codes d’enrôlement, suspension, révocation)'
 };
 
 export const clientKinds: { key: 'web' | 'spa' | 'service'; label: string; help: string }[] = [

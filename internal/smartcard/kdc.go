@@ -87,3 +87,32 @@ func KDCNeedsCertificate(certPEM string, ca *x509.Certificate, pub any, fqdn str
 	b, err2 := x509.MarshalPKIXPublicKey(pub)
 	return err1 != nil || err2 != nil || string(a) != string(b)
 }
+
+// KDCStatus is the PKINIT state of a controller.
+type KDCStatus struct {
+	ControllerID string     `json:"controller_id"`
+	Hostname     string     `json:"hostname"`
+	NotAfter     time.Time  `json:"not_after"`
+	Revision     string     `json:"revision"`
+	Error        string     `json:"error,omitempty"`
+	ReportedAt   *time.Time `json:"reported_at,omitempty"`
+	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// Controllers lists the controllers' KDC certificates and what their
+// companions last reported.
+func (s *Service) Controllers(ctx context.Context) ([]KDCStatus, error) {
+	rows, err := s.pool.Query(ctx, `SELECT controller_id, hostname, not_after, revision, error, reported_at, updated_at FROM smartcard_kdc ORDER BY hostname`)
+	if err != nil {
+		return nil, fmt.Errorf("list KDC certificates: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (KDCStatus, error) {
+		var k KDCStatus
+		err := r.Scan(&k.ControllerID, &k.Hostname, &k.NotAfter, &k.Revision, &k.Error, &k.ReportedAt, &k.UpdatedAt)
+		return k, err //nolint:wrapcheck // wrapped below.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list KDC certificates: %w", err)
+	}
+	return out, nil
+}

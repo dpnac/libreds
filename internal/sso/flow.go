@@ -235,6 +235,36 @@ func (s *Service) EnrollBegin(ctx context.Context, sess UserSession, current str
 // without a right code of the current one.
 var ErrCurrentCode = errors.New("sso: a code of the current second factor is required")
 
+// ErrNoFactor means a sensitive action needs a second factor and the user
+// has none.
+var ErrNoFactor = errors.New("sso: a second factor is required for this action")
+
+// ProveCode checks a fresh code of the user's second factor (their own,
+// or the console's for a linked administrator) before a sensitive action
+// (a smart card for the account). A user without one is refused; too many
+// wrong codes end the session.
+func (s *Service) ProveCode(ctx context.Context, sess UserSession, code string) error {
+	st, err := s.MFA(ctx, sess.UserID)
+	if err != nil {
+		return err
+	}
+	if !st.TOTP {
+		return ErrNoFactor
+	}
+	if strings.TrimSpace(code) == "" {
+		return ErrCurrentCode
+	}
+	_, err = s.VerifyCode(ctx, sess.UserID, code)
+	switch {
+	case errors.Is(err, ErrTooManyCodes):
+		_ = s.EndSession(ctx, sess)
+		return err
+	case errors.Is(err, ErrInvalidCode):
+		return ErrCurrentCode
+	}
+	return err
+}
+
 // proveFactor checks a current code when the user has a second factor of
 // the single sign-on's own. Too many wrong codes end the session: whoever
 // holds it cannot keep guessing.

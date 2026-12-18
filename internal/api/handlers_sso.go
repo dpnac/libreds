@@ -39,6 +39,8 @@ func ssoError(err error) error {
 		return errTooManyCodes
 	case errors.Is(err, sso.ErrCurrentCode):
 		return errInvalidCurrentCode
+	case errors.Is(err, sso.ErrNoFactor):
+		return errorf(http.StatusForbidden, "mfa_required", "set up an authenticator app first")
 	case errors.Is(err, sso.ErrLogoutConfirm):
 		return errorf(http.StatusConflict, "logout_confirmation_required", "confirm the logout")
 	case errors.Is(err, sso.ErrReauth):

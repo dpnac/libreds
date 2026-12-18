@@ -28,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
@@ -90,13 +91,23 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	dir.AddCertificateRevoker(sshSvc)
 	radiusSvc := radius.New(pool, box)
 	radiusSvc.Dir = func(context.Context) (radius.Directory, error) { return dir, nil }
+	scSvc := smartcard.New(pool, box)
+	scSvc.Dir = func(context.Context) (smartcard.Directory, error) { return dir, nil }
+	scSvc.Domain = func(ctx context.Context) (string, error) {
+		o, err := org.Get(ctx, pool)
+		return o.ADDomain, err
+	}
+	scSvc.Organization = func(context.Context) (string, error) { return "Entreprise", nil }
+	devSvc.SmartCard = scSvc
+	dir.AddCertificateRevoker(scSvc)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
-		Devices: devSvc,
-		SSH:     sshSvc,
-		RADIUS:  radiusSvc,
+		Devices:   devSvc,
+		SSH:       sshSvc,
+		RADIUS:    radiusSvc,
+		SmartCard: scSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

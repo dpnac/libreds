@@ -52,6 +52,10 @@ const (
 	// Single sign-on: applications, service accounts and SSO settings.
 	SSORead  Permission = "sso.read"
 	SSOWrite Permission = "sso.write"
+	// Smart cards: list the cards, give codes to enroll one, suspend,
+	// resume and revoke them (the authority's settings: SettingsWrite).
+	SmartcardsRead  Permission = "smartcards.read"
+	SmartcardsWrite Permission = "smartcards.write"
 	// SettingsWrite covers instance settings and the domain controllers.
 	SettingsWrite Permission = "settings.write"
 )
@@ -63,6 +67,7 @@ func Known() []Permission {
 		SystemRead, AuditRead, TasksRead, TasksWrite, AdminsRead, RolesRead,
 		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
 		DevicesRead, DevicesWrite, DevicesSecrets, PoliciesWrite, SSORead,
+		SmartcardsRead, SmartcardsWrite,
 	}
 }
 
@@ -87,8 +92,8 @@ func Builtin() []Role {
 	return []Role{
 		{ID: GlobalAdmin, Name: "Administrateur global", Description: "Tous les droits sur l’instance.", Builtin: true,
 			Permissions: []Permission{All}},
-		{ID: "helpdesk", Name: "Helpdesk", Description: "Consultation des utilisateurs, réinitialisation des mots de passe et de la MFA.", Builtin: true,
-			Permissions: []Permission{UsersRead, UsersPassword, UsersMFA, AuditRead}},
+		{ID: "helpdesk", Name: "Helpdesk", Description: "Consultation des utilisateurs, réinitialisation des mots de passe et de la MFA, cartes à puce.", Builtin: true,
+			Permissions: []Permission{UsersRead, UsersPassword, UsersMFA, SmartcardsRead, SmartcardsWrite, AuditRead}},
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
 			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
 		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
@@ -96,7 +101,7 @@ func Builtin() []Role {
 		{ID: "app_admin", Name: "Administrateur des applications", Description: "Applications SSO, comptes de service et réglages de l’authentification unique.", Builtin: true,
 			Permissions: []Permission{SSORead, SSOWrite, UsersRead, AuditRead}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,
-			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead, DevicesRead, SSORead}},
+			Permissions: []Permission{UsersRead, DNSRead, AuditRead, SystemRead, TasksRead, AdminsRead, RolesRead, DevicesRead, SSORead, SmartcardsRead}},
 	}
 }
 
