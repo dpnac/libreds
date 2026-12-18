@@ -99,6 +99,26 @@ func (ExecRunner) Run(ctx context.Context, env []string, name string, args ...st
 	return out.String(), nil
 }
 
+// InputRunner is a Runner that can also feed a command's standard input,
+// for secrets that must not appear on a command line (/proc/<pid>/cmdline).
+type InputRunner interface {
+	RunInput(ctx context.Context, env []string, stdin, name string, args ...string) (string, error)
+}
+
+// RunInput implements InputRunner.
+func (ExecRunner) RunInput(ctx context.Context, env []string, stdin, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // running commands is the runner's purpose.
+	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	cmd.Stdin = strings.NewReader(stdin)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		return out.String(), fmt.Errorf("%s: %w", name, err)
+	}
+	return out.String(), nil
+}
+
 // log collects the redacted transcript of a job.
 type log struct {
 	buf     strings.Builder
@@ -111,8 +131,20 @@ func (l *log) redact(s string) string {
 			s = strings.ReplaceAll(s, sec, "********")
 		}
 	}
+	// samba-tool prints the password it generated when none was given.
+	if strings.Contains(s, generatedPasswordLabel) {
+		lines := strings.Split(s, "\n")
+		for i, line := range lines {
+			if j := strings.Index(line, generatedPasswordLabel); j >= 0 {
+				lines[i] = line[:j+len(generatedPasswordLabel)] + " ********"
+			}
+		}
+		s = strings.Join(lines, "\n")
+	}
 	return s
 }
+
+const generatedPasswordLabel = "Admin password:"
 
 func (l *log) printf(format string, args ...any) {
 	fmt.Fprintf(&l.buf, "%s ", time.Now().UTC().Format("15:04:05"))
@@ -126,6 +158,25 @@ func (l *log) String() string { return l.buf.String() }
 func (a *Agent) run(ctx context.Context, l *log, env []string, name string, args ...string) (string, error) {
 	l.printf("$ %s %s", name, strings.Join(args, " "))
 	out, err := a.runner.Run(ctx, env, name, args...)
+	if out = strings.TrimSpace(out); out != "" {
+		l.buf.WriteString(l.redact(out))
+		l.buf.WriteByte('\n')
+	}
+	if err != nil {
+		return out, errors.New(l.redact(err.Error()))
+	}
+	return out, nil
+}
+
+// runInput is run with data on the command's standard input, which is
+// never logged.
+func (a *Agent) runInput(ctx context.Context, l *log, stdin, name string, args ...string) (string, error) {
+	r, ok := a.runner.(InputRunner)
+	if !ok {
+		return "", fmt.Errorf("%s : entrée standard non prise en charge", name)
+	}
+	l.printf("$ %s %s < (secret)", name, strings.Join(args, " "))
+	out, err := r.RunInput(ctx, nil, stdin, name, args...)
 	if out = strings.TrimSpace(out); out != "" {
 		l.buf.WriteString(l.redact(out))
 		l.buf.WriteByte('\n')

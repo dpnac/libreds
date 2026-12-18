@@ -36,6 +36,7 @@ type fakeRunner struct {
 	out   map[string]string // command prefix → output
 	realm string
 	caPEM []byte
+	stdin []string
 }
 
 func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...string) (string, error) {
@@ -68,7 +69,7 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 		must(f.t, os.WriteFile(filepath.Join(priv, "krb5.conf"), []byte("[libdefaults]\n\tdefault_realm = "+f.realm+"\n"), 0o644))
 		must(f.t, os.WriteFile(f.paths.SambaConf, []byte("[global]\n\trealm = "+f.realm+"\n"), 0o644))
 		must(f.t, os.WriteFile(filepath.Join(priv, "tls", "ca.pem"), f.caPEM, 0o644))
-		return "WARNING: Using passwords on command line is insecure.\nprovisioned", nil
+		return "Admin password: Gen3rated-Pass\nprovisioned", nil
 	case line == "systemctl is-active samba-ad-dc":
 		return "active\n", nil
 	case line == "samba --version":
@@ -89,6 +90,13 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 		return ">f+++++++++ entreprise.lan/Policies/gpt.ini\n", nil
 	}
 	return "", nil
+}
+
+func (f *fakeRunner) RunInput(ctx context.Context, env []string, stdin, name string, args ...string) (string, error) {
+	f.mu.Lock()
+	f.stdin = append(f.stdin, stdin)
+	f.mu.Unlock()
+	return f.Run(ctx, env, name, args...)
 }
 
 func (f *fakeRunner) has(prefix string) bool {
@@ -163,8 +171,17 @@ func TestProvision(t *testing.T) {
 	if !res.OK || !strings.Contains(res.CACert, "BEGIN CERTIFICATE") {
 		t.Fatalf("result = %+v", res)
 	}
-	if strings.Contains(res.Output, "S3cret-Admin-Pass") || !strings.Contains(res.Output, "--adminpass=********") {
+	if strings.Contains(res.Output, "S3cret-Admin-Pass") || strings.Contains(res.Output, "--adminpass") ||
+		strings.Contains(res.Output, "Gen3rated") || !strings.Contains(res.Output, "Admin password: ********") {
 		t.Fatalf("password not redacted:\n%s", res.Output)
+	}
+	if !f.has("python3 -c import sys") || len(f.stdin) != 1 || f.stdin[0] != "S3cret-Admin-Pass" {
+		t.Fatalf("Administrator password not set through stdin: %v", f.stdin)
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "S3cret-Admin-Pass") {
+			t.Fatalf("password on a command line: %s", c)
+		}
 	}
 	for _, want := range []string{
 		"systemctl disable --now smbd nmbd winbind",

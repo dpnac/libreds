@@ -520,3 +520,43 @@ func TestValidRADIUSSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestRadiusChangeRefusesLinks(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	must(t, os.WriteFile(victim, []byte("keep"), 0o600))
+	c := &radiusChange{gid: -1}
+
+	// A link where a file goes is refused, never written through.
+	link := filepath.Join(dir, "libreds.conf")
+	must(t, os.Symlink(victim, link))
+	if err := c.write(link, []byte("new"), 0o640); err == nil || !strings.Contains(err.Error(), "lien symbolique") {
+		t.Fatalf("write through a link: err = %v", err)
+	}
+	// A link where an unchanged file sits is not chmod'ed through.
+	if err := c.own(link, 0o644); err == nil {
+		t.Fatal("own followed a link")
+	}
+	st, err := os.Stat(victim)
+	must(t, err)
+	if data, _ := os.ReadFile(victim); string(data) != "keep" || st.Mode().Perm() != 0o600 {
+		t.Fatalf("victim changed: %q %v", data, st.Mode().Perm())
+	}
+
+	// A regular file is replaced with the given mode.
+	file := filepath.Join(dir, "site")
+	must(t, os.WriteFile(file, []byte("old"), 0o600))
+	must(t, c.write(file, []byte("new"), 0o640))
+	st, err = os.Lstat(file)
+	must(t, err)
+	if data, _ := os.ReadFile(file); string(data) != "new" || st.Mode().Perm() != 0o640 {
+		t.Fatalf("file = %q %v", data, st.Mode().Perm())
+	}
+	c.rollback()
+	if data, _ := os.ReadFile(file); string(data) != "old" {
+		t.Fatalf("rollback = %q", data)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".*")); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+}

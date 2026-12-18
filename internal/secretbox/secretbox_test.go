@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,33 @@ func TestLoadOrCreateKey(t *testing.T) {
 	}
 	if !bytes.Equal(k1, k2) {
 		t.Error("key changed on second load")
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateKey(path); err == nil || !strings.Contains(err.Error(), "chmod 600") {
+		t.Errorf("group-readable key: err = %v", err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(path), "link.key")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateKey(link); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Errorf("symlinked key: err = %v", err)
+	}
+	if os.Geteuid() == 0 {
+		if err := os.Chown(path, 65534, -1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadOrCreateKey(path); err == nil || !strings.Contains(err.Error(), "chown") {
+			t.Errorf("key of another user: err = %v", err)
+		}
+		if err := os.Chown(path, 0, -1); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(path, []byte("short"), 0o600); err != nil {
 		t.Fatal(err)

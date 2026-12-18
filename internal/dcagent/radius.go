@@ -485,18 +485,16 @@ func (a *Agent) radiusDirs(gid int) error {
 	certsMode := os.FileMode(0o755)
 	if gid >= 0 {
 		certsMode = 0o750
-		if err := os.Chown(certs, 0, gid); err != nil {
-			return fmt.Errorf("RADIUS : %w", err)
-		}
 	}
-	if err := os.Chmod(certs, certsMode); err != nil {
+	if err := ownNoFollow(certs, certsMode, gid); err != nil {
 		return fmt.Errorf("RADIUS : %w", err)
 	}
-	if err := os.Chmod(sockDir, 0o755); err != nil { //nolint:gosec // the helper (freerad) must reach the socket.
+	// The helper (freerad) must reach the socket.
+	if err := ownNoFollow(sockDir, 0o755, -1); err != nil {
 		return fmt.Errorf("RADIUS : %w", err)
 	}
 	if gid >= 0 {
-		if err := os.Chown(a.Paths.RADIUSSocket, 0, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Lchown(a.Paths.RADIUSSocket, 0, gid); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("RADIUS : %w", err)
 		}
 	}
@@ -525,21 +523,21 @@ type radiusChange struct {
 }
 
 func (c *radiusChange) write(path string, data []byte, mode os.FileMode) error {
-	old, err := os.ReadFile(path) //nolint:gosec // paths from Paths.
+	old, err := readNoFollow(path)
 	if err == nil && bytes.Equal(old, data) {
 		return c.own(path, mode)
 	}
-	existed := err == nil
-	if err := writeFile(path, data, mode); err != nil {
-		return err
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("RADIUS : %w", err)
 	}
-	if err := c.own(path, mode); err != nil {
-		return err
+	existed := err == nil
+	if err := writeNoFollow(path, data, mode, c.gid); err != nil {
+		return fmt.Errorf("RADIUS : %w", err)
 	}
 	c.changed = true
 	c.undo = append(c.undo, func() {
 		if existed {
-			_ = os.WriteFile(path, old, mode) //nolint:gosec // restoring the previous content.
+			_ = writeNoFollow(path, old, mode, c.gid)
 		} else {
 			_ = os.Remove(path)
 		}
@@ -549,12 +547,7 @@ func (c *radiusChange) write(path string, data []byte, mode os.FileMode) error {
 
 // own gives path to root:freerad with mode (FreeRADIUS reads it as freerad).
 func (c *radiusChange) own(path string, mode os.FileMode) error {
-	if c.gid >= 0 {
-		if err := os.Chown(path, 0, c.gid); err != nil {
-			return fmt.Errorf("RADIUS : %w", err)
-		}
-	}
-	if err := os.Chmod(path, mode); err != nil {
+	if err := ownNoFollow(path, mode, c.gid); err != nil {
 		return fmt.Errorf("RADIUS : %w", err)
 	}
 	return nil
@@ -581,7 +574,7 @@ func (c *radiusChange) unlink(path string) (string, error) {
 	}
 	if err != nil {
 		// A file rather than a link: an administrator's; set aside.
-		data, rerr := os.ReadFile(path) //nolint:gosec // paths from Paths.
+		data, rerr := readNoFollow(path)
 		if rerr != nil {
 			return "", fmt.Errorf("RADIUS : %w", rerr)
 		}
@@ -589,7 +582,7 @@ func (c *radiusChange) unlink(path string) (string, error) {
 			return "", fmt.Errorf("RADIUS : %w", err)
 		}
 		c.changed = true
-		c.undo = append(c.undo, func() { _ = os.WriteFile(path, data, 0o640) }) //nolint:gosec // restoring.
+		c.undo = append(c.undo, func() { _ = writeNoFollow(path, data, 0o640, -1) })
 		return "", nil
 	}
 	if err := os.Remove(path); err != nil {

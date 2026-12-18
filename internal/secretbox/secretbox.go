@@ -47,9 +47,10 @@ func New(key []byte) (*Box, error) {
 }
 
 // LoadOrCreateKey reads the master key at path, creating it with fresh
-// random bytes when it does not exist yet.
+// random bytes when it does not exist yet. An existing key must be a
+// regular file owned by this process' user and readable by it alone.
 func LoadOrCreateKey(path string) ([]byte, error) {
-	key, err := os.ReadFile(path)
+	key, err := readKey(path)
 	if err == nil {
 		if len(key) != keySize {
 			return nil, fmt.Errorf("master key %s has %d bytes, want %d", path, len(key), keySize)
@@ -82,6 +83,24 @@ func LoadOrCreateKey(path string) ([]byte, error) {
 		return nil, fmt.Errorf("close master key: %w", err)
 	}
 	return key, nil
+}
+
+// readKey reads the key after checking the file itself, not a link.
+func readKey(path string) ([]byte, error) {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // fs.ErrNotExist is tested by the caller.
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("master key %s is not a regular file (%s): replace it with the file itself", path, st.Mode().Type())
+	}
+	if perm := st.Mode().Perm(); perm&0o077 != 0 {
+		return nil, fmt.Errorf("master key %s is readable or writable by others (mode %04o): run \"chmod 600 %s\" and check who could read it", path, perm, path)
+	}
+	if err := checkOwner(path, st); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(path) //nolint:wrapcheck // wrapped by the caller.
 }
 
 // Seal encrypts plaintext. additional binds the ciphertext to a context
