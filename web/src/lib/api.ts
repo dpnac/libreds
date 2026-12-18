@@ -674,6 +674,10 @@ export interface RadiusController {
 /** RADIUS settings and what the RADIUS page shows on top. */
 export interface RadiusOverview {
 	enabled: boolean;
+	/** EAP-TLS with the smart card certificates. */
+	eap_tls: boolean;
+	/** The smart card authority is on (EAP-TLS needs it). */
+	smartcards: boolean;
 	updated_at: string;
 	updated_by?: string;
 	controllers: RadiusController[];

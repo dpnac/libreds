@@ -39,6 +39,8 @@ type radiusOverview struct {
 	// CASHA256 is the internal CA the certificates chain to (empty: none,
 	// the controllers present self-signed certificates).
 	CASHA256 string `json:"ca_sha256,omitempty"`
+	// SmartCards: the smart card authority is on (EAP-TLS needs it).
+	SmartCards bool `json:"smartcards"`
 }
 
 func (s *Server) radiusOverview(r *http.Request) (radiusOverview, error) {
@@ -63,6 +65,13 @@ func (s *Server) radiusOverview(r *http.Request) (radiusOverview, error) {
 			out.CASHA256 = sha
 		}
 	}
+	if s.smartcard != nil {
+		ca, err := s.smartcard.LoginCA(r.Context())
+		if err != nil {
+			return radiusOverview{}, err //nolint:wrapcheck // already wrapped.
+		}
+		out.SmartCards = ca != nil
+	}
 	return out, nil
 }
 
@@ -76,16 +85,14 @@ func (s *Server) radiusSettings(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) updateRadiusSettings(w http.ResponseWriter, r *http.Request) error {
-	var in struct {
-		Enabled *bool `json:"enabled"`
-	}
+	var in radius.SettingsInput
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Enabled == nil {
+	if in.Enabled == nil && in.EAPTLS == nil {
 		return fieldErrors{"enabled": "required"}.err()
 	}
-	if _, err := s.radius.SetEnabled(r.Context(), *in.Enabled); err != nil {
+	if _, err := s.radius.UpdateSettings(r.Context(), in); err != nil {
 		return radiusError(err)
 	}
 	return s.radiusSettings(w, r)

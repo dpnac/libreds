@@ -18,7 +18,7 @@ et la vérifie (`freeradius -XC`) avant de l'appliquer.
 | PEAP-MSCHAPv2 | Wi-Fi, 802.1X filaire (Windows, macOS, iOS, Android, Linux) | Samba (`ntlm_auth`) |
 | PAP | VPN, équipements qui envoient le mot de passe (dans RADIUS, chiffré par le secret partagé) | Samba (`ntlm_auth`) |
 | MS-CHAP / MS-CHAPv2 | VPN | Samba (`ntlm_auth`) |
-| EAP-TLS | certificats machines | prévu dans une prochaine version |
+| EAP-TLS (0.8.4) | Wi-Fi, 802.1X filaire, VPN avec une carte à puce, une clé PIV ou un token | certificat de la carte (FreeRADIUS), carte active (LibreDS) |
 
 En 802.1X, MSCHAPv2 n'est accepté qu'**à l'intérieur du tunnel PEAP** (0.7.2) : un appareil qui le propose
 directement est refusé.
@@ -120,6 +120,39 @@ Ne pas choisir « Ne pas valider » : un faux point d'accès pourrait capturer l
 La clé privée du certificat (ECDSA P-256) est créée sur le contrôleur (`/etc/libreds-dc/radius.key`)
 et n'en sort jamais : seule une demande de signature est envoyée à la console.
 
+## EAP-TLS : carte à puce, clé PIV, token (0.8.4)
+
+Les utilisateurs qui ont une [carte à puce ou un token](cartes-a-puce.md) se connectent au Wi-Fi, au
+802.1X filaire ou au VPN **avec le certificat de leur carte** et son code PIN, sans mot de passe.
+
+Activation : page **RADIUS**, case **EAP-TLS par carte à puce** (les cartes à puce doivent être activées).
+À la synchronisation suivante, chaque contrôleur :
+
+- configure FreeRADIUS pour accepter, en EAP-TLS, les certificats signés par l'**autorité des cartes à puce**
+  (`/etc/freeradius/3.0/libreds/clients.pem`), à côté de PEAP qui ne change pas ;
+- reçoit la liste des **certificats actuels des cartes actives** : une carte suspendue, révoquée ou remplacée
+  par un renouvellement est refusée dans la minute (raison « certificat refusé »), sans attendre la liste de
+  révocation ;
+- applique les **politiques du compte de la carte** (groupes, client, VLAN), quel que soit l'identifiant que
+  l'appareil annonce. Le journal indique la méthode **EAP-TLS**.
+
+Le serveur présente le même certificat qu'en PEAP (`radius.<domaine AD>`) : l'appareil doit le vérifier de la
+même façon.
+
+Postes :
+
+- **Windows** : profil Wi-Fi ou filaire en *Microsoft : carte à puce ou autre certificat*, avec *Utiliser ma
+  carte à puce* ; serveur `radius.entreprise.lan`, autorité de confiance « CA interne de la console ». Le PIN
+  est demandé à la connexion.
+- **Linux** (NetworkManager / wpa_supplicant) : sécurité *TLS*, identité = identifiant, certificat utilisateur
+  et clé privée = l'URI PKCS#11 de la carte (`pkcs11:…`, avec OpenSC ou le module du fabricant), CA = CA
+  interne, domaine `radius.entreprise.lan`.
+- **VPN** : la passerelle doit proposer EAP-TLS en RADIUS (IKEv2 EAP, par exemple) ; sinon garder PAP ou
+  MS-CHAPv2 avec le mot de passe.
+
+Les certificats d'ordinateurs (authentification de la machine avant l'ouverture de session) ne sont pas encore
+pris en charge.
+
 ## VPN
 
 Choisir PAP ou MS-CHAPv2 dans la passerelle, déclarer les contrôleurs comme serveurs RADIUS et ajouter
@@ -141,6 +174,7 @@ et par client. Conservé **90 jours**.
 | compte verrouillé | trop d'échecs (verrouillage de l'annuaire) |
 | mot de passe expiré | le compte doit changer son mot de passe |
 | aucune politique | mot de passe bon, mais aucune politique ne couvre ce compte et ce client |
+| certificat refusé | EAP-TLS : certificat de l'autorité des cartes qui n'est pas celui d'une carte active (carte suspendue, révoquée, remplacée) |
 
 Les refus d'un équipement inconnu ou d'un secret erroné n'atteignent pas LibreDS : voir le journal de
 FreeRADIUS sur le contrôleur.

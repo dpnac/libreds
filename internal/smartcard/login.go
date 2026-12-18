@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/dpnac/libreds/internal/dcproto"
 )
 
 // ErrLoginRefused is returned for a certificate that does not sign in:
@@ -87,4 +89,37 @@ func (s *Service) LoginCA(ctx context.Context) (*x509.Certificate, error) {
 		return nil, err
 	}
 	return ca, nil
+}
+
+// RADIUSCertificates returns the smart card authority (PEM) and the
+// current certificates of the active cards, for EAP-TLS; nothing when
+// smart cards are off.
+func (s *Service) RADIUSCertificates(ctx context.Context) (string, []dcproto.RADIUSCertificate, error) {
+	st, ca, err := readSettings(ctx, s.pool)
+	if err != nil || !st.Enabled || ca == nil {
+		return "", nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT cert_serial, login FROM smartcards
+WHERE status = 'active' AND cert_serial <> '' AND (not_after IS NULL OR not_after > $1)
+ORDER BY cert_serial`, s.now())
+	if err != nil {
+		return "", nil, fmt.Errorf("read smart cards: %w", err)
+	}
+	defer rows.Close()
+	certs := []dcproto.RADIUSCertificate{}
+	for rows.Next() {
+		var c dcproto.RADIUSCertificate
+		if err := rows.Scan(&c.Serial, &c.Login); err != nil {
+			return "", nil, fmt.Errorf("read smart cards: %w", err)
+		}
+		c.Serial, c.Login = dcproto.CertificateSerial(c.Serial), strings.ToLower(c.Login)
+		if c.Serial != "" {
+			certs = append(certs, c)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", nil, fmt.Errorf("read smart cards: %w", err)
+	}
+	return string(pemCert(ca.Raw)), certs, nil
 }

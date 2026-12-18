@@ -61,6 +61,16 @@
 		}
 	}
 
+	async function setEAPTLS(on: boolean) {
+		try {
+			overview = await api<RadiusOverview>('PUT', '/radius/settings', { eap_tls: on });
+			toast(on ? 'EAP-TLS activé : les contrôleurs le configurent dans la minute' : 'EAP-TLS désactivé');
+		} catch (err) {
+			error = dirErrorText(err);
+			await load();
+		}
+	}
+
 	const clientName = (id: string) => clients.find((c) => c.id === id)?.name ?? 'client supprimé';
 
 	type State = [string, string];
@@ -315,6 +325,16 @@
 			<input type="checkbox" checked={overview.enabled} disabled={!canWrite} onchange={(e) => setEnabled(e.currentTarget.checked)} />
 			<span><b>Activer RADIUS</b> — chaque contrôleur installe FreeRADIUS (paquet <code>freeradius</code>) et répond sur les ports UDP 1812 et 1813</span>
 		</label>
+		<label class="row check">
+			<input type="checkbox" checked={overview.eap_tls} disabled={!canWrite} onchange={(e) => setEAPTLS(e.currentTarget.checked)} />
+			<span
+				><b>EAP-TLS par carte à puce</b> — Wi-Fi et VPN avec le certificat de la carte, de la clé PIV ou du token (et son code PIN), sans mot de
+				passe ; les politiques du compte de la carte s’appliquent</span
+			>
+		</label>
+		{#if overview.eap_tls && !overview.smartcards}
+			<div class="alert info small">Les cartes à puce ne sont pas activées : EAP-TLS ne sera proposé qu’une fois l’autorité des cartes activée (page Cartes à puce).</div>
+		{/if}
 		<p class="muted small" style="margin: 0">
 			Les contrôleurs appliquent les changements à leur synchronisation suivante (une minute au plus). Ouvrez les ports UDP 1812 (authentification)
 			et 1813 (comptabilité) des contrôleurs aux équipements réseau. Modifié le {formatDate(overview.updated_at)}{overview.updated_by ? ` par ${overview.updated_by}` : ''}.
@@ -362,7 +382,10 @@
 			<h2>Méthodes</h2>
 			<div class="kv"><span>PEAP-MSCHAPv2</span><span class="muted small">Wi-Fi, 802.1X filaire</span></div>
 			<div class="kv"><span>PAP, MS-CHAP</span><span class="muted small">VPN, équipements</span></div>
-			<div class="kv"><span>EAP-TLS</span><span class="chip">à venir</span></div>
+			<div class="kv">
+				<span>EAP-TLS</span>
+				{#if overview.eap_tls && overview.smartcards}<span class="muted small">carte à puce, clé PIV, token</span>{:else}<span class="chip">désactivé</span>{/if}
+			</div>
 			<p class="muted small" style="margin: 0">Identifiant et mot de passe de l’annuaire : <code>identifiant</code>, <code>DOMAINE\identifiant</code> ou <code>identifiant@domaine</code>.</p>
 		</section>
 	</div>

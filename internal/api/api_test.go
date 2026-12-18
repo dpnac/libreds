@@ -99,6 +99,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	}
 	scSvc.Organization = func(context.Context) (string, error) { return "Entreprise", nil }
 	devSvc.SmartCard = scSvc
+	radiusSvc.Certificates = scSvc.RADIUSCertificates
 	dir.AddCertificateRevoker(scSvc)
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),

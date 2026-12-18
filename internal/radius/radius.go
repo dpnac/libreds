@@ -74,7 +74,10 @@ type Directory interface {
 
 // Settings of RADIUS.
 type Settings struct {
-	Enabled   bool      `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// EAPTLS accepts the certificates of the smart card authority (cards,
+	// tokens) in EAP-TLS, beside PEAP.
+	EAPTLS    bool      `json:"eap_tls"`
 	UpdatedAt time.Time `json:"updated_at"`
 	UpdatedBy string    `json:"updated_by,omitempty"`
 }
@@ -205,6 +208,9 @@ type Service struct {
 	// a self-signed certificate.
 	Sign func(names []string, pub any) (selftls.Signed, error)
 	CA   func() (pemText, sha string, err error)
+	// Certificates returns the smart card authority and the certificates
+	// EAP-TLS accepts (smartcard.Service.RADIUSCertificates); nil: none.
+	Certificates func(ctx context.Context) (string, []dcproto.RADIUSCertificate, error)
 
 	mu        sync.Mutex
 	cachedAt  time.Time
@@ -229,28 +235,48 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) { return readS
 
 func readSettings(ctx context.Context, q db.Querier) (Settings, error) {
 	var st Settings
-	if err := q.QueryRow(ctx, `SELECT enabled, updated_at, updated_by FROM radius_settings`).Scan(&st.Enabled, &st.UpdatedAt, &st.UpdatedBy); err != nil {
+	if err := q.QueryRow(ctx, `SELECT enabled, eap_tls, updated_at, updated_by FROM radius_settings`).Scan(&st.Enabled, &st.EAPTLS, &st.UpdatedAt, &st.UpdatedBy); err != nil {
 		return st, fmt.Errorf("read RADIUS settings: %w", err)
 	}
 	return st, nil
 }
 
+// SettingsInput changes the settings; nil fields are kept.
+type SettingsInput struct {
+	Enabled *bool `json:"enabled"`
+	EAPTLS  *bool `json:"eap_tls"`
+}
+
 // SetEnabled turns RADIUS on or off on the controllers.
 func (s *Service) SetEnabled(ctx context.Context, enabled bool) (Settings, error) {
+	return s.UpdateSettings(ctx, SettingsInput{Enabled: &enabled})
+}
+
+// UpdateSettings changes the settings.
+func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Settings, error) {
 	var after Settings
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := readSettings(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE radius_settings SET enabled = $1, updated_at = now(), updated_by = $2`, enabled, audit.ActorFrom(ctx).Name); err != nil {
+		next := before
+		if in.Enabled != nil {
+			next.Enabled = *in.Enabled
+		}
+		if in.EAPTLS != nil {
+			next.EAPTLS = *in.EAPTLS
+		}
+		if _, err := tx.Exec(ctx, `UPDATE radius_settings SET enabled = $1, eap_tls = $2, updated_at = now(), updated_by = $3`,
+			next.Enabled, next.EAPTLS, audit.ActorFrom(ctx).Name); err != nil {
 			return fmt.Errorf("update RADIUS settings: %w", err)
 		}
 		if after, err = readSettings(ctx, tx); err != nil {
 			return err
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: "radius.settings_update", TargetType: "settings", TargetName: "radius",
-			Before: map[string]any{"enabled": before.Enabled}, After: map[string]any{"enabled": after.Enabled}})
+			Before: map[string]any{"enabled": before.Enabled, "eap_tls": before.EAPTLS},
+			After:  map[string]any{"enabled": after.Enabled, "eap_tls": after.EAPTLS}})
 	})
 	if err != nil {
 		return Settings{}, err //nolint:wrapcheck // wrapped inside.
@@ -763,7 +789,7 @@ func (s *Service) Sync(ctx context.Context, c Controller, domain string, feature
 	if err != nil || !st.Enabled {
 		return nil, err
 	}
-	p, err := s.config(ctx, domain)
+	p, err := s.config(ctx, domain, st)
 	if err != nil {
 		return nil, err
 	}
@@ -776,7 +802,7 @@ func (s *Service) Sync(ctx context.Context, c Controller, domain string, feature
 }
 
 // config computes the clients and rules (with their members).
-func (s *Service) config(ctx context.Context, domain string) (*dcproto.RADIUS, error) {
+func (s *Service) config(ctx context.Context, domain string, st Settings) (*dcproto.RADIUS, error) {
 	p := &dcproto.RADIUS{Domain: strings.ToLower(domain), Clients: []dcproto.RADIUSClient{}, Rules: []dcproto.RADIUSRule{}}
 	rows, err := s.pool.Query(ctx, `SELECT id, name, address, require_message_authenticator, secret FROM radius_clients WHERE enabled ORDER BY id`)
 	if err != nil {
@@ -839,6 +865,15 @@ func (s *Service) config(ctx context.Context, domain string) (*dcproto.RADIUS, e
 			continue
 		}
 		p.Rules = append(p.Rules, dcproto.RADIUSRule{Name: r.Name, Clients: clients, Members: members(r.Groups), VLAN: r.VLAN})
+	}
+	if st.EAPTLS && s.Certificates != nil {
+		ca, certs, err := s.Certificates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ca != "" {
+			p.ClientCA, p.Certificates = ca, certs
+		}
 	}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)

@@ -241,6 +241,9 @@ func runServe(ctx context.Context, args []string) error {
 		return dcSvc.Directory(ctx) //nolint:wrapcheck // already wrapped.
 	}
 	devSvc.SmartCard = scSvc
+	// EAP-TLS: the controllers accept the current certificates of the
+	// active cards.
+	radiusSvc.Certificates = scSvc.RADIUSCertificates
 	links := adminlink.New(authSvc, dirSvc, log.With("component", "adminlink"))
 
 	// Single sign-on: Hydra runs on the primary only, next to the console.

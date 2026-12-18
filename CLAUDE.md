@@ -352,6 +352,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `smartcard.VerifyLogin` (certificat actuel d'une carte active, UPN) branché par `sso.SetCertificateVerifier` ;
   `sso.SignInCertificate` (méthode `sc`, vaut MFA : `strongMethod`, pas d'étape `enroll`). Réplica : certificat relayé
   dans `X-LibreDS-Client-Certificate` (`replica.ClientCertificateHeader`), lu seulement d'un réplica (`isRelay`).
+  EAP-TLS (0.8.4, migration `0036`, `radius_settings.eap_tls`) : `radius.Service.Certificates` (=
+  `smartcard.RADIUSCertificates` : CA des cartes + numéros des certificats actuels des cartes actives) →
+  `dcproto.RADIUS.ClientCA`/`Certificates` (`CertificateSerial` : hexadécimal minuscule sans zéros de tête) ; le
+  compagnon ajoute `tls-config libreds_tls_client` (`libreds/clients.pem`) et `tls` au module `eap`, et en post-auth
+  `if (&TLS-Client-Cert-Serial)` → `libreds_authz_tls` (helper `authz tls`, `certificateLogin`, raison
+  `certificate_refused`, compte = celui de la carte). Test réel : `TestRADIUSReal` (eapol_test `eap=TLS`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

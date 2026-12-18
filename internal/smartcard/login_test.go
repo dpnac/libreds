@@ -104,3 +104,28 @@ func TestVerifyLogin(t *testing.T) {
 		t.Fatalf("KDC certificate: %v", err)
 	}
 }
+
+func TestRADIUSCertificates(t *testing.T) {
+	s, _ := newService(t)
+	ctx := context.Background()
+	if ca, certs, err := s.RADIUSCertificates(ctx); err != nil || ca != "" || certs != nil {
+		t.Fatalf("off = %q %v %v", ca, certs, err)
+	}
+	enable(t, s)
+	_, is := enroll(t, s, userGUID, "", "11111111")
+	cert, err := parsePEMCert(is.Certificate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, certs, err := s.RADIUSCertificates(ctx)
+	if err != nil || ca == "" || len(certs) != 1 || certs[0].Login != "claire.bernard" || certs[0].Serial != cert.SerialNumber.Text(16) {
+		t.Fatalf("on = %v %v", certs, err)
+	}
+	// Suspended: no longer listed.
+	if _, err := s.Suspend(ctx, is.Card.ID, "lost"); err != nil {
+		t.Fatal(err)
+	}
+	if _, certs, err := s.RADIUSCertificates(ctx); err != nil || len(certs) != 0 {
+		t.Fatalf("suspended = %v %v", certs, err)
+	}
+}

@@ -364,9 +364,10 @@ export const radiusReasons: Record<string, string> = {
 	account_expired: 'compte expiré',
 	no_rule: 'aucune politique',
 	unknown_user: 'compte inconnu',
+	certificate_refused: 'certificat refusé (carte suspendue, révoquée ou remplacée)',
 	error: 'erreur'
 };
-export const radiusMethods: Record<string, string> = { peap: 'PEAP-MSCHAPv2', mschap: 'MS-CHAP', pap: 'PAP' };
+export const radiusMethods: Record<string, string> = { peap: 'PEAP-MSCHAPv2', mschap: 'MS-CHAP', pap: 'PAP', tls: 'EAP-TLS' };
 export const tacacsReasons: Record<string, string> = {
 	...radiusReasons,
 	no_rule: 'aucune règle',

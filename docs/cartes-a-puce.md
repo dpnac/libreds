@@ -292,5 +292,5 @@ clé de gestion ni le code PIN.
 ## Pas encore pris en charge
 
 Prévu dans les versions 0.8.x : déblocage du PIN en libre-service depuis Mon espace (avec le PUK scellé, clés
-PIV seulement), fichier `.p12` sur clé USB pour les usages secondaires, S/MIME, et VPN / 802.1X par
-certificat. FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
+PIV seulement), fichier `.p12` sur clé USB pour les usages secondaires et S/MIME. Le Wi-Fi, le 802.1X et le
+VPN par la carte (EAP-TLS) sont décrits dans [radius.md](radius.md#eap-tls--carte-à-puce-clé-piv-token-084). FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.

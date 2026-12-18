@@ -3488,7 +3488,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+            schema:
+              type: object
+              description: At least one field; the others are kept.
+              properties:
+                enabled: { type: boolean }
+                eap_tls:
+                  type: boolean
+                  description: |
+                    EAP-TLS with the certificates of the smart card authority (cards, tokens): the
+                    controllers accept the current certificate of an active card, and its account's
+                    policies apply.
       responses:
         "200":
           description: Updated
@@ -5279,6 +5289,8 @@ components:
       type: object
       properties:
         enabled: { type: boolean }
+        eap_tls: { type: boolean, description: EAP-TLS with the smart card certificates }
+        smartcards: { type: boolean, description: The smart card authority is on (EAP-TLS needs it) }
         updated_at: { type: string, format: date-time }
         updated_by: { type: string }
         server_name: { type: string, description: "Name in the controllers' certificates (radius.<AD domain>)" }

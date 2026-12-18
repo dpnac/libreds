@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -218,6 +219,34 @@ func TestRadiusAPI(t *testing.T) {
 		t.Fatalf("radius = %v", rad2)
 	}
 	admin.must(200, "PATCH", "/radius/clients/"+id1, map[string]any{"enabled": true})
+
+	// EAP-TLS: the smart card authority and the active cards' current
+	// certificates, once both are on.
+	if st := admin.must(200, "PUT", "/radius/settings", map[string]any{"eap_tls": true}); st["eap_tls"] != true || st["enabled"] != true || st["smartcards"] != false {
+		t.Fatalf("eap_tls = %v", st)
+	}
+	if rad := policy(map[string]any{"features": feat})["radius"].(map[string]any); rad["client_ca"] != nil || rad["certificates"] != nil {
+		t.Fatalf("EAP-TLS without smart cards: %v", rad)
+	}
+	admin.must(200, "PUT", "/smartcards/settings", map[string]any{"enabled": true})
+	if _, err := env.pool.Exec(ctx, `INSERT INTO smartcards (user_id, login, upn, status, cert_serial) VALUES
+		('u1', 'Claire.Bernard', 'claire.bernard@entreprise.lan', 'active', '0A1B'),
+		('u2', 'louis.petit', 'louis.petit@entreprise.lan', 'suspended', '0C2D')`); err != nil {
+		t.Fatal(err)
+	}
+	tlsRad := policy(map[string]any{"features": feat})["radius"].(map[string]any)
+	certs, _ := tlsRad["certificates"].([]any)
+	if !strings.HasPrefix(fmt.Sprint(tlsRad["client_ca"]), "-----BEGIN CERTIFICATE-----") || len(certs) != 1 ||
+		certs[0].(map[string]any)["serial"] != "a1b" || certs[0].(map[string]any)["login"] != "claire.bernard" || tlsRad["revision"] == rad["revision"] {
+		t.Fatalf("EAP-TLS = %v", tlsRad)
+	}
+	if st := admin.must(200, "GET", "/radius/settings", nil); st["smartcards"] != true {
+		t.Fatalf("settings = %v", st)
+	}
+	admin.must(200, "PUT", "/radius/settings", map[string]any{"eap_tls": false})
+	if again := policy(map[string]any{"features": feat})["radius"].(map[string]any); again["revision"] != rad["revision"] {
+		t.Fatalf("EAP-TLS off: %v", again)
+	}
 
 	// Report: state and events.
 	now := time.Now().UTC().Truncate(time.Second)
