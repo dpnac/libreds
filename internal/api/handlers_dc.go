@@ -275,7 +275,11 @@ func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 	}
 	if s.radius != nil {
 		c := controllerFrom(r.Context())
-		if p.RADIUS, err = s.radius.Sync(r.Context(), radius.Controller{ID: c.ID, Hostname: c.Hostname}, o.ADDomain, req.Features, req.RADIUS); err != nil {
+		rc := radius.Controller{ID: c.ID, Hostname: c.Hostname}
+		if p.RADIUS, err = s.radius.Sync(r.Context(), rc, o.ADDomain, req.Features, req.RADIUS); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+		if p.TACACS, err = s.radius.SyncTACACS(r.Context(), rc, o.ADDomain, req.Features, req.TACACS); err != nil {
 			return err //nolint:wrapcheck // already wrapped.
 		}
 	}

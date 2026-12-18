@@ -204,6 +204,8 @@ type Service struct {
 	users     []directory.User
 	groups    []directory.Group
 	lastPurge time.Time
+	// lastTPurge: the TACACS+ events' (tacacs.go).
+	lastTPurge time.Time
 }
 
 // New returns a Service.

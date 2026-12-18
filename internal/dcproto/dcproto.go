@@ -263,6 +263,9 @@ type Policy struct {
 	// RADIUS configures FreeRADIUS (nil: RADIUS off, or a console before
 	// 0.7.0).
 	RADIUS *RADIUS `json:"radius,omitempty"`
+	// TACACS configures the TACACS+ server of the companion (nil: off, or
+	// a console before 0.7.5).
+	TACACS *TACACS `json:"tacacs,omitempty"`
 }
 
 // FeatureRADIUS is announced by companions that configure FreeRADIUS.
@@ -373,4 +376,5 @@ type PolicyRequest struct {
 	Features []string               `json:"features,omitempty"`
 	LAPS     *agentproto.LAPSReport `json:"laps,omitempty"`
 	RADIUS   *RADIUSReport          `json:"radius,omitempty"`
+	TACACS   *TACACSReport          `json:"tacacs,omitempty"`
 }

@@ -53,6 +53,13 @@ tags:
       libreds-dc), clients with shared secrets, access rules by group with a
       VLAN, authentication log. Users sign in with their directory password
       (PEAP-MSCHAPv2, PAP).
+  - name: tacacs
+    description: >
+      TACACS+ (TCP 49): administration of network devices, served by
+      libreds-dc on the domain controllers. Devices with shared secrets,
+      rules by group with a privilege level and the commands allowed,
+      sign-ins, commands and accounting. Administrators sign in with their
+      directory password (PAP or ASCII login).
   - name: ssh
     description: >
       Built-in SSH certificate authority: short user certificates (Mon espace
@@ -3417,6 +3424,254 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /tacacs/settings:
+    get:
+      tags: [tacacs]
+      operationId: getTacacsSettings
+      summary: TACACS+ settings and the state of the server on each controller
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsOverview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [tacacs]
+      operationId: updateTacacsSettings
+      summary: Turn TACACS+ on or off on the domain controllers (TCP 49)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsOverview" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tacacs/devices:
+    get:
+      tags: [tacacs]
+      operationId: listTacacsDevices
+      summary: TACACS+ devices (switches, routers, firewalls)
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Devices
+          content:
+            application/json:
+              schema: { type: object, properties: { devices: { type: array, items: { $ref: "#/components/schemas/TacacsDevice" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [tacacs]
+      operationId: createTacacsDevice
+      summary: Add a TACACS+ device; its shared secret (generated when absent) is returned once
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TacacsDeviceInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsDeviceSecret" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tacacs/devices/{id}:
+    patch:
+      tags: [tacacs]
+      operationId: updateTacacsDevice
+      summary: Change a TACACS+ device (not its secret)
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TacacsDeviceInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsDevice" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [tacacs]
+      operationId: deleteTacacsDevice
+      summary: Remove a TACACS+ device no rule names (409 tacacs_device_in_use)
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /tacacs/devices/{id}/secret:
+    post:
+      tags: [tacacs]
+      operationId: rotateTacacsSecret
+      summary: Give a TACACS+ device a new shared secret (generated when absent), returned once
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { secret: { type: string, minLength: 8, maxLength: 128 } } }
+      responses:
+        "200":
+          description: New secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsDeviceSecret" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tacacs/rules:
+    get:
+      tags: [tacacs]
+      operationId: listTacacsRules
+      summary: TACACS+ rules, in evaluation order
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/TacacsRule" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [tacacs]
+      operationId: createTacacsRule
+      summary: Add a TACACS+ rule (at the end)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TacacsRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /tacacs/rules/order:
+    put:
+      tags: [tacacs]
+      operationId: orderTacacsRules
+      summary: Set the evaluation order of the TACACS+ rules (every rule once)
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [ids], properties: { ids: { type: array, items: { type: string, format: uuid } } } }
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/TacacsRule" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /tacacs/rules/{id}:
+    patch:
+      tags: [tacacs]
+      operationId: updateTacacsRule
+      summary: Change a TACACS+ rule
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TacacsRuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TacacsRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [tacacs]
+      operationId: deleteTacacsRule
+      summary: Remove a TACACS+ rule
+      x-permission: policies.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Removed
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /tacacs/events:
+    get:
+      tags: [tacacs]
+      operationId: listTacacsEvents
+      summary: Sign-ins, commands and accounting records of the network devices (90 days), newest first
+      x-permission: devices.read
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Part of a user name, a command or an address }
+        - { name: kind, in: query, schema: { type: string, enum: [login, command, accounting] } }
+        - { name: result, in: query, schema: { type: string, enum: [accept, reject, start, stop, update] } }
+        - { name: device, in: query, schema: { type: string, format: uuid } }
+        - { name: before, in: query, schema: { type: integer }, description: Events with a smaller ID (next page) }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200 } }
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema: { type: object, properties: { events: { type: array, items: { $ref: "#/components/schemas/TacacsEvent" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /ssh/ca:
     get:
       tags: [ssh]
@@ -4591,6 +4846,100 @@ components:
         reason: { type: string, enum: [bad_password, account_disabled, account_locked, password_expired, no_rule, unknown_user, error, ""] }
         rule: { type: string }
         vlan: { type: string }
+    TacacsOverview:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+        port: { type: integer, description: TCP port the controllers serve (49) }
+        controllers:
+          type: array
+          items:
+            type: object
+            properties:
+              controller_id: { type: string, format: uuid }
+              hostname: { type: string }
+              running: { type: boolean }
+              revision: { type: string }
+              error: { type: string }
+              reported_at: { type: string, format: date-time }
+    TacacsDevice:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        address: { type: string, description: IPv4 or IPv6 address or network (CIDR) }
+        description: { type: string }
+        enabled: { type: boolean }
+        secret_hint: { type: string, description: Last characters of the secret }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+    TacacsDeviceInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64 }
+        address: { type: string, description: IPv4 or IPv6 address or network (CIDR) }
+        description: { type: string, maxLength: 256 }
+        enabled: { type: boolean }
+        secret: { type: string, minLength: 8, maxLength: 128, description: "Creation only; printable ASCII without quote or backslash" }
+    TacacsDeviceSecret:
+      type: object
+      properties:
+        device: { $ref: "#/components/schemas/TacacsDevice" }
+        secret: { type: string, description: Shown once }
+    TacacsRule:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        position: { type: integer }
+        groups: { type: array, items: { type: string } }
+        devices: { type: array, items: { type: string, format: uuid }, description: Empty for every device }
+        privilege: { type: integer, minimum: 0, maximum: 15 }
+        allow_commands: { type: array, items: { type: string }, description: "Empty: every command not denied" }
+        deny_commands: { type: array, items: { type: string } }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    TacacsRuleInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64 }
+        groups: { type: array, items: { type: string }, maxItems: 50 }
+        devices: { type: array, items: { type: string, format: uuid } }
+        privilege: { type: integer, minimum: 0, maximum: 15, description: "Default 15" }
+        allow_commands:
+          type: array
+          maxItems: 100
+          items: { type: string, maxLength: 128 }
+          description: >
+            Command patterns: words matched exactly (case ignored) or, ending
+            with "*", as a prefix; "*" alone matches any word. A pattern
+            matches the commands starting with its words ("show" allows every
+            show command). A deny pattern wins; with allow patterns, one must
+            match.
+        deny_commands: { type: array, maxItems: 100, items: { type: string, maxLength: 128 } }
+        enabled: { type: boolean }
+    TacacsEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        controller_id: { type: string, format: uuid }
+        controller: { type: string }
+        device_id: { type: string, format: uuid }
+        device: { type: string }
+        username: { type: string }
+        remote: { type: string, description: Where the administrator connects from (rem_addr) }
+        kind: { type: string, enum: [login, command, accounting] }
+        result: { type: string, enum: [accept, reject, start, stop, update] }
+        reason: { type: string, enum: [bad_password, account_disabled, account_locked, password_expired, no_rule, unknown_user, command_denied, error, ""] }
+        rule: { type: string }
+        privilege: { type: integer }
+        command: { type: string }
     SSHCA:
       type: object
       properties:
