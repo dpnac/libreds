@@ -5236,6 +5236,7 @@ components:
         dn: { type: string }
         login: { type: string, description: sAMAccountName }
         upn: { type: string }
+        sid: { type: string, description: objectSid (S-1-5-21-…) }
         given_name: { type: string }
         family_name: { type: string }
         display_name: { type: string }

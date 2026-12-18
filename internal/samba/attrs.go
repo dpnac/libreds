@@ -113,3 +113,20 @@ const (
 func builtin(e *ldap.Entry) bool {
 	return strings.EqualFold(attr(e, "isCriticalSystemObject"), "TRUE")
 }
+
+// sidString writes a binary objectSid as S-1-5-21-…; "" if it cannot be
+// read.
+func sidString(b []byte) string {
+	if len(b) < 8 || b[0] != 1 || len(b) != 8+4*int(b[1]) {
+		return ""
+	}
+	var auth uint64
+	for _, c := range b[2:8] {
+		auth = auth<<8 | uint64(c)
+	}
+	s := "S-1-" + strconv.FormatUint(auth, 10)
+	for i := 8; i < len(b); i += 4 {
+		s += "-" + strconv.FormatUint(uint64(binary.LittleEndian.Uint32(b[i:])), 10)
+	}
+	return s
+}

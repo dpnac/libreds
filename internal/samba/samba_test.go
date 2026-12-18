@@ -457,3 +457,15 @@ func TestSambaPasswordChange(t *testing.T) {
 		t.Fatalf("groups = %v", names)
 	}
 }
+
+func TestSIDString(t *testing.T) {
+	b := []byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 0xfe, 0x5a, 0xf8, 0xb0, 0x42, 0x3c, 0x11, 0xfa, 0xc0, 0x2e, 0x5a, 0x51, 0xf7, 0x07, 0, 0}
+	if got := sidString(b); got != "S-1-5-21-2969066238-4195433538-1364864704-2039" {
+		t.Fatalf("sid = %s", got)
+	}
+	for _, bad := range [][]byte{nil, {1}, {2, 0, 0, 0, 0, 0, 0, 5}, b[:20]} {
+		if sidString(bad) != "" {
+			t.Errorf("sidString(%v) accepted", bad)
+		}
+	}
+}

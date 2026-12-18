@@ -28,10 +28,13 @@ var (
 
 // User is a directory user account.
 type User struct {
-	GUID        string `json:"id"`
-	DN          string `json:"dn"`
-	Login       string `json:"login"` // sAMAccountName
-	UPN         string `json:"upn"`
+	GUID  string `json:"id"`
+	DN    string `json:"dn"`
+	Login string `json:"login"` // sAMAccountName
+	UPN   string `json:"upn"`
+	// SID is the objectSid (S-1-5-21-…), written in smart card
+	// certificates for the strong mapping of the KDCs.
+	SID         string `json:"sid,omitempty"`
 	GivenName   string `json:"given_name"`
 	FamilyName  string `json:"family_name"`
 	DisplayName string `json:"display_name"`

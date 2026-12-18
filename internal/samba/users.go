@@ -16,7 +16,7 @@ import (
 const userFilter = "(&(objectCategory=person)(objectClass=user))"
 
 var userAttrs = []string{
-	"objectGUID", "sAMAccountName", "userPrincipalName", "givenName", "sn", "displayName", "cn",
+	"objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "givenName", "sn", "displayName", "cn",
 	"mail", "title", "department", "telephoneNumber", "mobile", "description", "manager", "memberOf",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp",
 	"accountExpires", "whenCreated", "whenChanged", "isCriticalSystemObject",
@@ -37,6 +37,7 @@ func toUser(e *ldap.Entry) directory.User {
 		DN:                 e.DN,
 		Login:              attr(e, "sAMAccountName"),
 		UPN:                attr(e, "userPrincipalName"),
+		SID:                sidString(e.GetRawAttributeValue("objectSid")),
 		GivenName:          attr(e, "givenName"),
 		FamilyName:         attr(e, "sn"),
 		DisplayName:        attr(e, "displayName"),
