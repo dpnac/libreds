@@ -100,6 +100,9 @@ type Service struct {
 	connect ConnectFunc
 	domain  DomainFunc
 	now     func() time.Time
+	// SmartCard gives the smart card authority and its CRL
+	// (agentproto.Policy.SmartCard; nil: no smart cards).
+	SmartCard SmartCardPolicy
 	// TrustedCAs go to every computer (agentproto.Policy.TrustedCAs):
 	// the console's internal CA. Set before use.
 	TrustedCAs []string
@@ -110,6 +113,12 @@ type Service struct {
 	Box *secretbox.Box
 	// SSH is the SSH certificate authority; nil: none.
 	SSH SSHAuthority
+}
+
+// SmartCardPolicy is what the devices need of the smart card authority
+// (smartcard.Service).
+type SmartCardPolicy interface {
+	AgentPolicy(ctx context.Context) (*agentproto.SmartCardPolicy, error)
 }
 
 // SSHAuthority is what the devices need of the SSH certificate authority.
@@ -749,6 +758,7 @@ type policyInputs struct {
 	revoked  []uint64 // revoked user certificates
 	cas      []string
 	auth     []string
+	sc       *agentproto.SmartCardPolicy
 	domain   agentproto.Domain
 	settings Settings
 	hbac     []ruleRow
@@ -779,6 +789,11 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 			if in.revoked, err = s.SSH.RevokedSerials(ctx); err != nil {
 				return in, fmt.Errorf("SSH authority: %w", err)
 			}
+		}
+	}
+	if s.SmartCard != nil {
+		if in.sc, err = s.SmartCard.AgentPolicy(ctx); err != nil {
+			return in, fmt.Errorf("smart cards: %w", err)
 		}
 	}
 	if in.settings, err = readSettings(ctx, q); err != nil {
@@ -859,7 +874,7 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 		dom.Controllers = []agentproto.Controller{}
 	}
 	p := agentproto.Policy{Domain: dom, ShortNames: in.settings.ShortNames, LoginGroups: login, Sudo: sudo, TrustedCAs: in.cas,
-		IntegratedAuthHosts: in.auth}
+		IntegratedAuthHosts: in.auth, SmartCard: in.sc}
 	if len(in.ssh) > 0 {
 		p.SSH = &agentproto.SSHPolicy{UserCAKeys: in.ssh, RevokedSerials: in.revoked}
 	}

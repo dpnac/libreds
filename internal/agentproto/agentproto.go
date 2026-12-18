@@ -91,6 +91,16 @@ type Policy struct {
 	// SSH is set when the console's SSH certificate authority is enabled
 	// (Linux agents 0.6.0 and later).
 	SSH *SSHPolicy `json:"ssh,omitempty"`
+	// SmartCard is set when smart card logon is enabled (agents 0.8.0
+	// and later).
+	SmartCard *SmartCardPolicy `json:"smartcard,omitempty"`
+}
+
+// SmartCardPolicy lets the computer accept smart card logon: the
+// authority of the logon certificates and its revocation list.
+type SmartCardPolicy struct {
+	CA  string `json:"ca"`  // PEM
+	CRL []byte `json:"crl"` // DER
 }
 
 // SSHPolicy configures sshd for the SSH certificate authority.

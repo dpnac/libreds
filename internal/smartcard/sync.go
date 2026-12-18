@@ -9,8 +9,23 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/dcproto"
 )
+
+// AgentPolicy is what the computers need for smart card logon (the
+// authority and its CRL); nil when smart cards are off.
+func (s *Service) AgentPolicy(ctx context.Context) (*agentproto.SmartCardPolicy, error) {
+	st, ca, err := readSettings(ctx, s.pool)
+	if err != nil || !st.Enabled || ca == nil {
+		return nil, err
+	}
+	crl, err := s.CRL(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &agentproto.SmartCardPolicy{CA: st.CA, CRL: crl}, nil
+}
 
 // Controller is the controller asking for its policy.
 type Controller struct {

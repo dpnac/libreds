@@ -180,25 +180,31 @@ func (systemHost) RemoveMember(group, member string) error {
 	return fmt.Errorf("NetLocalGroupDelMembers: %w", code)
 }
 
-// openRootStore opens the computer's trusted root authorities.
-func openRootStore() (windows.Handle, error) {
-	name, err := windows.UTF16PtrFromString("Root")
+// openStore opens one of the computer's certificate stores: Root in the
+// local machine location, NTAuth in the enterprise one (where Windows
+// also copies the directory's NTAuthCertificates).
+func openStore(s CertStore) (windows.Handle, error) {
+	name, err := windows.UTF16PtrFromString(string(s))
 	if err != nil {
 		return 0, err //nolint:wrapcheck // constant.
 	}
+	location := uint32(windows.CERT_SYSTEM_STORE_LOCAL_MACHINE)
+	if s == StoreNTAuth {
+		location = windows.CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE
+	}
 	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
-		windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, uintptr(unsafe.Pointer(name))) //nolint:gosec // G103: Windows API.
+		location, uintptr(unsafe.Pointer(name))) //nolint:gosec // G103: Windows API.
 	if err != nil {
-		return 0, fmt.Errorf("magasin Root de l'ordinateur : %w", err)
+		return 0, fmt.Errorf("magasin %s de l'ordinateur : %w", s, err)
 	}
 	return store, nil
 }
 
-func (systemHost) AddRootCA(der []byte) (bool, error) {
+func (systemHost) AddCertificate(s CertStore, der []byte) (bool, error) {
 	if len(der) == 0 {
 		return false, errors.New("certificat vide")
 	}
-	store, err := openRootStore()
+	store, err := openStore(s)
 	if err != nil {
 		return false, err
 	}
@@ -214,13 +220,13 @@ func (systemHost) AddRootCA(der []byte) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("ajout au magasin Root : %w", err)
+		return false, fmt.Errorf("ajout au magasin %s : %w", s, err)
 	}
 	return true, nil
 }
 
-func (systemHost) RemoveRootCA(sum string) error {
-	store, err := openRootStore()
+func (systemHost) RemoveCertificate(s CertStore, sum string) error {
+	store, err := openStore(s)
 	if err != nil {
 		return err
 	}
@@ -236,7 +242,7 @@ func (systemHost) RemoveRootCA(sum string) error {
 			dup := windows.CertDuplicateCertificateContext(c)
 			_ = windows.CertFreeCertificateContext(c)
 			if err := windows.CertDeleteCertificateFromStore(dup); err != nil {
-				return fmt.Errorf("retrait du magasin Root : %w", err)
+				return fmt.Errorf("retrait du magasin %s : %w", s, err)
 			}
 			return nil
 		}

@@ -51,6 +51,24 @@ const logonRight = "SeInteractiveLogonRight"
 // managedCAs keys, in State.Managed, the root authorities the agent added.
 const managedCAs = "trusted-ca"
 
+// Keys of the smart card authority the agent added, in State.Managed.
+const (
+	managedSmartCardRoot   = "smartcard-root"
+	managedSmartCardNTAuth = "smartcard-ntauth"
+)
+
+// CertStore is a certificate store of the computer.
+type CertStore string
+
+// Stores the agent writes: the trusted root authorities
+// (LocalMachine\Root) and the authorities trusted to issue logon
+// certificates (the enterprise NTAuth store, also filled from the
+// directory by Windows).
+const (
+	StoreRoot   CertStore = "Root"
+	StoreNTAuth CertStore = "NTAuth"
+)
+
 // nrptComment marks the NRPT rule of the agent.
 const nrptComment = "LibreDS"
 
@@ -85,12 +103,12 @@ type Host interface {
 	AddMember(group, member string) (added bool, err error)
 	// RemoveMember removes a member; a missing member is no error.
 	RemoveMember(group, member string) error
-	// AddRootCA adds a certificate (DER) to the computer's trusted root
-	// authorities (LocalMachine\Root); added is false when it was there.
-	AddRootCA(der []byte) (added bool, err error)
-	// RemoveRootCA removes the root authority whose SHA-256 is sum (hex);
+	// AddCertificate adds a certificate (DER) to one of the computer's
+	// stores (StoreRoot, StoreNTAuth); added is false when it was there.
+	AddCertificate(store CertStore, der []byte) (added bool, err error)
+	// RemoveCertificate removes the certificate whose SHA-256 is sum (hex);
 	// a missing one is no error.
-	RemoveRootCA(sum string) error
+	RemoveCertificate(store CertStore, sum string) error
 	// PolicyString reads a string value under HKEY_LOCAL_MACHINE; ok is
 	// false when it is absent.
 	PolicyString(key, name string) (value string, ok bool, err error)
@@ -252,6 +270,9 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 	if err := w.applyTrust(st, p.TrustedCAs); err != nil {
 		return fmt.Errorf("autorités de certification : %w", err)
 	}
+	if err := w.applySmartCard(st, p.SmartCard); err != nil {
+		return fmt.Errorf("cartes à puce : %w", err)
+	}
 	if err := w.applyBrowsers(st, p.IntegratedAuthHosts); err != nil {
 		return fmt.Errorf("navigateurs : %w", err)
 	}
@@ -341,16 +362,40 @@ func (w *Windows) applyTrust(st *agent.State, pems []string) error {
 	if err != nil {
 		return err //nolint:wrapcheck // explicit.
 	}
-	managed := slices.Clone(st.Managed[managedCAs])
+	return w.applyStore(st, managedCAs, StoreRoot, cas)
+}
+
+// applySmartCard trusts the smart card authority for logon: trusted root
+// (the chains of the KDC and of the cards) and NTAuth (Windows accepts
+// logon certificates only from the authorities there). Nil removes what
+// the agent added.
+func (w *Windows) applySmartCard(st *agent.State, p *agentproto.SmartCardPolicy) error {
+	var cas []agent.TrustedCA
+	if p != nil {
+		var err error
+		if cas, err = agent.ParseTrustedCAs([]string{p.CA}); err != nil {
+			return err //nolint:wrapcheck // explicit.
+		}
+	}
+	if err := w.applyStore(st, managedSmartCardRoot, StoreRoot, cas); err != nil {
+		return err
+	}
+	return w.applyStore(st, managedSmartCardNTAuth, StoreNTAuth, cas)
+}
+
+// applyStore makes the certificates the agent added to a store (keyed by
+// managedKey in State.Managed) the wanted ones.
+func (w *Windows) applyStore(st *agent.State, managedKey string, store CertStore, cas []agent.TrustedCA) error {
+	managed := slices.Clone(st.Managed[managedKey])
 	want := make([]string, 0, len(cas))
 	for _, c := range cas {
 		want = append(want, c.SHA256)
-		added, err := w.Host.AddRootCA(c.DER)
+		added, err := w.Host.AddCertificate(store, c.DER)
 		if err != nil {
-			return fmt.Errorf("ajout de %s : %w", c.Name, err)
+			return fmt.Errorf("ajout de %s (%s) : %w", c.Name, store, err)
 		}
 		if added {
-			w.Log.Info("autorité de certification racine ajoutée", "nom", c.Name, "sha256", c.SHA256)
+			w.Log.Info("autorité de certification ajoutée", "magasin", string(store), "nom", c.Name, "sha256", c.SHA256)
 			if !slices.Contains(managed, c.SHA256) {
 				managed = append(managed, c.SHA256)
 			}
@@ -362,16 +407,16 @@ func (w *Windows) applyTrust(st *agent.State, pems []string) error {
 			keep = append(keep, sum)
 			continue
 		}
-		if err := w.Host.RemoveRootCA(sum); err != nil {
-			return fmt.Errorf("retrait de %s : %w", sum, err)
+		if err := w.Host.RemoveCertificate(store, sum); err != nil {
+			return fmt.Errorf("retrait de %s (%s) : %w", sum, store, err)
 		}
-		w.Log.Info("autorité de certification racine retirée", "sha256", sum)
+		w.Log.Info("autorité de certification retirée", "magasin", string(store), "sha256", sum)
 	}
 	slices.Sort(keep)
 	if len(keep) == 0 {
-		delete(st.Managed, managedCAs)
+		delete(st.Managed, managedKey)
 	} else {
-		st.Managed[managedCAs] = keep
+		st.Managed[managedKey] = keep
 	}
 	return nil
 }

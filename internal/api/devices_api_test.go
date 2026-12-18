@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/directory"
 )
 
@@ -170,6 +171,13 @@ func TestDevicesAPI(t *testing.T) {
 		t.Fatalf("policy = %v", pca)
 	}
 	env.server.devices.TrustedCAs = nil
+	// The smart card authority and its CRL, when smart cards are on.
+	env.server.devices.SmartCard = fakeSmartCardPolicy{CA: "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----\n", CRL: []byte{1, 2}}
+	psc := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": facts})["policy"].(map[string]any)
+	if sc, ok := psc["smartcard"].(map[string]any); !ok || sc["ca"] == "" || sc["crl"] != "AQI=" {
+		t.Fatalf("policy = %v", psc)
+	}
+	env.server.devices.SmartCard = nil
 	// Disabling the rule takes NOPASSWD away.
 	admin.must(200, "PUT", "/policies/sudo/"+su["id"].(string), map[string]any{"name": "Sans mot de passe", "groups": []string{"Domain Admins"}, "hosts": []string{devID}, "no_password": true, "enabled": false})
 	p3 := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": facts})["policy"].(map[string]any)
@@ -358,4 +366,11 @@ func testLAPS(t *testing.T, env *testEnv, admin, agent *client, devID string, fa
 		t.Errorf("laps_change entries = %d", n)
 	}
 	admin.must(200, "PUT", "/devices/settings", map[string]any{"laps_linux": false})
+}
+
+type fakeSmartCardPolicy agentproto.SmartCardPolicy
+
+func (f fakeSmartCardPolicy) AgentPolicy(context.Context) (*agentproto.SmartCardPolicy, error) {
+	p := agentproto.SmartCardPolicy(f)
+	return &p, nil
 }

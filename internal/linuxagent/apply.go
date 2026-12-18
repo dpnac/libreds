@@ -95,6 +95,12 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	if err := a.applyBrowsers(st, p.IntegratedAuthHosts); err != nil {
 		return fmt.Errorf("navigateurs : %w", err)
 	}
+	// The authority's file tells whether smart cards were on before.
+	_, scErr := os.Stat(a.path(scCAFile))
+	scWasOn := scErr == nil
+	if err := a.applySmartCardFiles(p.SmartCard); err != nil {
+		return fmt.Errorf("cartes à puce : %w", err)
+	}
 	host, err := a.shortHostname()
 	if err != nil {
 		return err
@@ -116,6 +122,9 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 		if _, err := a.Run(ctx, "systemctl", "restart", "sssd"); err != nil {
 			return fmt.Errorf("SSSD : %w", err)
 		}
+	}
+	if err := a.applySmartCardPAM(ctx, p.SmartCard != nil, scWasOn); err != nil {
+		return fmt.Errorf("cartes à puce : %w", err)
 	}
 	if err := a.applySudo(ctx, p); err != nil {
 		return err
@@ -296,7 +305,12 @@ func SSSDConf(p agentproto.Policy, host string) string {
 	d := p.Domain
 	var b strings.Builder
 	b.WriteString(header)
-	fmt.Fprintf(&b, "[sssd]\nservices = nss, pam\ndomains = %s\n\n", d.Name)
+	fmt.Fprintf(&b, "[sssd]\nservices = nss, pam\ndomains = %s\n", d.Name)
+	if p.SmartCard != nil {
+		// The authority's CRL; it has no OCSP responder.
+		b.WriteString("certificate_verification = no_ocsp, crl_file=" + scCRLFile + "\n")
+	}
+	b.WriteString("\n")
 	fmt.Fprintf(&b, "[domain/%s]\nid_provider = ad\nauth_provider = ad\nchpass_provider = ad\n", d.Name)
 	fmt.Fprintf(&b, "ad_domain = %s\nkrb5_realm = %s\nad_hostname = %s.%s\n", d.Name, d.Realm, host, d.Name)
 	var servers []string
@@ -319,6 +333,9 @@ func SSSDConf(p agentproto.Policy, host string) string {
 		b.WriteString("access_provider = deny\n")
 	} else {
 		fmt.Fprintf(&b, "access_provider = simple\nsimple_allow_groups = %s\n", strings.Join(p.LoginGroups, ", "))
+	}
+	if p.SmartCard != nil {
+		b.WriteString(sssdSmartCard(d.Name))
 	}
 	return b.String()
 }

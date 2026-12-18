@@ -42,6 +42,7 @@ type fakeHost struct {
 	groups  map[string][]string
 	lookErr error
 	roots   map[string]bool   // SHA-256 of LocalMachine\Root certificates
+	ntauth  map[string]bool   // SHA-256 of the enterprise NTAuth certificates
 	reg     map[string]string // HKLM key\\name → string value
 	adminPW string            // password of the built-in Administrator
 }
@@ -84,17 +85,27 @@ func (h *fakeHost) RemoveMember(group, member string) error {
 	return nil
 }
 
-func (h *fakeHost) AddRootCA(der []byte) (bool, error) {
+func (h *fakeHost) store(s CertStore) map[string]bool {
+	if s == StoreNTAuth {
+		if h.ntauth == nil {
+			h.ntauth = map[string]bool{}
+		}
+		return h.ntauth
+	}
+	return h.roots
+}
+
+func (h *fakeHost) AddCertificate(s CertStore, der []byte) (bool, error) {
 	sum := sha256.Sum256(der)
 	k := hex.EncodeToString(sum[:])
-	if h.roots[k] {
+	if h.store(s)[k] {
 		return false, nil
 	}
-	h.roots[k] = true
+	h.store(s)[k] = true
 	return true, nil
 }
-func (h *fakeHost) RemoveRootCA(sum string) error {
-	delete(h.roots, sum)
+func (h *fakeHost) RemoveCertificate(s CertStore, sum string) error {
+	delete(h.store(s), sum)
 	return nil
 }
 
@@ -403,6 +414,35 @@ func TestApplyTrust(t *testing.T) {
 	p.TrustedCAs = []string{"x"}
 	if err := w.Apply(ctx, st, p, false); err == nil || !h.roots[sum] {
 		t.Fatalf("err %v, roots %v", err, h.roots)
+	}
+}
+
+func TestApplySmartCard(t *testing.T) {
+	ctx := context.Background()
+	w, h, _ := newTest(t)
+	ca, sum := testCA(t)
+	console, consoleSum := testCA(t)
+	st := &agent.State{Joined: true, JoinedAt: time.Now().Add(-2 * time.Hour), PasswordRotated: true}
+	p := testPolicy
+	p.TrustedCAs = []string{console}
+	p.SmartCard = &agentproto.SmartCardPolicy{CA: ca}
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if !h.roots[sum] || !h.ntauth[sum] || h.ntauth[consoleSum] || !h.roots[consoleSum] {
+		t.Fatalf("roots %v, ntauth %v", h.roots, h.ntauth)
+	}
+	if !slices.Equal(st.Managed[managedSmartCardRoot], []string{sum}) || !slices.Equal(st.Managed[managedSmartCardNTAuth], []string{sum}) {
+		t.Fatalf("managed %v", st.Managed)
+	}
+	// Smart cards off: the authority leaves both stores, the console's
+	// stays.
+	p.SmartCard = nil
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if h.roots[sum] || h.ntauth[sum] || !h.roots[consoleSum] || st.Managed[managedSmartCardRoot] != nil || st.Managed[managedSmartCardNTAuth] != nil {
+		t.Fatalf("roots %v, ntauth %v, managed %v", h.roots, h.ntauth, st.Managed)
 	}
 }
 

@@ -42,10 +42,17 @@ func ValidReason(r string) bool { _, ok := reasonCodes[r]; return ok && r != Rea
 // older than a day or something changed. Nil when the authority was never
 // created.
 func (s *Service) CRL(ctx context.Context) ([]byte, error) {
+	// Fast path, without a lock: every agent asks every minute.
 	var der []byte
+	var dirty bool
+	var updated *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT crl, crl_dirty, crl_updated_at FROM smartcard_settings`).Scan(&der, &dirty, &updated); err != nil {
+		return nil, fmt.Errorf("read smart card CRL: %w", err)
+	}
+	if der != nil && !dirty && updated != nil && s.now().Sub(*updated) < crlRefresh {
+		return der, nil
+	}
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var dirty bool
-		var updated *time.Time
 		var hasCA bool
 		if err := tx.QueryRow(ctx, `SELECT crl, crl_dirty, crl_updated_at, ca_certificate IS NOT NULL FROM smartcard_settings FOR UPDATE`).
 			Scan(&der, &dirty, &updated, &hasCA); err != nil {

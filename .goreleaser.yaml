@@ -149,8 +149,11 @@ nfpms:
           - chrony
           - sudo
           - ca-certificates
+        # Smart card logon (SSSD p11_child): the reader and the PIV cards.
         suggests:
           - krb5-user
+          - pcscd
+          - opensc-pkcs11
       rpm:
         dependencies:
           - adcli
@@ -162,6 +165,9 @@ nfpms:
           - chrony
           - sudo
           - ca-certificates
+        suggests:
+          - pcsc-lite
+          - opensc
     scripts:
       postinstall: packaging/libreds-agent.postinst   # restart after an upgrade
     contents:
