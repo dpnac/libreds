@@ -73,6 +73,9 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 		s.recordSignIn(ctx, u, audit.Failure, "account_disabled")
 		return "", UserSession{}, ErrAccountDisabled
 	}
+	if err := s.refuseService(ctx, u); err != nil {
+		return "", UserSession{}, err
+	}
 	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodPassword}}
 	stage, err := s.nextStage(ctx, u, tmp)
 	if err != nil {
@@ -86,6 +89,20 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 		s.recordSignIn(ctx, u, audit.Success, "")
 	}
 	return token, sess, nil
+}
+
+// refuseService turns away a service account (ErrServiceAccount), after
+// its password or ticket was checked.
+func (s *Service) refuseService(ctx context.Context, u directory.User) error {
+	svc, err := s.IsServiceAccount(ctx, u)
+	if err != nil {
+		return err
+	}
+	if svc {
+		s.recordSignIn(ctx, u, audit.Failure, "service_account")
+		return ErrServiceAccount
+	}
+	return nil
 }
 
 func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome audit.Outcome, reason string) {
@@ -133,6 +150,12 @@ func (s *Service) advance(ctx context.Context, sess *UserSession, method string)
 		_ = s.EndSession(ctx, *sess)
 		return ErrAccountDisabled
 	}
+	if svc, err := s.IsServiceAccount(ctx, u); err != nil {
+		return err
+	} else if svc {
+		_ = s.EndSession(ctx, *sess)
+		return ErrServiceAccount
+	}
 	if method != "" && !slices.Contains(sess.Methods, method) {
 		sess.Methods = append(sess.Methods, method)
 	}
@@ -179,6 +202,12 @@ func (s *Service) SessionUser(ctx context.Context, sess UserSession) (directory.
 	// Disabled or expired since the session opened (possibly outside
 	// LibreDS): the session is worth nothing, not even Mon espace.
 	if !usable(u, s.now()) {
+		return directory.User{}, ErrSessionInvalid
+	}
+	// Moved into a service OU since.
+	if svc, err := s.IsServiceAccount(ctx, u); err != nil {
+		return directory.User{}, err
+	} else if svc {
 		return directory.User{}, ErrSessionInvalid
 	}
 	return u, nil
@@ -372,12 +401,17 @@ func (s *Service) allowed(ctx context.Context, clientID, userID string) (Client,
 	if !c.Enabled || c.Kind == KindService {
 		return c, ErrAppNotAllowed
 	}
-	if len(c.AllowedGroups) == 0 {
-		return c, nil
-	}
 	u, err := s.dir.User(ctx, userID)
 	if err != nil {
 		return c, fmt.Errorf("load user: %w", err)
+	}
+	if svc, err := s.IsServiceAccount(ctx, u); err != nil {
+		return c, err
+	} else if svc {
+		return c, fmt.Errorf("%w: %w", ErrAppNotAllowed, ErrServiceAccount)
+	}
+	if len(c.AllowedGroups) == 0 {
+		return c, nil
 	}
 	groups, err := s.dir.UserGroups(ctx, u)
 	if err != nil {

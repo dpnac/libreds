@@ -440,6 +440,8 @@ export interface SSOSettings {
 	issuer: string;
 	require_mfa: boolean;
 	session_hours: number;
+	/** GUIDs of the OUs of service accounts: no SSO sign-in, no second factor. */
+	service_ous: string[];
 	updated_at: string;
 	installed: boolean;
 	running: boolean;

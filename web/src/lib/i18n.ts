@@ -11,6 +11,7 @@ const errors: Record<string, string> = {
 	invalid_credentials: 'Identifiant ou mot de passe incorrect.',
 	invalid_code: 'Code incorrect ou expiré.',
 	reauth_required: 'Cette application demande de saisir à nouveau votre mot de passe.',
+	service_account: 'Ce compte de service ne peut pas se connecter au SSO.',
 	too_many_codes: 'Trop de codes incorrects : reconnectez-vous avec votre mot de passe.',
 	console_mfa: 'Votre double authentification est celle de votre compte d’administrateur : gérez-la depuis la console.',
 	rate_limited: 'Trop de tentatives. Réessayez dans une minute.',

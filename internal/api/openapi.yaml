@@ -2818,6 +2818,14 @@ paths:
                 issuer: { type: string, example: "https://sso.example.test" }
                 require_mfa: { type: boolean }
                 session_hours: { type: integer, minimum: 1, maximum: 720 }
+                service_ous:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, format: uuid }
+                  description: |
+                    GUIDs of organisational units (not CN=Users or CN=Computers:
+                    422 service_ous invalid). The SSO sessions and tokens of the
+                    accounts in an added OU end.
       responses:
         "200":
           description: Settings
@@ -3577,8 +3585,8 @@ paths:
       summary: Sign in with the directory password
       description: |
         Sets the `libreds_sso` cookie and returns the next stage. 401 invalid_credentials for an
-        unknown account or a wrong password; 403 account_disabled only with the right password;
-        429 after repeated failures per account and address.
+        unknown account or a wrong password; 403 account_disabled or service_account (an
+        account of a service OU) only with the right password; 429 after repeated failures per account and address.
       security: []
       requestBody:
         required: true
@@ -4229,6 +4237,13 @@ components:
         issuer: { type: string }
         require_mfa: { type: boolean }
         session_hours: { type: integer }
+        service_ous:
+          type: array
+          items: { type: string, format: uuid }
+          description: |
+            OUs of service accounts: their members (sub-OUs included) never
+            sign in to the single sign-on (403 service_account), so they are
+            never asked to set up a second factor.
         updated_at: { type: string, format: date-time }
         installed: { type: boolean, description: The libreds-hydra package is installed }
         running: { type: boolean, description: Hydra answers }
@@ -5033,7 +5048,7 @@ components:
           type: string
           description: |
             Stable error code, e.g. unauthorized, forbidden, stage_required,
-            invalid_credentials, invalid_code, too_many_codes, password_policy (details.problems:
+            invalid_credentials, invalid_code, too_many_codes, service_account, password_policy (details.problems:
             too_short, too_long, no_upper, no_lower, no_digit, no_special,
             contains_username), invalid_setup_token,
             validation_failed, rate_limited, not_found, setup_done,

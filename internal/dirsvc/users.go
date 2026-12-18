@@ -325,6 +325,13 @@ func (s *Service) MoveUser(ctx context.Context, id, ou string) (directory.User, 
 	if err != nil {
 		return directory.User{}, fmt.Errorf("move user: %w", err)
 	}
+	// Moved into an OU of service accounts: signed out of the single
+	// sign-on, which it may no longer use.
+	if r, ok := s.sessions.(ServiceAccountRevoker); ok {
+		if err := r.RevokeIfService(ctx, after); err != nil {
+			return directory.User{}, fmt.Errorf("revoke sessions: %w", err)
+		}
+	}
 	return after, s.record(ctx, audit.Entry{
 		Action: "users.move", TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login,
 		Before: map[string]string{"dn": before.DN}, After: map[string]string{"dn": after.DN},

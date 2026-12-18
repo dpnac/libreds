@@ -60,6 +60,12 @@ type CredentialRevoker interface {
 	RevokeUser(ctx context.Context, u directory.User) (int, error)
 }
 
+// ServiceAccountRevoker ends the sessions of an account moved into an OU
+// of service accounts (sso.Service).
+type ServiceAccountRevoker interface {
+	RevokeIfService(ctx context.Context, u directory.User) error
+}
+
 // SetRevoker sets what removes a leaving user's application passwords.
 func (s *Service) SetRevoker(r CredentialRevoker) { s.revoker = r }
 

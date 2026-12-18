@@ -151,7 +151,8 @@ const fieldLabels: Record<string, string> = {
 	description: 'Description',
 	vlan: 'VLAN',
 	clients: 'Clients RADIUS',
-	ids: 'Ordre'
+	ids: 'Ordre',
+	service_ous: 'OU des comptes de service'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',

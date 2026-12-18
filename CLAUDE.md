@@ -217,6 +217,11 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   127.0.0.1:`SysvolLocalPort`, compagnon sur 873, preuves HMAC du secret sur l'exporteur TLS,
   `libreds-dc sysvol-connect` via `RSYNC_CONNECT_PROG`, bascule par `Facts.SysvolTLS` et `sysvol_tls`).
   Test réel : `LIBREDS_TEST_RSYNC=1`.
+- Comptes de service (0.7.4, migration `0029`) : `sso_settings.service_ous` (GUID d'OU, pas `CN=Users`/`CN=Computers`) ;
+  `sso.IsServiceAccount` (DN résolus par `serviceOUDNs`, cache 1 min) refuse la connexion SSO (mot de passe, Kerberos :
+  `403 service_account` après vérification du secret, audit `service_account`), `SessionUser`, `advance` et `allowed`
+  (applications, `prompt=none`) ; sessions fermées à l'ajout d'une OU (`revokeServiceOUs`) et au déplacement par
+  `dirsvc.MoveUser` (`ServiceAccountRevoker`). Jamais de MFA demandée : ils ne passent jamais par le SSO.
 - SSO (`internal/sso`, migration `0017`) : Hydra (paquet `libreds-hydra`, `packaging/hydra/fetch.sh` vérifie
   l'empreinte, `build-deb.sh` construit un .deb par architecture en hook de goreleaser) lancé par libreds sur
   le primaire (`sso.Runner`, sockets Unix dans `/var/lib/libreds/hydra`, schéma `hydra`), proxy des chemins

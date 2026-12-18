@@ -30,7 +30,30 @@ Page **SSO & applications** de la console :
    d'authentification la configure à sa première connexion.
 3. **Durée de session** (8 h par défaut, de 1 à 720) : durée pendant laquelle l'utilisateur n'a pas à se
    reconnecter pour ouvrir une autre application.
-4. Cochez **Activer le SSO** et enregistrez. L'état passe à « En service » quand Hydra répond.
+4. **OU des comptes de service** (facultatif) : voir ci-dessous.
+5. Cochez **Activer le SSO** et enregistrez. L'état passe à « En service » quand Hydra répond.
+
+### Comptes de service
+
+Les comptes techniques (sauvegarde, liaison LDAP d'une application, imprimantes, scanners…) n'ont
+pas de personne derrière eux pour configurer une application d'authentification. Rangez-les dans une
+OU dédiée, par exemple `OU=Systeme,DC=entreprise,DC=lan`, et choisissez-la dans **OU des comptes de
+service** (plusieurs OU possibles, sous-OU comprises) :
+
+- ces comptes **ne se connectent jamais au SSO** (« Ce compte de service ne peut pas se connecter au
+  SSO », seulement avec le bon mot de passe ; tracé `sso.sign_in`, raison `service_account`), ni par mot
+  de passe ni par Kerberos ; ils ne sont donc **jamais invités à configurer la double authentification** ;
+- ils gardent l'annuaire (liaison LDAP, Kerberos, ouverture de session selon vos règles) et les mots de
+  passe d'application, créés par un administrateur depuis leur fiche ;
+- leurs sessions SSO et les jetons des applications sont fermés quand l'OU est ajoutée et quand LibreDS
+  déplace un compte dans l'OU. Un compte déplacé avec les outils AD (hors LibreDS) ne peut plus se
+  connecter ni ouvrir d'application, mais une application qui détient déjà un jeton de
+  rafraîchissement peut le renouveler jusqu'à son expiration (30 jours) : déplacez les comptes depuis
+  LibreDS.
+
+Ranger un compte dans cette OU lui retire l'accès au SSO sans rien lui donner : la double
+authentification ne peut pas être contournée ainsi. `CN=Users` et `CN=Computers` ne peuvent pas être
+choisis (ils contiennent tout le monde).
 
 Les secrets de Hydra (signature des jetons, cookies) sont générés à l'activation et chiffrés avec la clé
 maîtresse (`/var/lib/libreds/master.key`). Après un changement de l'adresse de l'émetteur, reconfigurez les applications : les jetons déjà émis

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ type fakeDir struct {
 	users     map[string]*directory.User // by GUID
 	passwords map[string]string          // by GUID
 	groups    map[string][]directory.Group
+	ous       []directory.OU
 }
 
 func newFakeDir() *fakeDir {
@@ -103,6 +105,22 @@ func (f *fakeDir) UserGroups(_ context.Context, u directory.User) ([]directory.G
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.groups[u.GUID], nil
+}
+
+func (f *fakeDir) OUs(_ context.Context) ([]directory.OU, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ous), nil
+}
+
+func (f *fakeDir) Users(_ context.Context) ([]directory.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]directory.User, 0, len(f.users))
+	for _, u := range f.users {
+		out = append(out, *u)
+	}
+	return out, nil
 }
 
 func (f *fakeDir) set(guid string, fn func(u *directory.User)) {

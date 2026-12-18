@@ -1,9 +1,9 @@
 <script lang="ts">
 	// Single sign-on: settings, OIDC applications and service accounts
 	// (OAuth 2.0 client credentials), served by Ory Hydra.
-	import { api, type ClientKind, type DirGroup, type GroupsClaim, type SSOClient, type TokenAuth, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
+	import { api, type ClientKind, type DirGroup, type DirOU, type GroupsClaim, type SSOClient, type TokenAuth, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
 	import { clientKindLabel, clientKinds, formatDate, relative, scopeLabels } from '#lib/i18n.ts';
-	import { dirErrorText } from '#lib/directory.ts';
+	import { baseDN, dirErrorText, ouPath } from '#lib/directory.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
@@ -12,6 +12,7 @@
 	let settings = $state<SSOSettings | null>(null);
 	let clients = $state<SSOClient[]>([]);
 	let groups = $state<DirGroup[]>([]);
+	let ous = $state<DirOU[]>([]);
 	let error = $state('');
 	let loaded = $state(false);
 	const write = $derived(can('sso.write'));
@@ -28,6 +29,7 @@
 			clients = (await api<{ clients: SSOClient[] | null }>('GET', '/sso/clients')).clients ?? [];
 			if (can('users.read')) {
 				groups = (await api<{ groups: DirGroup[] | null }>('GET', '/groups').catch(() => ({ groups: [] }))).groups ?? [];
+				ous = (await api<{ ous: DirOU[] | null }>('GET', '/ous').catch(() => ({ ous: [] }))).ous ?? [];
 			}
 		} catch (e) {
 			error = dirErrorText(e);
@@ -39,6 +41,10 @@
 	const issuer = $derived(settings?.issuer ?? '');
 	const apps = $derived(clients.filter((c) => c.kind !== 'service'));
 	const services = $derived(clients.filter((c) => c.kind === 'service'));
+	const ouName = (id: string) => {
+		const o = ous.find((x) => x.id.toLowerCase() === id.toLowerCase());
+		return o ? ouPath(o.dn, baseDN(o.dn)) : 'OU supprimée';
+	};
 	const groupName = (id: string) => groups.find((g) => g.id.toLowerCase() === id.toLowerCase())?.name ?? id;
 
 	// ------------------------------------------------------------ settings
@@ -46,6 +52,7 @@
 	let sIssuer = $state('');
 	let sMFA = $state(true);
 	let sHours = $state(8);
+	let sServiceOUs = $state<string[]>([]);
 	let sError = $state('');
 	let sBusy = $state(false);
 	function resetSettingsForm() {
@@ -54,10 +61,13 @@
 		sIssuer = settings.issuer || (typeof window !== 'undefined' ? window.location.origin : '');
 		sMFA = settings.require_mfa;
 		sHours = settings.session_hours;
+		sServiceOUs = [...(settings.service_ous ?? [])];
 	}
 	const settingsDirty = $derived(
 		!!settings &&
-			(sEnabled !== settings.enabled || sIssuer.trim() !== settings.issuer || sMFA !== settings.require_mfa || sHours !== settings.session_hours)
+			(sEnabled !== settings.enabled || sIssuer.trim() !== settings.issuer || sMFA !== settings.require_mfa ||
+				sHours !== settings.session_hours ||
+				sServiceOUs.join(',') !== (settings.service_ous ?? []).join(','))
 	);
 	async function saveSettings(e: SubmitEvent) {
 		e.preventDefault();
@@ -68,7 +78,8 @@
 				enabled: sEnabled,
 				issuer: sIssuer.trim(),
 				require_mfa: sMFA,
-				session_hours: Number(sHours)
+				session_hours: Number(sHours),
+				service_ous: sServiceOUs
 			});
 			resetSettingsForm();
 			toast('Réglages du SSO enregistrés');
@@ -318,6 +329,27 @@
 				>Durée de session (heures)
 				<input class="inp" type="number" min="1" max="720" bind:value={sHours} disabled={!write} />
 			</label>
+		</div>
+		<div class="field">
+			OU des comptes de service
+			<div class="row" style="flex-wrap: wrap; gap: 6px">
+				{#each sServiceOUs as o (o)}
+					<span class="chip">{ouName(o)}{#if write}<button type="button" class="x" aria-label="Retirer {ouName(o)}" onclick={() => (sServiceOUs = sServiceOUs.filter((x) => x !== o))}>✕</button>{/if}</span>
+				{:else}
+					<span class="muted small">Aucune</span>
+				{/each}
+				{#if write && ous.length}
+					<select class="inp" style="width: auto" aria-label="Ajouter une OU de comptes de service" onchange={(e) => { const v = e.currentTarget.value; if (v && !sServiceOUs.includes(v)) sServiceOUs = [...sServiceOUs, v]; e.currentTarget.value = ''; }}>
+						<option value="">Ajouter une OU…</option>
+						{#each ous.filter((o) => !o.container && !o.builtin && !sServiceOUs.includes(o.id)) as o (o.id)}<option value={o.id}>{ouPath(o.dn, baseDN(o.dn))}</option>{/each}
+					</select>
+				{/if}
+			</div>
+			<span class="muted small"
+				>Comptes techniques (sauvegarde, liaison LDAP, imprimantes…) : les comptes de ces OU, sous-OU comprises, ne se connectent jamais au SSO et ne
+				sont donc jamais invités à configurer la double authentification. Ils gardent l’annuaire (LDAP, Kerberos) et les mots de passe
+				d’application. Leurs sessions SSO sont fermées à l’ajout de l’OU ou à leur déplacement dans l’OU.</span
+			>
 		</div>
 		{#if sError}<div class="alert error">{sError}</div>{/if}
 		{#if write}

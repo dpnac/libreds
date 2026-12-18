@@ -41,6 +41,8 @@ func ssoError(err error) error {
 		return errorf(http.StatusConflict, "reauth_required", "the application asks to sign in again")
 	case errors.Is(err, sso.ErrConsoleMFA):
 		return errorf(http.StatusConflict, "console_mfa", "the second factor is the one of the console account: manage it from the console")
+	case errors.Is(err, sso.ErrServiceAccount):
+		return errorf(http.StatusForbidden, "service_account", "service accounts do not sign in to single sign-on")
 	case errors.Is(err, sso.ErrAppNotAllowed):
 		return errorf(http.StatusForbidden, "app_not_allowed", "this account may not use this application")
 	case errors.Is(err, sso.ErrChallenge):

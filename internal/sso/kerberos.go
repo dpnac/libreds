@@ -498,6 +498,9 @@ func (s *Service) SignInKerberos(ctx context.Context, header, ip, ua string) (st
 		s.recordSignIn(ctx, u, audit.Failure, "account_disabled")
 		return "", UserSession{}, ErrAccountDisabled
 	}
+	if err := s.refuseService(ctx, u); err != nil {
+		return "", UserSession{}, err
+	}
 	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodKerberos}}
 	stage, err := s.nextStage(ctx, u, tmp)
 	if err != nil {

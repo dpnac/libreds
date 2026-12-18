@@ -216,6 +216,7 @@ func TestSSOAPI(t *testing.T) {
 	if b := ro.must(200, "GET", "/sign-in", nil); b["enabled"] != true {
 		t.Fatalf("status = %v", b)
 	}
+	testServiceOUs(t, env, admin, ro)
 
 	// Sign-in: temporary password, then the authenticator app.
 	u := env.client()
@@ -969,4 +970,76 @@ func discovery(t *testing.T, c *client) map[string]any {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// testServiceOUs: the accounts of a service OU never sign in to the single
+// sign-on, so they are never asked to set up a second factor.
+func testServiceOUs(t *testing.T, env *testEnv, admin, ro *client) {
+	t.Helper()
+	var rootOU, usersID string
+	for _, o := range admin.must(200, "GET", "/ous", nil)["ous"].([]any) {
+		o := o.(map[string]any)
+		switch {
+		case o["name"] == "Utilisateurs":
+			rootOU = o["dn"].(string)
+		case o["container"] == true && o["name"] == "Users":
+			usersID = o["id"].(string)
+		}
+	}
+	ou := admin.must(201, "POST", "/ous", map[string]any{"name": "Systeme Test", "parent": rootOU})
+	ouID, ouDN := ou["id"].(string), ou["dn"].(string)
+	t.Cleanup(func() { admin.do("DELETE", "/ous/"+ouID, nil) })
+	const pw = "Service-passw0rd-1"
+	newUser := func(given, family, ou string) (string, string) {
+		t.Helper()
+		in := map[string]any{"given_name": given, "family_name": family}
+		if ou != "" {
+			in["ou"] = ou
+		}
+		u := admin.must(201, "POST", "/users", in)["user"].(map[string]any)
+		id := u["id"].(string)
+		t.Cleanup(func() { admin.do("DELETE", "/users/"+id, nil) })
+		admin.must(200, "POST", "/users/"+id+"/password", map[string]any{"password": pw, "must_change_password": false})
+		return id, u["login"].(string)
+	}
+	_, svcLogin := newUser("Sauvegarde", "Service", ouDN)
+	personID, personLogin := newUser("Hugo", "Petit", "")
+
+	// Before: asked to set up a second factor, like everyone.
+	svc := env.client()
+	if b := svc.must(200, "POST", "/sign-in", map[string]string{"username": svcLogin, "password": pw}); b["stage"] != sso.StageEnroll {
+		t.Fatalf("before = %v", b)
+	}
+	person := env.client()
+	if b := person.must(200, "POST", "/sign-in", map[string]string{"username": personLogin, "password": pw}); b["stage"] != sso.StageEnroll {
+		t.Fatalf("person = %v", b)
+	}
+
+	if f := fields(t, admin.do("PUT", "/sso/settings", map[string]any{"service_ous": []string{usersID}})); f["service_ous"] != "invalid" {
+		t.Fatalf("CN=Users as service OU: %v", f)
+	}
+	ro.expectErr(403, "forbidden", "PUT", "/sso/settings", map[string]any{"service_ous": []string{ouID}})
+	st := admin.must(200, "PUT", "/sso/settings", map[string]any{"service_ous": []string{ouID}})
+	if got, _ := st["service_ous"].([]any); len(got) != 1 || got[0] != ouID || st["require_mfa"] != true {
+		t.Fatalf("settings = %v", st)
+	}
+	if !strings.Contains(admin.do("GET", "/audit?action=sso.settings", nil).raw, ouID) {
+		t.Error("service OUs not in the audit log")
+	}
+	// The session opened before is over; the account no longer signs in.
+	svc.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
+	svc.expectErr(401, "invalid_credentials", "POST", "/sign-in", map[string]string{"username": svcLogin, "password": "Mauvais-passw0rd"})
+	svc.expectErr(403, "service_account", "POST", "/sign-in", map[string]string{"username": svcLogin, "password": pw})
+	// Others are not affected, until moved into the OU.
+	person.must(200, "GET", "/sign-in/session", nil)
+	admin.must(200, "POST", "/users/"+personID+"/move", map[string]any{"ou": ouDN})
+	person.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)
+	person.expectErr(403, "service_account", "POST", "/sign-in", map[string]string{"username": personLogin, "password": pw})
+
+	if st := admin.must(200, "PUT", "/sso/settings", map[string]any{"service_ous": []string{}}); len(st["service_ous"].([]any)) != 0 {
+		t.Fatalf("emptied = %v", st)
+	}
+	if b := svc.must(200, "POST", "/sign-in", map[string]string{"username": svcLogin, "password": pw}); b["stage"] != sso.StageEnroll {
+		t.Fatalf("after = %v", b)
+	}
 }
