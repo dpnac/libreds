@@ -211,8 +211,22 @@ func TestEnrollment(t *testing.T) {
 		t.Fatalf("same card twice: %v", err)
 	}
 	// A refusal does not use the code up: the right card can follow.
-	if _, err := s.Begin(ctx, e.Code, CardInfo{Serial: "87654321"}); err != nil {
+	pending, err := s.Begin(ctx, e.Code, CardInfo{Serial: "87654321"})
+	if err != nil {
 		t.Fatalf("other card: %v", err)
+	}
+	// The enrollment stops there; the next one of the card gets the same
+	// secrets (libreds-cli may have set them already).
+	e, err = s.NewEnrollment(ctx, userGUID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.Begin(ctx, e.Code, CardInfo{Serial: "87654321"})
+	if err != nil || again.PUK != pending.PUK || again.ManagementKey != pending.ManagementKey || again.Secret == pending.Secret {
+		t.Fatalf("enrollment again: %v (secrets kept: %v)", err, again.PUK == pending.PUK)
+	}
+	if pending.ManagementKey == b.ManagementKey || pending.PUK == b.PUK {
+		t.Fatal("two cards with the same secrets")
 	}
 	if _, err := s.Begin(ctx, e.Code, CardInfo{Serial: "55555555"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("code used twice: %v", err)
@@ -248,7 +262,7 @@ func TestEnrollment(t *testing.T) {
 		t.Fatalf("self enrollment while off: %v", err)
 	}
 	cards, err := s.Cards(ctx, userGUID)
-	if err != nil || len(cards) != 2 || cards[1].Status != StatusPending {
+	if err != nil || len(cards) != 3 || cards[1].Status != StatusPending || cards[2].Status != StatusPending {
 		t.Fatalf("cards = %v, %v", cards, err)
 	}
 }
@@ -257,7 +271,7 @@ func TestLifecycle(t *testing.T) {
 	s, dir := newService(t)
 	ctx := context.Background()
 	enable(t, s)
-	_, is := enroll(t, s, userGUID, "", "11111111")
+	first, is := enroll(t, s, userGUID, "", "11111111")
 	id, serial := is.Card.ID, is.Card.CertSerial
 
 	if _, err := s.Resume(ctx, id); !errors.Is(err, ErrState) {
@@ -322,6 +336,12 @@ func TestLifecycle(t *testing.T) {
 	}
 	if audit, _ := s.Cards(ctx, ""); len(audit) != 1 {
 		t.Fatalf("cards = %v", audit)
+	}
+
+	// The revoked card given again keeps the secrets set on it.
+	again, _ := enroll(t, s, userGUID, "", "11111111")
+	if again.PUK != first.PUK || again.ManagementKey != first.ManagementKey {
+		t.Fatal("revoked card enrolled again with new secrets")
 	}
 }
 

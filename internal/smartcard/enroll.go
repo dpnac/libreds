@@ -225,6 +225,7 @@ func (s *Service) Begin(ctx context.Context, code string, info CardInfo) (Begun,
 	err := db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var id, userID, cardID string
 		var renew *string
+		var reused bool
 		err := tx.QueryRow(ctx, `
 SELECT id, user_id, card_id::text FROM smartcard_enrollments
 WHERE code_hash = $1 AND status = 'new' AND expires_at > now() FOR UPDATE`, hashSecret(NormalizeCode(code))).Scan(&id, &userID, &renew)
@@ -275,11 +276,16 @@ WHERE code_hash = $1 AND status = 'new' AND expires_at > now() FOR UPDATE`, hash
 			if other != "" {
 				return ErrCardInUse
 			}
-			if out.PUK, err = newPUK(); err != nil {
+			if out.PUK, out.ManagementKey, reused, err = s.previousSecrets(ctx, tx, info.Serial); err != nil {
 				return err
 			}
-			if out.ManagementKey, err = randomHex(ManagementKeyLen); err != nil {
-				return err
+			if !reused {
+				if out.PUK, err = newPUK(); err != nil {
+					return err
+				}
+				if out.ManagementKey, err = randomHex(ManagementKeyLen); err != nil {
+					return err
+				}
 			}
 			if err := tx.QueryRow(ctx, `
 INSERT INTO smartcards (user_id, login, upn, card_serial, card_model, card_version, enrolled_by)
@@ -309,12 +315,39 @@ VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`, u.GUID, u.Login, u.UPN, info.
 			return fmt.Errorf("start smart card enrollment: %w", err)
 		}
 		return audit.Record(ctx, tx, audit.Entry{Action: "smartcard.enrollment_begin", TargetType: "smartcard", TargetID: cardID, TargetName: u.Login,
-			After: map[string]any{"enrollment": id, "renewal": out.Renewal, "card_serial": info.Serial, "card_model": info.Model}})
+			After: map[string]any{"enrollment": id, "renewal": out.Renewal, "card_serial": info.Serial, "card_model": info.Model, "secrets_reused": reused}})
 	})
 	if err != nil {
 		return Begun{}, err //nolint:wrapcheck // wrapped inside.
 	}
 	return out, nil
+}
+
+// previousSecrets returns the PUK and management key LibreDS set on a
+// card before (an enrollment that did not finish, or a revoked card
+// given again): the card still has them.
+func (s *Service) previousSecrets(ctx context.Context, tx pgx.Tx, serial string) (puk, mgmt string, found bool, err error) {
+	var id string
+	var sealedPUK, sealedMK []byte
+	err = tx.QueryRow(ctx, `
+SELECT id, puk, management_key FROM smartcards
+WHERE card_serial = $1 AND status IN ('pending', 'revoked') AND puk IS NOT NULL AND management_key IS NOT NULL
+ORDER BY updated_at DESC LIMIT 1`, serial).Scan(&id, &sealedPUK, &sealedMK)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, fmt.Errorf("read smart cards: %w", err)
+	}
+	p, err := s.box.Open(sealedPUK, pukAD(id))
+	if err != nil {
+		return "", "", false, fmt.Errorf("open smart card PUK: %w", err)
+	}
+	m, err := s.box.Open(sealedMK, mgmtAD(id))
+	if err != nil {
+		return "", "", false, fmt.Errorf("open smart card management key: %w", err)
+	}
+	return string(p), string(m), true, nil
 }
 
 // Issue signs the logon certificate for the key made on the card (the
@@ -379,6 +412,10 @@ UPDATE smartcards SET status = 'active', reason = '', upn = $2, cert_serial = $3
 			cardID, u.UPN, serialHex(cert.SerialNumber), der, cert.NotBefore, cert.NotAfter, audit.ActorFrom(ctx).Name); err != nil {
 			return fmt.Errorf("store smart card certificate: %w", err)
 		}
+		// Enrollments of this card that stopped before their certificate.
+		if _, err := tx.Exec(ctx, `DELETE FROM smartcards WHERE card_serial = $1 AND status = 'pending' AND id <> $2`, before.CardSerial, cardID); err != nil {
+			return fmt.Errorf("drop unfinished smart cards: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `UPDATE smartcard_enrollments SET status = 'done', secret_hash = NULL WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("end smart card enrollment: %w", err)
 		}
@@ -400,10 +437,12 @@ UPDATE smartcards SET status = 'active', reason = '', upn = $2, cert_serial = $3
 }
 
 // PruneEnrollments drops the cards of enrollments that never got a
-// certificate, a day after they expired.
+// certificate, 30 days after they expired (until then, a new enrollment
+// of the card gets the secrets that may already be on it).
 func (s *Service) PruneEnrollments(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `
 DELETE FROM smartcards c WHERE c.status = 'pending' AND c.cert_serial = ''
+  AND c.updated_at < now() - interval '30 days'
   AND NOT EXISTS (SELECT 1 FROM smartcard_enrollments e WHERE e.card_id = c.id AND e.expires_at > now() - interval '1 day')`); err != nil {
 		return fmt.Errorf("prune smart cards: %w", err)
 	}

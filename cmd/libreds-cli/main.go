@@ -1,5 +1,6 @@
 // Command libreds-cli is the LibreDS command for users: libreds-cli ssh
-// login gets a short SSH certificate approved in Mon espace.
+// login gets a short SSH certificate approved in Mon espace; libreds-cli
+// smartcard enroll prepares a PIV card for Windows and Linux logon.
 package main
 
 import (
@@ -31,6 +32,11 @@ const usage = `usage:
       lance « ssh login --if-needed » à chaque ouverture de session
   libreds-cli ssh known-hosts [--url URL] [--ca-file FICHIER] [--file FICHIER]
       fait confiance aux certificats d'hôte des serveurs du domaine (~/.ssh/known_hosts)
+  libreds-cli smartcard enroll [--url URL] [--ca-file FICHIER] [--code CODE] [--reader LECTEUR]
+      enrôle (ou renouvelle) une carte à puce ou clé PIV avec un code d'enrôlement donné dans
+      Mon espace ou par un administrateur : clé générée sur la carte, code PIN choisi ici
+  libreds-cli smartcard status [--reader LECTEUR]
+      affiche la carte insérée et son certificat d'ouverture de session
   libreds-cli version
 
 L'adresse de la console (--url) est retenue dans le fichier de configuration
@@ -48,6 +54,8 @@ func main() {
 		fmt.Println(version)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
+	case "smartcard":
+		err = smartcardCmd(os.Args[2:])
 	case "ssh":
 		if len(os.Args) < 3 {
 			fmt.Fprint(os.Stderr, usage)
