@@ -179,6 +179,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `.libreds-orig`, sudoers validé par `visudo -cf`). Règles HBAC/sudo par groupes (noms limités à lettres,
   chiffres, espaces, `. _ -`) ; aucune règle d'accès → `access_provider = deny`. Doc `docs/serveurs-linux.md`.
   Test réel : `LIBREDS_TEST_ADCLI=1` (adcli contre le DC de test, `dc1.<domaine>` dans `/etc/hosts`).
+  Serveur derrière un VPN (0.8.2) : `HostsFile` (nom complet sur `127.0.1.1`, ligne `# libreds-agent`, à la jonction
+  et à chaque synchronisation : sinon SSSD attend le DNS pour son propre nom et ne démarre plus, VPN coupé) ;
+  `ResolvConf` garde le premier serveur d'origine (`resolv.conf.libreds-orig`) après deux contrôleurs, avec
+  `options timeout:1 attempts:2`. Test réel : `LIBREDS_TEST_SSSD=1` (SSSD dans un espace de noms `unshare`, DNS muet).
   Agent commun `internal/agent` (inscription, synchro, état) + `agent.System` : `internal/linuxagent`,
   `internal/winagent` (Windows : `NetJoinDomain` non sécurisé avec le mot de passe à usage unique, NRPT,
   w32tm, sudo → Administrateurs, HBAC → `SeInteractiveLogonRight` par secedit + Utilisateurs du Bureau à

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/dpnac/libreds/internal/agent"
@@ -100,6 +101,9 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	scWasOn := scErr == nil
 	if err := a.applySmartCardFiles(p.SmartCard); err != nil {
 		return fmt.Errorf("cartes à puce : %w", err)
+	}
+	if err := a.applyHosts(p.Domain.Name); err != nil {
+		return fmt.Errorf("/etc/hosts : %w", err)
 	}
 	host, err := a.shortHostname()
 	if err != nil {
@@ -235,15 +239,70 @@ func (a *Linux) applyDNS(ctx context.Context, st *agent.State, d agentproto.Doma
 	if err == nil && fi.Mode()&os.ModeSymlink != 0 {
 		return errors.New("/etc/resolv.conf est géré par un autre service : faites résoudre le domaine par ses contrôleurs, puis relancez avec --no-dns")
 	}
-	conf := header + "search " + d.Name + "\n"
-	for i, ad := range addrs {
-		if i == 3 {
-			break // resolv.conf takes three servers
-		}
-		conf += "nameserver " + ad + "\n"
+	// The resolver found before the agent's first write (kept as
+	// .libreds-orig), else the current one.
+	orig, err := os.ReadFile(a.path(resolvConf + origSuffix))
+	if err != nil {
+		orig, _ = os.ReadFile(a.path(resolvConf))
 	}
-	_, err = a.put(resolvConf, []byte(conf), 0o644)
+	_, err = a.put(resolvConf, []byte(ResolvConf(d.Name, addrs, string(orig))), 0o644)
 	return err
+}
+
+// ResolvConf returns /etc/resolv.conf: the controllers first, which also
+// answer for the other names, then one of the system's former servers as
+// a fallback, so that a server whose controllers are only reachable
+// through a VPN can still resolve the VPN's own names to bring it up.
+// glibc moves to the next server only when one does not answer, never
+// on a negative answer: while a controller answers, the fallback is not
+// asked. resolv.conf takes three servers.
+func ResolvConf(domain string, controllers []string, orig string) string {
+	fallback := fallbackResolver(orig, controllers)
+	limit := 3
+	if fallback != "" {
+		limit = 2
+	}
+	var b strings.Builder
+	b.WriteString(header + "search " + domain + "\n")
+	for i, ad := range controllers {
+		if i == limit {
+			break
+		}
+		b.WriteString("nameserver " + ad + "\n")
+	}
+	if fallback != "" {
+		b.WriteString("nameserver " + fallback + "\n")
+	}
+	// A silent controller costs one second, not five, before the next.
+	b.WriteString("options timeout:1 attempts:2\n")
+	return b.String()
+}
+
+// fallbackResolver returns the first server of a former resolv.conf that
+// is neither a controller nor systemd-resolved's stub (unused when the
+// agent writes resolv.conf, since resolved is not running).
+func fallbackResolver(orig string, controllers []string) string {
+	if strings.HasPrefix(orig, header) {
+		return "" // already the agent's: the original is unknown
+	}
+	for _, l := range strings.Split(orig, "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 || f[0] != "nameserver" {
+			continue
+		}
+		ip := net.ParseIP(f[1])
+		if ip == nil || ip.IsUnspecified() || f[1] == "127.0.0.53" || f[1] == "127.0.0.54" {
+			continue
+		}
+		if slices.ContainsFunc(controllers, func(c string) bool {
+			cip := net.ParseIP(c)
+			return cip != nil && cip.Equal(ip)
+		}) {
+			continue
+		}
+		return ip.String()
+	}
+	return ""
 }
 
 // applyNTP synchronises the clock on the controllers: Kerberos refuses a

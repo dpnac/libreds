@@ -54,11 +54,12 @@ L'agent :
    unique et lui remet un secret propre (`/var/lib/libreds-agent/state.json`, lisible par root seul) ;
 2. confie les noms du domaine aux contrôleurs : avec systemd-resolved, seules les requêtes du domaine
    leur sont envoyées (`/etc/systemd/resolved.conf.d/libreds.conf`, `Domains=~domaine`) ; sinon
-   `/etc/resolv.conf` est réécrit (les contrôleurs relaient les autres noms). `--no-dns` laisse la
-   résolution telle quelle, si le domaine est déjà résolu par les contrôleurs ;
+   `/etc/resolv.conf` est réécrit : les contrôleurs d'abord (ils relaient les autres noms), puis l'un des
+   serveurs DNS d'origine en secours (voir [Serveur derrière un VPN](#serveur-derrière-un-vpn)). `--no-dns`
+   laisse la résolution telle quelle, si le domaine est déjà résolu par les contrôleurs ;
 3. synchronise l'horloge sur les contrôleurs (`/etc/chrony/conf.d/libreds.conf`) : Kerberos refuse un
    écart de plus de cinq minutes. `--no-ntp` laisse l'horloge telle quelle ;
-4. écrit `/etc/krb5.conf`, puis joint le domaine avec `adcli` en se connectant **comme compte
+4. écrit `/etc/krb5.conf` et le nom complet de l'ordinateur dans `/etc/hosts` (voir plus bas), puis joint le domaine avec `adcli` en se connectant **comme compte
    d'ordinateur** avec le mot de passe à usage unique (lu sur l'entrée standard, jamais en argument) ;
    adcli le remplace aussitôt par un mot de passe aléatoire que seul le serveur connaît
    (`/etc/krb5.keytab`) ;
@@ -123,6 +124,34 @@ La page **Ordinateurs** indique pour chaque serveur : « À jour » (règles act
 « En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes),
 « Jonction non terminée » (la commande `join` s'est arrêtée avant la fin : la relancer) ou « Erreur »
 avec le message de l'agent.
+
+## Serveur derrière un VPN
+
+Un serveur qui ne joint les contrôleurs que par un VPN doit continuer à démarrer et à remonter son VPN
+quand celui-ci est coupé. Depuis l'agent 0.8.2 :
+
+- **le nom de l'ordinateur est dans `/etc/hosts`** : à la jonction puis à chaque synchronisation, l'agent
+  vérifie qu'une ligne donne le nom complet (`serveur.entreprise.lan`). Sinon, il remplace la ligne
+  `127.0.1.1` (sous Debian, réservée au nom de la machine) par `127.0.1.1 serveur.entreprise.lan serveur`,
+  marquée `# libreds-agent` ; les autres lignes ne changent pas et le fichier d'origine est gardé en
+  `/etc/hosts.libreds-orig`. Sans cette ligne, SSSD cherche ce nom dans le DNS en démarrant ; si les
+  contrôleurs ne répondent pas, il dépasse son délai et ne démarre plus (`Failed to start sssd.service`,
+  `Failed to connect to backend server` dans `/var/log/sssd/sssd_nss.log`). C'est le cas d'une machine
+  clonée depuis un modèle, dont `/etc/hosts` porte encore le nom du modèle ;
+- **un serveur DNS de secours** : sans systemd-resolved, `/etc/resolv.conf` contient jusqu'à deux
+  contrôleurs, puis le premier serveur DNS d'origine (lu dans `/etc/resolv.conf.libreds-orig`), avec
+  `options timeout:1 attempts:2`. Le système ne s'adresse au serveur de secours que si aucun contrôleur ne
+  répond, jamais après une réponse négative : tant qu'un contrôleur répond, rien ne change. VPN coupé, les
+  noms publics (dont celui du serveur VPN) restent résolus, en une à deux secondes de plus. Le serveur de
+  secours reçoit alors aussi les noms du domaine, qu'il ne connaît pas ; l'identité des contrôleurs reste
+  vérifiée par Kerberos (clé de l'ordinateur), pas par le DNS.
+
+Avec systemd-resolved, seuls les noms du domaine vont aux contrôleurs : rien à faire.
+
+Réparer un serveur 0.8.1 qui ne démarre plus SSSD : ouvrir une session root sur sa console (mot de passe
+[LAPS](laps.md)) ou démarrer avec `init=/bin/bash` ajouté à la ligne `linux` de GRUB, puis corriger la
+ligne `127.0.1.1` de `/etc/hosts` avec le nom donné par `/etc/hostname` et redémarrer. La mise à jour de
+l'agent fait le reste.
 
 ## Mot de passe root (LAPS)
 

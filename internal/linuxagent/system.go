@@ -102,6 +102,9 @@ func (a *Linux) Join(ctx context.Context, st *agent.State, o agent.JoinOptions) 
 	if _, err := a.applyKerberos(d); err != nil {
 		return fmt.Errorf("kerberos : %w", err)
 	}
+	if err := a.applyHosts(d.Name); err != nil {
+		return fmt.Errorf("/etc/hosts : %w", err)
+	}
 	if err := a.joinDomain(ctx, st, d); err != nil {
 		return err
 	}

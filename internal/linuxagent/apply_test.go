@@ -211,11 +211,30 @@ func TestApplyDNSAndNTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = os.ReadFile(a.path(resolvConf))
-	if string(got) != header+"search example.test\nnameserver 192.0.2.10\nnameserver 198.51.100.20\n" {
+	// The former server stays as a fallback after the controllers.
+	if string(got) != header+"search example.test\nnameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 203.0.113.53\noptions timeout:1 attempts:2\n" {
 		t.Errorf("resolv.conf %q", got)
 	}
 	if orig, _ := os.ReadFile(a.path(resolvConf + origSuffix)); string(orig) != "nameserver 203.0.113.53\n" {
 		t.Errorf("orig %q", orig)
+	}
+	// Next run: the fallback comes from the kept original, not from the
+	// agent's own file.
+	if err := a.applyDNS(ctx, st, testPolicy.Domain); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(a.path(resolvConf)); string(again) != string(got) {
+		t.Errorf("resolv.conf %q", again)
+	}
+	// A 0.8.1 server: resolv.conf already the agent's, controllers only.
+	if err := os.WriteFile(a.path(resolvConf), []byte(header+"search example.test\nnameserver 192.0.2.10\nnameserver 198.51.100.20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.applyDNS(ctx, st, testPolicy.Domain); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := os.ReadFile(a.path(resolvConf)); string(again) != string(got) {
+		t.Errorf("0.8.1 resolv.conf not repaired: %q", again)
 	}
 	// A symlinked resolv.conf belongs to another service.
 	a = newTestAgent(t, r)
@@ -238,6 +257,34 @@ func TestApplyDNSAndNTP(t *testing.T) {
 	got, _ = os.ReadFile(a.path(chronyFile))
 	if string(got) != header+"server 192.0.2.10 iburst prefer\nserver 198.51.100.20 iburst prefer\n" || !r.ran("systemctl restart chrony") {
 		t.Errorf("chrony %q, calls %v", got, r.calls)
+	}
+}
+
+func TestResolvConf(t *testing.T) {
+	dcs := []string{"192.0.2.10", "198.51.100.20", "192.0.2.11"}
+	h := header + "search example.test\n"
+	opts := "options timeout:1 attempts:2\n"
+	for _, tc := range []struct {
+		name, orig, want string
+	}{
+		{"fallback after two controllers", "search lan\nnameserver 203.0.113.53\nnameserver 203.0.113.54\n",
+			h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 203.0.113.53\n" + opts},
+		{"no former server", "", h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 192.0.2.11\n" + opts},
+		{"former server is a controller", "nameserver 192.0.2.10\nnameserver 203.0.113.53\n",
+			h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 203.0.113.53\n" + opts},
+		{"resolved stub skipped", "nameserver 127.0.0.53\noptions edns0\n",
+			h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 192.0.2.11\n" + opts},
+		{"local cache kept", "# dnsmasq\nnameserver 127.0.0.1\n",
+			h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 127.0.0.1\n" + opts},
+		{"IPv6", "nameserver 2001:db8::53\n", h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 2001:db8::53\n" + opts},
+		{"agent's own file", header + "nameserver 203.0.113.53\n", h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 192.0.2.11\n" + opts},
+		{"garbage", "nameserver\nnameserver not-an-ip\nnameserver 0.0.0.0\n", h + "nameserver 192.0.2.10\nnameserver 198.51.100.20\nnameserver 192.0.2.11\n" + opts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ResolvConf("example.test", dcs, tc.orig); got != tc.want {
+				t.Errorf("got\n%s\nwant\n%s", got, tc.want)
+			}
+		})
 	}
 }
 
