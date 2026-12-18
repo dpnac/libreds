@@ -124,7 +124,7 @@ func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSess
 	if err != nil {
 		return "", err
 	}
-	if mfa.TOTP && !slices.Contains(sess.Methods, MethodOTP) && !slices.Contains(sess.Methods, MethodRecovery) {
+	if mfa.TOTP && !strongMethod(sess.Methods) {
 		return StageMFA, nil
 	}
 	if u.MustChangePassword {
@@ -134,7 +134,8 @@ func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSess
 	if err != nil {
 		return "", err
 	}
-	if st.RequireMFA && !mfa.TOTP {
+	// A smart card is a second factor: no authenticator app to set up.
+	if st.RequireMFA && !mfa.TOTP && !slices.Contains(sess.Methods, MethodCertificate) {
 		return StageEnroll, nil
 	}
 	return StageFull, nil
@@ -412,7 +413,11 @@ func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserS
 	}
 	amr := slices.Clone(sess.Methods)
 	acr := "1"
-	if slices.Contains(amr, MethodOTP) || slices.Contains(amr, MethodRecovery) {
+	if slices.Contains(amr, MethodCertificate) {
+		// RFC 8176: a key held by hardware, unlocked by its PIN.
+		amr = append(amr, "hwk", "pin")
+	}
+	if strongMethod(amr) {
 		amr = append(amr, "mfa")
 		acr = "2"
 	}

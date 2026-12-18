@@ -86,6 +86,9 @@ type Service struct {
 	challenges challengeTimes
 	// svcOUs: the DNs of the service OUs.
 	svcOUs serviceOUCache
+	// certVerify names the account of a sign-in certificate (nil: no
+	// certificate sign-in).
+	certVerify CertificateVerifier
 
 	syncMu sync.Mutex
 }

@@ -51,9 +51,14 @@ const cardCols = `id, user_id, login, upn, status, card_kind, card_serial, card_
 	not_before, not_after, reason, enrolled_by, created_at, updated_at`
 
 func scanCard(row pgx.Row) (Card, error) {
+	return scanCardWith(row)
+}
+
+// scanCardWith reads cardCols followed by extra columns.
+func scanCardWith(row pgx.Row, extra ...any) (Card, error) {
 	var c Card
-	err := row.Scan(&c.ID, &c.UserID, &c.Login, &c.UPN, &c.Status, &c.CardKind, &c.CardSerial, &c.CardModel, &c.CardVersion, &c.CertSerial,
-		&c.NotBefore, &c.NotAfter, &c.Reason, &c.EnrolledBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(append([]any{&c.ID, &c.UserID, &c.Login, &c.UPN, &c.Status, &c.CardKind, &c.CardSerial, &c.CardModel, &c.CardVersion, &c.CertSerial,
+		&c.NotBefore, &c.NotAfter, &c.Reason, &c.EnrolledBy, &c.CreatedAt, &c.UpdatedAt}, extra...)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, ErrNotFound
 	}
