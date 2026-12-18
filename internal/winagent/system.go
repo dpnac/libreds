@@ -121,6 +121,9 @@ type Windows struct {
 	Host Host
 	// TempDir receives the files of secedit (the state directory).
 	TempDir string
+	// PrepareDir creates or secures the state directory (nil:
+	// PrepareStateDir).
+	PrepareDir func(dir string) ([]string, error)
 }
 
 // Facts implements agent.System.
@@ -150,13 +153,24 @@ func addresses() []string {
 	return out
 }
 
-// ProtectDir implements agent.System: SYSTEM and Administrators only
-// (ProgramData is readable by every user).
-func (w *Windows) ProtectDir(dir string) error {
-	_, err := w.Run(context.Background(), "icacls", dir, "/inheritance:r",
-		"/grant:r", "*"+SIDSystem+":(OI)(CI)F", "/grant:r", "*"+SIDAdministrators+":(OI)(CI)F")
+// ProtectDir implements agent.System: see CreateStateDir.
+func (w *Windows) ProtectDir(dir string) error { return w.CreateStateDir(dir) }
+
+// CreateStateDir implements agent.StateDirCreator: the folders are
+// created with SYSTEM and the Administrators only, owned by the
+// Administrators; a folder another user made first is moved aside
+// (PrepareStateDir).
+func (w *Windows) CreateStateDir(dir string) error {
+	prepare := w.PrepareDir
+	if prepare == nil {
+		prepare = PrepareStateDir
+	}
+	moved, err := prepare(dir)
+	for _, m := range moved {
+		w.Log.Warn("dossier non créé par un administrateur mis à l'écart : à examiner, puis supprimer", "dossier", m)
+	}
 	if err != nil {
-		return fmt.Errorf("protect %s: %w", dir, err)
+		return fmt.Errorf("state directory: %w", err)
 	}
 	return nil
 }

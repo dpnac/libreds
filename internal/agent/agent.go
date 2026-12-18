@@ -222,7 +222,17 @@ type JoinOptions struct {
 	DNS string
 }
 
+// StateDirCreator is a System that creates the state directory itself,
+// protected from the start (Windows: ProgramData lets any user create a
+// folder there first).
+type StateDirCreator interface {
+	CreateStateDir(dir string) error
+}
+
 func (a *Agent) mkStateDir() error {
+	if c, ok := a.System.(StateDirCreator); ok {
+		return c.CreateStateDir(a.StateDir) //nolint:wrapcheck // wrapped by the system.
+	}
 	if err := os.MkdirAll(a.StateDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", a.StateDir, err)
 	}

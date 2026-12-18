@@ -100,13 +100,19 @@ func runService() error {
 		runLoop(ctx, newAgent(consoleLog()))
 		return nil
 	}
+	// The folder is created protected, or secured, before anything is
+	// written there; one another user made first is moved aside.
 	dir := winagent.StateDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
+	moved, err := winagent.PrepareStateDir(dir)
+	if err != nil {
+		return fmt.Errorf("state directory: %w", err)
 	}
 	w := &logFile{path: filepath.Join(dir, "agent.log"), max: 5 << 20}
 	defer w.Close()
 	log := slog.New(slog.NewTextHandler(w, nil))
+	for _, m := range moved {
+		log.Warn("dossier non créé par un administrateur mis à l'écart : à examiner, puis supprimer", "dossier", m)
+	}
 	if err := svc.Run(serviceName, &handler{a: newAgent(log)}); err != nil {
 		return fmt.Errorf("service: %w", err)
 	}
