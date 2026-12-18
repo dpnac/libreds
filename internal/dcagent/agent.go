@@ -109,6 +109,11 @@ type Agent struct {
 	radiusRestart func(ctx context.Context) error
 	radiusStop    func(ctx context.Context) error
 	ntlmAuth      func(ctx context.Context, input string) (string, error)
+
+	// TACACS+ (tacacs.go): server state and listen address (":49" when
+	// empty).
+	tacacs     tacacsRuntime
+	tacacsAddr string
 }
 
 // New returns an Agent using the real system.
@@ -348,6 +353,7 @@ func (a *Agent) facts(ctx context.Context) dcproto.Facts {
 func (a *Agent) Run(ctx context.Context) error {
 	a.Log.Info("libreds-dc started", "version", a.Version, "url", a.state.URL, "role", a.state.Role)
 	a.ctx = ctx
+	a.resumeTACACS()
 	go func() {
 		if err := a.ServeRADIUS(ctx); err != nil {
 			a.Log.Error("RADIUS helper socket unavailable", "err", err)

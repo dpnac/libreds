@@ -85,6 +85,9 @@ const (
 
 	// ReasonCommand: the rule does not allow the command.
 	ReasonCommand = "command_denied"
+	// ReasonUnsupported: a request the server does not handle (password
+	// change, PPP, unencrypted packets...).
+	ReasonUnsupported = "unsupported"
 )
 
 // MaxTACACSPatterns bounds each list of command patterns.
