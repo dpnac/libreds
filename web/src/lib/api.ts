@@ -712,3 +712,69 @@ export interface RadiusEvent {
 	rule: string;
 	vlan: string;
 }
+
+/** State of the TACACS+ server on a domain controller. */
+export interface TacacsController {
+	controller_id: string;
+	hostname: string;
+	running: boolean;
+	revision: string;
+	error?: string;
+	reported_at: string;
+}
+
+/** TACACS+ settings and the controllers' state. */
+export interface TacacsOverview {
+	enabled: boolean;
+	updated_at: string;
+	updated_by?: string;
+	controllers: TacacsController[];
+	port: number;
+}
+
+/** A network device whose administrators sign in through TACACS+. */
+export interface TacacsDevice {
+	id: string;
+	name: string;
+	address: string;
+	description: string;
+	enabled: boolean;
+	secret_hint: string;
+	created_at: string;
+	created_by?: string;
+	updated_at: string;
+	last_seen_at?: string;
+}
+
+/** A TACACS+ rule: groups given a privilege level and commands on some devices. */
+export interface TacacsRule {
+	id: string;
+	name: string;
+	position: number;
+	groups: string[];
+	devices: string[];
+	privilege: number;
+	allow_commands: string[];
+	deny_commands: string[];
+	enabled: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+/** A sign-in, command or accounting record reported by a controller. */
+export interface TacacsEvent {
+	id: number;
+	at: string;
+	controller_id?: string;
+	controller: string;
+	device_id?: string;
+	device: string;
+	username: string;
+	remote: string;
+	kind: 'login' | 'command' | 'accounting';
+	result: 'accept' | 'reject' | 'start' | 'stop' | 'update';
+	reason: string;
+	rule: string;
+	privilege: number;
+	command: string;
+}

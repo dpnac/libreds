@@ -59,7 +59,7 @@ export const nav: NavGroup[] = [
 		items: [
 			{ path: '/app-passwords', label: 'Mots de passe d’application', phase: 1, perm: 'users.read' },
 			{ path: '/ssh', label: 'Autorité SSH', phase: 1, perm: 'devices.read' },
-			{ path: '/radius', label: 'Wi-Fi & VPN (RADIUS)', phase: 1, perm: 'devices.read' },
+			{ path: '/radius', label: 'Wi-Fi, VPN & réseau (RADIUS, TACACS+)', phase: 1, perm: 'devices.read' },
 			{ path: '/mfa', label: 'MFA & jetons', phase: 5 },
 			{ path: '/certificates', label: 'Certificats', phase: 4 }
 		]

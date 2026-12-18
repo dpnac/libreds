@@ -60,6 +60,8 @@ const errors: Record<string, string> = {
 	ssh_disabled: 'L’autorité de certification SSH n’est pas activée.',
 	radius_client_exists: 'Un client RADIUS porte déjà ce nom ou cette adresse.',
 	radius_client_in_use: 'Une politique RADIUS nomme ce client : retirez-le d’abord de la politique.',
+	tacacs_device_exists: 'Un équipement TACACS+ porte déjà ce nom ou cette adresse.',
+	tacacs_device_in_use: 'Une règle TACACS+ nomme cet équipement : retirez-le d’abord de la règle.',
 	ssh_login_refused: 'Ce compte ne peut pas recevoir de certificat SSH.',
 	ssh_code_unknown: 'Ce code est inconnu, expiré ou déjà utilisé : relancez « libreds-cli ssh login ».',
 	kerberos_disabled: 'La connexion Kerberos n’est pas activée.',
@@ -337,3 +339,11 @@ export const radiusReasons: Record<string, string> = {
 	error: 'erreur'
 };
 export const radiusMethods: Record<string, string> = { peap: 'PEAP-MSCHAPv2', mschap: 'MS-CHAP', pap: 'PAP' };
+export const tacacsReasons: Record<string, string> = {
+	...radiusReasons,
+	no_rule: 'aucune règle',
+	command_denied: 'commande non autorisée',
+	unsupported: 'demande non prise en charge'
+};
+export const tacacsKinds: Record<string, string> = { login: 'Connexion', command: 'Commande', accounting: 'Comptabilité' };
+export const tacacsAccounting: Record<string, string> = { start: 'Début', stop: 'Fin', update: 'Suivi' };

@@ -10,6 +10,18 @@
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
+	import Tacacs from './Tacacs.svelte';
+
+	// RADIUS (Wi-Fi, 802.1X, VPN) or TACACS+ (administrators of network
+	// devices), kept in the address (#tacacs).
+	let section = $state<'radius' | 'tacacs'>('radius');
+	onMount(() => {
+		if (location.hash === '#tacacs') section = 'tacacs';
+	});
+	function showSection(s: 'radius' | 'tacacs') {
+		section = s;
+		history.replaceState(history.state, '', s === 'tacacs' ? '#tacacs' : location.pathname + location.search);
+	}
 
 	let overview = $state<RadiusOverview | null>(null);
 	let clients = $state<RadiusClient[]>([]);
@@ -251,24 +263,43 @@
 	}
 </script>
 
-<svelte:head><title>Wi-Fi & VPN (RADIUS) — LibreDS</title></svelte:head>
+<svelte:head><title>{section === 'tacacs' ? 'Équipements réseau (TACACS+)' : 'Wi-Fi & VPN (RADIUS)'} — LibreDS</title></svelte:head>
 
 <div class="page-head">
 	<div>
-		<div class="muted small">Authentification / Wi-Fi & VPN (RADIUS)</div>
-		<h1>Wi-Fi & VPN (RADIUS)</h1>
-		<p>
-			FreeRADIUS, installé et configuré par LibreDS sur chaque <a href="/controllers">contrôleur de domaine</a>, authentifie le Wi-Fi d’entreprise
-			(WPA2/WPA3-Entreprise), le 802.1X filaire et le VPN avec les comptes de l’annuaire. Les politiques choisissent les groupes autorisés et le
-			VLAN attribué.
-		</p>
+		<div class="muted small">Authentification / Wi-Fi, VPN & réseau</div>
+		<h1>{section === 'tacacs' ? 'Équipements réseau (TACACS+)' : 'Wi-Fi & VPN (RADIUS)'}</h1>
+		{#if section === 'tacacs'}
+			<p>
+				Les <a href="/controllers">contrôleurs de domaine</a> authentifient les administrateurs des commutateurs, routeurs et pare-feu avec les
+				comptes de l’annuaire (TACACS+), leur donnent un niveau de privilège, autorisent leurs commandes une à une et tracent chacune.
+			</p>
+		{:else}
+			<p>
+				FreeRADIUS, installé et configuré par LibreDS sur chaque <a href="/controllers">contrôleur de domaine</a>, authentifie le Wi-Fi d’entreprise
+				(WPA2/WPA3-Entreprise), le 802.1X filaire et le VPN avec les comptes de l’annuaire. Les politiques choisissent les groupes autorisés et le
+				VLAN attribué.
+			</p>
+		{/if}
 	</div>
-	{#if canWrite && overview?.enabled}
+	{#if section === 'radius' && canWrite && overview?.enabled}
 		{#if tab === 'clients'}<button type="button" class="btnp" onclick={() => openClient(null)}>+ Client RADIUS</button>{/if}
 		{#if tab === 'rules'}<button type="button" class="btnp" onclick={() => openRule(null)}>+ Politique</button>{/if}
 	{/if}
 </div>
 
+<div class="seg" role="tablist" aria-label="Protocole">
+	<button type="button" role="tab" aria-selected={section === 'radius'} class:on={section === 'radius'} onclick={() => showSection('radius')}>
+		RADIUS <span class="muted small">Wi-Fi, 802.1X, VPN</span>
+	</button>
+	<button type="button" role="tab" aria-selected={section === 'tacacs'} class:on={section === 'tacacs'} onclick={() => showSection('tacacs')}>
+		TACACS+ <span class="muted small">administration des équipements</span>
+	</button>
+</div>
+
+{#if section === 'tacacs'}
+	<Tacacs />
+{:else}
 {#if error}<div class="alert error" style="margin: 12px 0">{error}</div>{/if}
 
 {#if overview}
@@ -445,6 +476,7 @@
 		<p class="muted small">Conservé 90 jours. Les refus d’un équipement inconnu ou d’un secret erroné n’atteignent pas LibreDS : voyez le journal de FreeRADIUS (<code>journalctl -u freeradius</code>).</p>
 	{/if}
 {/if}
+{/if}
 
 {#if cOpen}
 	<Modal title={cEdit ? `Modifier « ${cEdit.name} »` : 'Nouveau client RADIUS'} onclose={() => (cOpen = false)}>
@@ -538,6 +570,10 @@
 {/if}
 
 <style>
+	.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 3px; gap: 3px; margin-top: 14px; flex-wrap: wrap; }
+	.seg button { font: inherit; font-size: 14px; font-weight: 600; border: 0; background: transparent; border-radius: 7px; padding: 7px 14px; cursor: pointer; color: var(--text); }
+	.seg button.on { background: var(--accent-bg); color: var(--link); }
+	.seg .small { font-weight: 400; margin-left: 4px; }
 	.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 	.kv { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 14px; }
 	.fp { overflow-wrap: anywhere; }

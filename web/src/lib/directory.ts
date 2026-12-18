@@ -151,6 +151,10 @@ const fieldLabels: Record<string, string> = {
 	description: 'Description',
 	vlan: 'VLAN',
 	clients: 'Clients RADIUS',
+	devices: 'Équipements',
+	privilege: 'Niveau de privilège',
+	allow_commands: 'Commandes autorisées',
+	deny_commands: 'Commandes interdites',
 	ids: 'Ordre',
 	service_ous: 'OU des comptes de service'
 };
