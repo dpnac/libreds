@@ -42,7 +42,7 @@
 				de toutes les applications ouvertes avec ce compte dans ce navigateur.
 			</p>
 			<div style="display: flex; gap: 8px; flex-wrap: wrap">
-				<button class="btn primary" disabled={busy} onclick={() => send(true)}>Se déconnecter</button>
+				<button type="button" class="btnp" disabled={busy} onclick={() => send(true)}>Se déconnecter</button>
 				<a class="btn" href="/compte">Rester connecté</a>
 			</div>
 		{:else}

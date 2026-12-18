@@ -490,7 +490,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	}
 
 	// Groups: the application asks only for openid, profile and email
-	// (like NetBird's embedded Dex) but receives the user's groups.
+	// (like an identity broker) but receives the user's groups.
 	dn := admin.must(200, "GET", "/users/"+uid, nil)["dn"].(string)
 	var gids []string
 	for _, name := range []string{"Test SSO Wiki", "Test SSO Autre"} {

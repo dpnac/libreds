@@ -498,8 +498,8 @@
 				<span class="muted small">Adresse source des requêtes de l’équipement (ou de son contrôleur Wi-Fi), vue par les contrôleurs de domaine.</span>
 			</label>
 			<label class="field">Description<input class="inp" bind:value={cDescription} maxlength="256" placeholder="Bâtiment A, rez-de-chaussée" /></label>
-			<label class="row" style="align-items: flex-start">
-				<input type="checkbox" bind:checked={cRequireMA} style="margin-top: 3px" />
+			<label class="row" style="align-items: flex-start; flex-wrap: nowrap; gap: 10px">
+				<input type="checkbox" bind:checked={cRequireMA} style="margin-top: 3px; flex: none" />
 				<span>
 					Exiger Message-Authenticator (recommandé)
 					<span class="muted small" style="display: block">Protège contre BlastRADIUS (CVE-2024-3596) : les requêtes sans cet attribut sont ignorées. Décochez seulement pour un équipement ancien qui ne l’envoie pas en PAP ou MS-CHAP ; FreeRADIUS l’exige alors dès qu’il l’a reçu une fois.</span>

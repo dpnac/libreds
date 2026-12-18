@@ -42,6 +42,7 @@
 </script>
 
 {#if replace && !setup}
+	<p class="muted small" style="margin: 0">L’application actuelle cessera de fonctionner : confirmez d’abord avec l’un de ses codes.</p>
 	<CurrentCode action="Continuer" onsubmit={begin} oncancel={() => oncancel?.()} />
 {:else}
 <form class="stack" onsubmit={confirm}>
