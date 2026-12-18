@@ -42,6 +42,11 @@ const (
 	// passwords (LAPS).
 	DevicesSecrets Permission = "devices.secrets"
 	PoliciesWrite  Permission = "policies.write"
+	// ControllersSecrets shows and changes the root password of the
+	// controllers' hosts: the whole domain (and the master key on the
+	// primary). Only "*" grants it: no built-in role but the global
+	// administrator, never a service account.
+	ControllersSecrets Permission = "controllers.secrets"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

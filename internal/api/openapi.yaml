@@ -1238,7 +1238,7 @@ paths:
       tags: [devices]
       operationId: revealControllerLAPS
       summary: Show the root password of a controller's host (recorded in the audit; it changes some hours later)
-      x-permission: devices.secrets
+      x-permission: controllers.secrets
       responses:
         "200":
           description: Password
@@ -1255,7 +1255,7 @@ paths:
       tags: [devices]
       operationId: rotateControllerLAPS
       summary: Ask the companion for a new root password at its next request
-      x-permission: devices.secrets
+      x-permission: controllers.secrets
       responses:
         "200":
           description: Status

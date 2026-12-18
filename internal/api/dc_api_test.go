@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -139,6 +140,18 @@ func TestControllersAPI(t *testing.T) {
 	}
 	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/reveal", nil)
 	ro.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/rotate", nil)
+	// The devices administrator reads the computers' passwords, not the
+	// controllers' root (audit item 8).
+	dev := env.client()
+	pass = admin.must(201, "POST", "/admins", map[string]any{"username": "postes1", "roles": []string{"device_admin"}})["initial_password"].(string)
+	dev.must(200, "POST", "/auth/login", map[string]string{"username": "postes1", "password": pass})
+	dev.enroll()
+	dev.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Postes-passw0rd1"})
+	dev.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/reveal", nil)
+	dev.expectErr(403, "forbidden", "POST", "/controllers/"+id1+"/laps/rotate", nil)
+	if b := dev.must(200, "GET", "/auth/session", nil); slices.Contains(b["permissions"].([]any), any("controllers.secrets")) {
+		t.Fatalf("device admin permissions = %v", b["permissions"])
+	}
 	// A console session is no companion credential.
 	ro.expectErr(401, "unauthorized", "POST", "/dc/poll", nil)
 	ro.expectErr(401, "unauthorized", "POST", "/dc/policy", nil)

@@ -15,6 +15,8 @@
 	let settings = $state<DeviceSettings | null>(null);
 	let error = $state('');
 	const canSecrets = $derived(can('devices.secrets'));
+	// The controllers' root password: the global administrator only.
+	const canControllerSecrets = $derived(can('controllers.secrets'));
 	const canPolicies = $derived(can('policies.write'));
 
 	async function load() {
@@ -244,7 +246,7 @@
 		<div style="overflow-x: auto">
 			<table class="t" style="min-width: 760px">
 				<thead>
-					<tr><th>Contrôleur</th><th>Compte</th><th>Changé</th><th>Prochain changement</th><th>État</th>{#if canSecrets}<th></th>{/if}</tr>
+					<tr><th>Contrôleur</th><th>Compte</th><th>Changé</th><th>Prochain changement</th><th>État</th>{#if canControllerSecrets}<th></th>{/if}</tr>
 				</thead>
 				<tbody>
 					{#each controllers as c (c.id)}
@@ -255,7 +257,7 @@
 							<td class="small">{c.laps.set_at ? formatDate(c.laps.set_at) : '—'}{#if c.laps.revealed_at}<div class="muted">affiché {relative(c.laps.revealed_at)} par {c.laps.revealed_by}</div>{/if}</td>
 							<td class="small">{c.laps.next_change ? formatDate(c.laps.next_change) : '—'}</td>
 							<td><span class="chip {cls}" title={help}>{label}</span>{#if cls === 'bad'}<div class="small bad-t err">{c.laps.error}</div>{/if}</td>
-							{#if canSecrets}
+							{#if canControllerSecrets}
 								<td style="text-align: right" class="nowrap">
 									{#if c.laps.set_at}<button type="button" class="btn sm" onclick={() => reveal(ofController(c))}>Afficher</button>{/if}
 									{#if c.laps.enabled && c.laps.supported}<button type="button" class="lnk" onclick={() => rotate(ofController(c))}>Renouveler</button>{/if}
