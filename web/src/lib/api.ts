@@ -801,6 +801,7 @@ export interface SmartcardSettings {
 	enabled: boolean;
 	validity_days: number;
 	self_enroll: boolean;
+	self_unblock: boolean;
 	ca?: string;
 	ca_sha256?: string;
 	ca_not_after?: string;
@@ -851,10 +852,20 @@ export interface SmartcardEnrollment {
 	expires_at: string;
 }
 
+/** One-time code typed in libreds-cli smartcard unblock (forgotten or blocked PIN). */
+export interface SmartcardUnblockCode {
+	id: string;
+	code: string;
+	login: string;
+	card: string;
+	expires_at: string;
+}
+
 /** Smart cards in Mon espace. */
 export interface AccountSmartcards {
 	enabled: boolean;
 	self_enroll?: boolean;
+	self_unblock?: boolean;
 	mfa?: boolean;
 	cards?: Smartcard[];
 }

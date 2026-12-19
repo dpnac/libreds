@@ -90,6 +90,9 @@ const errors: Record<string, string> = {
 	smartcard_limit: 'Ce compte a déjà le nombre maximal de cartes.',
 	smartcard_self_enroll: 'L’enrôlement depuis Mon espace est désactivé : demandez un code à un administrateur.',
 	smartcard_in_use: 'Cette carte est déjà enregistrée.',
+	smartcard_self_unblock: 'Le déblocage depuis Mon espace est désactivé : demandez un code à un administrateur.',
+	smartcard_token: 'LibreDS ne conserve pas le PUK d’un token : il se débloque avec l’outil de son fabricant.',
+	smartcard_other_card: 'Ce n’est pas la carte de ce code.',
 	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
 };
 

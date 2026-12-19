@@ -2,17 +2,20 @@
 	// Mon espace: the user's smart cards, a code to enroll or renew one
 	// with libreds-cli (after a code of the second factor), a lost card.
 	import { onMount } from 'svelte';
-	import { api, type AccountSmartcards, type Smartcard, type SmartcardEnrollment } from '#lib/api.ts';
+	import { api, type AccountSmartcards, type Smartcard, type SmartcardEnrollment, type SmartcardUnblockCode as UnblockCode } from '#lib/api.ts';
 	import { errorMessage, formatDay, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import Modal from '#lib/components/Modal.svelte';
 	import SmartcardCode from '#lib/components/SmartcardCode.svelte';
+	import SmartcardUnblockCode from '#lib/components/SmartcardUnblockCode.svelte';
 
 	let data = $state<AccountSmartcards>({ enabled: false });
 	let error = $state('');
 	let asking = $state<{ renew?: Smartcard } | null>(null);
 	let enrollment = $state<SmartcardEnrollment | null>(null);
 	let lost = $state<Smartcard | null>(null);
+	let unblockAsk = $state<Smartcard | null>(null);
+	let unblock = $state<UnblockCode | null>(null);
 
 	async function load() {
 		data = await api<AccountSmartcards>('GET', '/account/smartcards').catch(() => ({ enabled: false }));
@@ -26,6 +29,11 @@
 		});
 		asking = null;
 		await load();
+	}
+	async function getUnblock(code: string) {
+		if (!unblockAsk) return;
+		unblock = await api<UnblockCode>('POST', `/account/smartcards/${unblockAsk.id}/unblock`, { current_code: code });
+		unblockAsk = null;
 	}
 	async function declareLost() {
 		if (!lost) return;
@@ -65,6 +73,9 @@
 				{#if c.status === 'active' && data.self_enroll && data.mfa}
 					<button type="button" class="btn sm" onclick={() => (asking = { renew: c })}>Renouveler</button>
 				{/if}
+				{#if c.status === 'active' && c.card_kind !== 'token' && data.self_unblock && data.mfa}
+					<button type="button" class="btn sm" onclick={() => (unblockAsk = c)}>Code PIN oublié ou bloqué</button>
+				{/if}
 				{#if c.status === 'active' || c.status === 'suspended'}
 					<button type="button" class="lnk danger-t" onclick={() => (lost = c)}>Carte perdue</button>
 				{/if}
@@ -72,6 +83,14 @@
 		{:else}
 			<span class="muted small">Aucune carte.</span>
 		{/each}
+		{#if cards.some((c) => c.status === 'active')}
+			<p class="muted small" style="margin: 0">
+				Code PIN oublié ou bloqué ?
+				{#if data.self_unblock && data.mfa}Obtenez un code de déblocage ci-dessus (carte ou clé PIV).{:else if data.self_unblock}Configurez d’abord la double
+					authentification, ou demandez un code de déblocage à votre administrateur.{:else}Demandez un code de déblocage à votre administrateur.{/if}
+				Un token se débloque avec l’outil de son fabricant.
+			</p>
+		{/if}
 		{#if error}<div class="alert error">{error}</div>{/if}
 	</section>
 {/if}
@@ -90,6 +109,27 @@
 		<div class="stack">
 			<SmartcardCode {enrollment} windowsLink="/api/v1/account/ssh/cli/windows" />
 			<div class="row" style="justify-content: flex-end"><button type="button" class="btnp" onclick={() => (enrollment = null)}>Terminé</button></div>
+		</div>
+	</Modal>
+{/if}
+
+{#if unblockAsk}
+	<Modal title="Débloquer le code PIN" onclose={() => (unblockAsk = null)}>
+		<div class="stack">
+			<p class="small" style="margin: 0">
+				Confirmez avec votre double authentification : un code de déblocage à usage unique sera affiché, pour choisir un nouveau code PIN
+				sur le poste où la carte est insérée.
+			</p>
+			<CurrentCode action="Obtenir le code" onsubmit={getUnblock} oncancel={() => (unblockAsk = null)} />
+		</div>
+	</Modal>
+{/if}
+
+{#if unblock}
+	<Modal title="Code de déblocage" onclose={() => (unblock = null)}>
+		<div class="stack">
+			<SmartcardUnblockCode {unblock} windowsLink="/api/v1/account/ssh/cli/windows" />
+			<div class="row" style="justify-content: flex-end"><button type="button" class="btnp" onclick={() => (unblock = null)}>Terminé</button></div>
 		</div>
 	</Modal>
 {/if}

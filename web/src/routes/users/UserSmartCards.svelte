@@ -8,6 +8,7 @@
 	import Modal from '#lib/components/Modal.svelte';
 	import SmartcardChange from '#lib/components/SmartcardChange.svelte';
 	import SmartcardCode from '#lib/components/SmartcardCode.svelte';
+	import SmartcardUnblockAdmin from '#lib/components/SmartcardUnblockAdmin.svelte';
 
 	let { user }: { user: DirUser } = $props();
 
@@ -16,6 +17,7 @@
 	let error = $state('');
 	let enrollment = $state<SmartcardEnrollment | null>(null);
 	let changing = $state<{ card: Smartcard; action: 'suspend' | 'revoke' } | null>(null);
+	let unblocking = $state<Smartcard | null>(null);
 	const canWrite = $derived(can('smartcards.write'));
 
 	async function load(id: string) {
@@ -77,6 +79,7 @@
 					<div class="row" style="gap: 6px">
 						{#if c.status === 'active'}
 							<button type="button" class="lnk" onclick={() => newCode(c)}>Renouveler</button>
+							{#if c.card_kind !== 'token'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
 							<button type="button" class="lnk" onclick={() => (changing = { card: c, action: 'suspend' })}>Suspendre</button>
 						{/if}
 						{#if c.status === 'suspended'}<button type="button" class="lnk" onclick={() => resume(c)}>Réactiver</button>{/if}
@@ -106,6 +109,10 @@
 
 {#if changing}
 	<SmartcardChange card={changing.card} action={changing.action} onclose={() => ((changing = null), load(user.id))} />
+{/if}
+
+{#if unblocking}
+	<SmartcardUnblockAdmin card={unblocking} onclose={() => (unblocking = null)} />
 {/if}
 
 <style>

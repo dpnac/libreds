@@ -177,7 +177,8 @@ Différences avec une clé PIV :
   mot de passe → carte à puce** (ou l'outil du fabricant), puis recommencez avec un nouveau code.
 - Le nombre d'essais restants n'est pas toujours connu : `libreds-cli` s'arrête après deux codes PIN refusés,
   ou dès que le token signale son dernier essai.
-- Un PIN bloqué se débloque avec l'outil du fabricant (code d'administration).
+- Un PIN bloqué se débloque avec l'outil du fabricant (code d'administration) : LibreDS ne conserve aucun
+  secret d'un token, le déblocage en libre-service (ci-dessous) ne s'applique qu'aux cartes PIV.
 - La clé (RSA 2048) est créée à côté de celles déjà présentes, qui ne sont pas touchées ; seuls les anciens
   certificats et clés de LibreDS sont retirés au renouvellement.
 - Le format des clés écrites dépend du pilote : enrôlez de préférence le token sur le système où il servira
@@ -192,6 +193,34 @@ donne un code de renouvellement. `libreds-cli smartcard enroll` demande alors le
 s'arrête quand il ne reste qu'un essai), génère une nouvelle clé et écrit le nouveau certificat. Le code PIN,
 le PUK et la clé de gestion ne changent pas ; l'ancien certificat est révoqué. Un token est reconnu par son
 numéro ou par le certificat LibreDS qu'il porte (Windows et Linux ne le numérotent pas de la même façon).
+
+## Code PIN oublié ou bloqué (0.8.5)
+
+Après trois codes PIN faux, une carte PIV se bloque. LibreDS conserve chiffré le PUK qu'il a posé à
+l'enrôlement (jamais affiché) : la carte se débloque sans administrateur et sans réenrôlement, le certificat ne
+change pas.
+
+1. **Mon espace** → **Cartes à puce** → **Code PIN oublié ou bloqué** sur la carte : confirmer avec la double
+   authentification (code TOTP ou code de secours). Un **code de déblocage** à usage unique (15 minutes)
+   s'affiche. Sans double authentification, ou si le réglage **Déblocage du code PIN depuis Mon espace** est
+   décoché (page **Cartes à puce**), un administrateur donne le code : **Débloquer le PIN** sur la fiche de
+   l'utilisateur ou dans la liste des cartes (permission `smartcards.write` ; `admins.write` pour un compte
+   privilégié). Un nouveau code annule les codes de déblocage non utilisés de la carte.
+2. Sur le poste où la carte est insérée :
+
+   ```bash
+   libreds-cli smartcard unblock --url https://console.entreprise.lan
+   ```
+
+   `libreds-cli` demande le code de déblocage, vérifie que c'est bien la carte de ce code (une autre carte est
+   refusée avant tout essai du PUK), fait choisir le **nouveau code PIN** (6 à 8 caractères, mêmes règles qu'à
+   l'enrôlement ; il ne quitte pas le poste), débloque la carte avec le PUK, puis **remplace le PUK** par une
+   nouvelle valeur aléatoire que la console conserve chiffrée.
+
+Le nouveau PUK reste en attente côté console jusqu'à la confirmation de `libreds-cli`. Si la confirmation se
+perd (réseau coupé), la carte fonctionne déjà ; le déblocage suivant essaie l'un puis l'autre PUK et remet la
+console d'accord. Un **PUK bloqué** (trois PUK faux) ne laisse que la réinitialisation de la carte
+(`ykman piv reset` pour une YubiKey) et un nouvel enrôlement.
 
 ## Suspendre, révoquer
 
@@ -286,11 +315,11 @@ l'indique et le mot de passe reste possible.
 
 `smartcard.settings_update`, `smartcard.enrollment_create` (création d'un code), `smartcard.enrollment_begin`
 (début de l'enrôlement par `libreds-cli`), `smartcard.issue` et `smartcard.renew`, `smartcard.suspend`,
-`smartcard.resume`, `smartcard.revoke`, `smartcard.kdc_cert` (certificat d'un contrôleur). Jamais le PUK, la
-clé de gestion ni le code PIN.
+`smartcard.resume`, `smartcard.revoke`, `smartcard.kdc_cert` (certificat d'un contrôleur),
+`smartcard.unblock_create` (code de déblocage, `self` s'il vient de Mon espace), `smartcard.unblock_begin` et
+`smartcard.unblock` (PIN débloqué, nouveau PUK confirmé). Jamais le PUK, la clé de gestion ni le code PIN.
 
 ## Pas encore pris en charge
 
-Prévu dans les versions 0.8.x : déblocage du PIN en libre-service depuis Mon espace (avec le PUK scellé, clés
-PIV seulement), fichier `.p12` sur clé USB pour les usages secondaires et S/MIME. Le Wi-Fi, le 802.1X et le
+Prévu dans les versions 0.8.x : fichier `.p12` sur clé USB pour les usages secondaires et S/MIME. Le Wi-Fi, le 802.1X et le
 VPN par la carte (EAP-TLS) sont décrits dans [radius.md](radius.md#eap-tls--carte-à-puce-clé-piv-token-084). FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.

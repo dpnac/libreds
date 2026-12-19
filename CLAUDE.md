@@ -358,6 +358,13 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   compagnon ajoute `tls-config libreds_tls_client` (`libreds/clients.pem`) et `tls` au module `eap`, et en post-auth
   `if (&TLS-Client-Cert-Serial)` → `libreds_authz_tls` (helper `authz tls`, `certificateLogin`, raison
   `certificate_refused`, compte = celui de la carte). Test réel : `TestRADIUSReal` (eapol_test `eap=TLS`).
+  Déblocage du PIN (0.8.5, migration `0037`) : codes de `smartcard_enrollments` avec `purpose = 'unblock'` (les
+  routes d'enrôlement filtrent `purpose = 'enroll'`), donnés par `POST /smartcards/{id}/unblock` ou
+  `POST /account/smartcards/{id}/unblock` (`ProveCode`, réglage `self_unblock`) ; PIV seulement (`ErrToken`),
+  carte active. `BeginUnblock` (numéro de la carte vérifié : `ErrWrongCard`) renvoie `puk` et `new_puk` ; le nouveau
+  est scellé dans `smartcards.puk_next` (mêmes données associées `smartcard-puk:`) et réutilisé tant que
+  `FinishUnblock` ne l'a pas promu en `puk`. `scenroll.Unblock` : nouveau PIN choisi sur le poste,
+  `ResetPIN` avec `puk` puis `new_puk` si refusé, `ChangePUK`, confirmation (`libreds-cli smartcard unblock`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

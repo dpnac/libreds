@@ -24,7 +24,7 @@ import (
 // card. Until then the card holds either: libreds-cli tries both, and a
 // later unblock hands out the same pair (never a third value).
 
-// ErrWrongCard: the card presented is not the one the code is for.
+// ErrWrongCard is returned when the card presented is not the one the code is for.
 var ErrWrongCard = errors.New("smartcard: not the card of this code")
 
 // UnblockCode is an unblock code, shown once.

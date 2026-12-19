@@ -7,6 +7,7 @@
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import SmartcardChange from '#lib/components/SmartcardChange.svelte';
+	import SmartcardUnblockAdmin from '#lib/components/SmartcardUnblockAdmin.svelte';
 
 	let settings = $state<SmartcardSettings | null>(null);
 	let controllers = $state<SmartcardKDC[]>([]);
@@ -15,6 +16,7 @@
 	let filter = $state('');
 	let statusFilter = $state('');
 	let changing = $state<{ card: Smartcard; action: 'suspend' | 'revoke' } | null>(null);
+	let unblocking = $state<Smartcard | null>(null);
 	const canSettings = $derived(can('settings.write'));
 	const canWrite = $derived(can('smartcards.write'));
 
@@ -40,7 +42,7 @@
 	$effect(() => {
 		if (settings) days = settings.validity_days;
 	});
-	async function save(patch: Partial<Pick<SmartcardSettings, 'enabled' | 'validity_days' | 'self_enroll'>>, done: string) {
+	async function save(patch: Partial<Pick<SmartcardSettings, 'enabled' | 'validity_days' | 'self_enroll' | 'self_unblock'>>, done: string) {
 		try {
 			settings = await api<SmartcardSettings>('PUT', '/smartcards/settings', patch);
 			toast(done);
@@ -129,6 +131,12 @@
 				onchange={(e) => save({ self_enroll: e.currentTarget.checked }, e.currentTarget.checked ? 'Enrôlement depuis Mon espace autorisé' : 'Enrôlement depuis Mon espace désactivé')} />
 			<span><b>Enrôlement depuis Mon espace</b> — l’utilisateur obtient lui-même un code après sa double authentification</span>
 		</label>
+		<label class="row check">
+			<input type="checkbox" checked={settings.self_unblock} disabled={!canSettings}
+				onchange={(e) => save({ self_unblock: e.currentTarget.checked }, e.currentTarget.checked ? 'Déblocage depuis Mon espace autorisé' : 'Déblocage depuis Mon espace désactivé')} />
+			<span><b>Déblocage du code PIN depuis Mon espace</b> — code PIN oublié ou bloqué : l’utilisateur obtient un code de déblocage après sa
+				double authentification ; la carte PIV est débloquée sur le poste avec le PUK conservé par LibreDS, qui n’est jamais affiché</span>
+		</label>
 		<p class="muted small" style="margin: 0">
 			Désactiver retire la configuration PKINIT des contrôleurs et la confiance des postes ; les cartes et l’autorité sont conservées.
 			Modifié le {formatDate(settings.updated_at)}{settings.updated_by ? ` par ${settings.updated_by}` : ''}.
@@ -206,6 +214,7 @@
 							<td class="small">{c.enrolled_by || '—'}</td>
 							<td class="actions">
 								{#if canWrite}
+									{#if c.status === 'active' && c.card_kind !== 'token'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
 									{#if c.status === 'active'}<button type="button" class="lnk" onclick={() => (changing = { card: c, action: 'suspend' })}>Suspendre</button>{/if}
 									{#if c.status === 'suspended'}<button type="button" class="lnk" onclick={() => resume(c)}>Réactiver</button>{/if}
 									{#if c.status === 'active' || c.status === 'suspended'}<button type="button" class="lnk danger-t" onclick={() => (changing = { card: c, action: 'revoke' })}>Révoquer</button>{/if}
@@ -223,6 +232,10 @@
 
 {#if changing}
 	<SmartcardChange card={changing.card} action={changing.action} onclose={() => ((changing = null), load())} />
+{/if}
+
+{#if unblocking}
+	<SmartcardUnblockAdmin card={unblocking} onclose={() => (unblocking = null)} />
 {/if}
 
 <style>
