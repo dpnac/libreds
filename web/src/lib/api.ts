@@ -685,6 +685,22 @@ export interface SSHPermit {
 }
 
 /** SSH certificate authority (administrators). */
+export interface SMTPSettings {
+	host: string;
+	port: number;
+	security: 'starttls' | 'tls' | 'none';
+	username: string;
+	password_set: boolean;
+	from: string;
+	from_name: string;
+	configured: boolean;
+	status: 'unverified' | 'ok' | 'failed';
+	last_error?: string;
+	checked_at?: string;
+	updated_at: string;
+	updated_by?: string;
+}
+
 export interface SSHSettings {
 	enabled: boolean;
 	user_validity_hours: number;

@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/radius"
@@ -411,7 +412,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mail.New(e.pool, box), SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {

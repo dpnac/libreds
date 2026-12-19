@@ -4224,6 +4224,82 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SSHUserCertificate" }
         "400": { $ref: "#/components/responses/Error" }
+  /smtp:
+    get:
+      tags: [system]
+      operationId: getSMTPSettings
+      summary: SMTP server LibreDS sends e-mail through (the password is never returned)
+      x-permission: system.read
+      responses:
+        "200":
+          description: SMTP settings and the result of the last send
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMTPSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [system]
+      operationId: updateSMTPSettings
+      summary: Change the SMTP server
+      description: >
+        Fields left out are kept. The password is sealed with the master key;
+        an empty password removes it, an empty host turns sending off. A
+        change of server, port, security, account, sender or password makes
+        the status unverified. Without encryption (security none), an account
+        is only accepted for a relay on the loopback. Field error codes:
+        invalid, required, too_long, auth_requires_tls. Audit: smtp.settings
+        (never the password).
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SMTPSettingsInput" }
+      responses:
+        "200":
+          description: SMTP settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMTPSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /smtp/test:
+    post:
+      tags: [system]
+      operationId: testSMTP
+      summary: Send a test message
+      description: >
+        Sends a test message to an address and keeps the result as the status
+        of the settings. 409 smtp_not_configured without a server or sender;
+        502 smtp_unreachable, smtp_tls, smtp_auth, smtp_rejected or
+        smtp_failed when the server refuses (details.message: its answer).
+        Audit: smtp.test (recipient, error code).
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: string, format: email }
+      responses:
+        "200":
+          description: Message accepted by the server; settings with the new status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMTPSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+
   /branding:
     get:
       tags: [branding]
@@ -5220,6 +5296,32 @@ components:
       properties:
         label: { type: string, maxLength: 40 }
         url: { type: string, description: "https:// or mailto: address" }
+    SMTPSettings:
+      type: object
+      properties:
+        host: { type: string, description: Name or address of the server (empty, sending is off) }
+        port: { type: integer }
+        security: { type: string, enum: [starttls, tls, none] }
+        username: { type: string }
+        password_set: { type: boolean }
+        from: { type: string, description: Sender address }
+        from_name: { type: string, description: Sender name }
+        configured: { type: boolean, description: A server and a sender are set }
+        status: { type: string, enum: [unverified, ok, failed] }
+        last_error: { type: string, description: Answer of the server at the last failure }
+        checked_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    SMTPSettingsInput:
+      type: object
+      properties:
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        security: { type: string, enum: [starttls, tls, none] }
+        username: { type: string }
+        password: { type: string, description: Empty removes it }
+        from: { type: string }
+        from_name: { type: string }
     Branding:
       type: object
       properties:

@@ -23,6 +23,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
@@ -109,6 +110,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		SSH:       sshSvc,
 		RADIUS:    radiusSvc,
 		SmartCard: scSvc,
+		Mail:      mail.New(pool, box),
 	})
 	if err != nil {
 		t.Fatal(err)

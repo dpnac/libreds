@@ -383,6 +383,13 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `GET /sign-ins` (`audit.read`, `summary` 24 h sur la première page). `GET /mfa/overview` (`users.read`) :
   `sso.MFAOverview` (requêtes groupées `user_mfa`, `smartcards`, dernières connexions, `LinkedMFAAll`), `admins`
   par `auth.AccountsMFA` si `admins.read`. Pages `web/src/routes/sign-ins` et `web/src/routes/mfa`.
+- Envoi d'e-mails (0.9.1, migration `0039`, table `smtp_settings` à une ligne) : `internal/mail` (`mail.Service` :
+  `Settings`, `UpdateSettings`, `Send`, `Test`) ; mot de passe scellé (données associées `smtp-password`), jamais
+  renvoyé (`password_set`) ni audité (`auditView`) ; `starttls` (exigé), `tls` implicite (TLS 1.2+, `RootCAs` pour les
+  tests) ou `none` (compte refusé hors boucle locale : `auth_requires_tls`) ; AUTH PLAIN, sinon LOGIN ; messages en
+  texte UTF-8 quoted-printable, `Auto-Submitted`. Statut `unverified` | `ok` | `failed` (`last_error` = réponse du
+  serveur) mis à jour par chaque envoi. Routes `GET /smtp` (`system.read`), `PUT /smtp` et `POST /smtp/test`
+  (`settings.write`, limité ; `409 smtp_not_configured`, `502 smtp_<code>`). Page `web/src/routes/smtp`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

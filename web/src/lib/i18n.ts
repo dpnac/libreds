@@ -94,6 +94,12 @@ const errors: Record<string, string> = {
 	smartcard_token: 'LibreDS ne conserve pas le PUK d’un token ni d’un fichier : un token se débloque avec l’outil de son fabricant.',
 	smartcard_files: 'Les fichiers de certificat (.p12) ne sont pas autorisés.',
 	smartcard_other_card: 'Ce n’est pas la carte de ce code.',
+	smtp_not_configured: 'Renseignez d’abord le serveur et l’expéditeur, puis enregistrez.',
+	smtp_unreachable: 'Serveur SMTP injoignable : vérifiez le nom, le port et le pare-feu.',
+	smtp_tls: 'Échec du chiffrement : le serveur ne propose pas STARTTLS ou son certificat n’est pas reconnu.',
+	smtp_auth: 'Le serveur SMTP a refusé l’utilisateur ou le mot de passe.',
+	smtp_rejected: 'Le serveur SMTP a refusé l’expéditeur ou le destinataire.',
+	smtp_failed: 'Le serveur SMTP n’a pas accepté le message.',
 	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
 };
 
@@ -205,6 +211,8 @@ export const actionLabels: Record<string, string> = {
 	'sso.kerberos.enable': 'Connexion Kerberos activée ou désactivée',
 	'sso.kerberos.delete': 'Compte Kerberos du SSO supprimé',
 	'branding.update': 'Personnalisation modifiée',
+	'smtp.settings': 'Serveur d’envoi d’e-mails modifié',
+	'smtp.test': 'E-mail de test',
 	'sso.client.create': 'Application SSO créée',
 	'sso.client.update': 'Application SSO modifiée',
 	'sso.client.delete': 'Application SSO supprimée',

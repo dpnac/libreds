@@ -32,6 +32,7 @@ import (
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
@@ -79,6 +80,9 @@ type Options struct {
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
 	SmartCard *smartcard.Service
+	// Mail sends e-mail through the SMTP server set in the console
+	// (nil: the SMTP routes answer 404).
+	Mail *mail.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
 	// AgentDir holds the agent installers and libreds-cli for Windows,
@@ -120,6 +124,7 @@ type Server struct {
 	ssh       *sshca.Service
 	radius    *radius.Service
 	smartcard *smartcard.Service
+	mail      *mail.Service
 	agentMSI  *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -150,6 +155,7 @@ func New(o Options) (*Server, error) {
 		devices:    o.Devices,
 		ssh:        o.SSH,
 		radius:     o.RADIUS,
+		mail:       o.Mail,
 		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
@@ -304,6 +310,9 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/dns/zones/{zone}/records", access: full, perm: rbac.DNSWrite, handler: s.addDNSRecord},
 		{method: "DELETE", path: "/dns/zones/{zone}/records/{id}", access: full, perm: rbac.DNSWrite, handler: s.deleteDNSRecord},
 
+		{method: "GET", path: "/smtp", access: full, perm: rbac.SystemRead, handler: s.smtpSettings},
+		{method: "PUT", path: "/smtp", access: full, perm: rbac.SettingsWrite, handler: s.updateSMTPSettings},
+		{method: "POST", path: "/smtp/test", access: full, perm: rbac.SettingsWrite, limited: true, handler: s.testSMTP},
 		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},
 		{method: "POST", path: "/endpoints", access: full, perm: rbac.SettingsWrite, handler: s.createEndpoint},
 		{method: "PUT", path: "/endpoints/settings", access: full, perm: rbac.SettingsWrite, handler: s.updateEndpointSettings},
