@@ -16,7 +16,10 @@ import (
 	"github.com/dpnac/libreds/internal/agentproto"
 )
 
-var _ agent.SSHHostSystem = (*Linux)(nil)
+var (
+	_ agent.SSHHostSystem = (*Linux)(nil)
+	_ agent.SSHKeysSystem = (*Linux)(nil)
+)
 
 func TestPrincipals(t *testing.T) {
 	passwd := "root:x:0:0:root:/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\n"
@@ -73,7 +76,7 @@ func TestApplySSH(t *testing.T) {
 	}
 
 	// No SSH server: nothing.
-	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err != nil || len(r.calls) != 0 {
 		t.Fatalf("without sshd: %v, %v", err, r.calls)
 	}
 	if _, ok := a.SSHHostKey(); ok {
@@ -81,32 +84,32 @@ func TestApplySSH(t *testing.T) {
 	}
 	// sshd_config without the drop-in directory: said, nothing written.
 	write(sshdConfig, "PermitRootLogin no\n")
-	if err := a.applySSH(ctx, pol, false); err == nil || !strings.Contains(err.Error(), "sshd_config.d") {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err == nil || !strings.Contains(err.Error(), "sshd_config.d") {
 		t.Fatalf("err = %v", err)
 	}
 	write(sshdConfig, "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n")
 
 	// Configured, checked, reloaded.
-	if err := a.applySSH(ctx, pol, false); err != nil {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(read(sshUserCAFile), userCA+"\n") || read(sshdDropIn) != SSHDConf(false) || !r.ran("sshd -t") || !r.ran("systemctl reload ssh") {
+	if !strings.Contains(read(sshUserCAFile), userCA+"\n") || read(sshdDropIn) != SSHDConf(SSHDOptions{CA: true}) || !r.ran("sshd -t") || !r.ran("systemctl reload ssh") {
 		t.Fatalf("drop-in %q, calls %v", read(sshdDropIn), r.calls)
 	}
-	if !strings.Contains(SSHDConf(false), "AuthorizedPrincipalsCommand /usr/bin/libreds-agent ssh-principals %u\n") {
-		t.Fatal(SSHDConf(false))
+	if !strings.Contains(SSHDConf(SSHDOptions{CA: true}), "AuthorizedPrincipalsCommand /usr/bin/libreds-agent ssh-principals %u\n") {
+		t.Fatal(SSHDConf(SSHDOptions{CA: true}))
 	}
-	if !strings.Contains(SSHDConf(false), "RevokedKeys /etc/ssh/libreds_revoked.krl\n") || len(read(sshRevoked)) == 0 {
+	if !strings.Contains(SSHDConf(SSHDOptions{CA: true}), "RevokedKeys /etc/ssh/libreds_revoked.krl\n") || len(read(sshRevoked)) == 0 {
 		t.Fatalf("revocation list missing: %q", read(sshRevoked))
 	}
 	r.calls = nil
-	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err != nil || len(r.calls) != 0 {
 		t.Fatalf("unchanged: %v, %v", err, r.calls)
 	}
 	// Revoked certificates: a new list, read by sshd at each connection.
 	empty := read(sshRevoked)
 	pol.RevokedSerials = []uint64{42, 7}
-	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 || read(sshRevoked) == empty {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err != nil || len(r.calls) != 0 || read(sshRevoked) == empty {
 		t.Fatalf("revoked: %v, %v", err, r.calls)
 	}
 	if _, err := os.Stat(a.path(sshRevoked) + origSuffix); !os.IsNotExist(err) {
@@ -135,20 +138,20 @@ func TestApplySSH(t *testing.T) {
 	if err := a.InstallSSHHostCertificate(ctx, st, cert); err != nil {
 		t.Fatal(err)
 	}
-	if h, _ := a.SSHHostKey(); h.Certificate != strings.TrimSpace(cert) || read(sshdDropIn) != SSHDConf(true) || !r.ran("systemctl reload ssh") {
+	if h, _ := a.SSHHostKey(); h.Certificate != strings.TrimSpace(cert) || read(sshdDropIn) != SSHDConf(SSHDOptions{CA: true, HostCert: true}) || !r.ran("systemctl reload ssh") {
 		t.Fatalf("after install: %q, %v", read(sshdDropIn), r.calls)
 	}
 
 	// A configuration sshd refuses is not left in place.
 	write(sshdDropIn, "# old\n")
 	r.fail = func(name string, _ []string) bool { return name == "sshd" }
-	if err := a.applySSH(ctx, pol, false); err == nil || read(sshdDropIn) != "# old\n" {
+	if err := a.applySSH(ctx, agentproto.Policy{SSH: pol}, false); err == nil || read(sshdDropIn) != "# old\n" {
 		t.Fatalf("refused: %v, %q", err, read(sshdDropIn))
 	}
 	r.fail = nil
 
 	// Off: everything the agent wrote goes.
-	if err := a.applySSH(ctx, nil, false); err != nil {
+	if err := a.applySSH(ctx, agentproto.Policy{}, false); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{sshdDropIn, sshUserCAFile, sshHostCert, sshRevoked} {
@@ -158,5 +161,110 @@ func TestApplySSH(t *testing.T) {
 	}
 	if _, err := os.Stat(a.path(sshHostKey)); err != nil {
 		t.Error("host key removed")
+	}
+}
+
+func TestApplySSHKeys(t *testing.T) {
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	ctx := context.Background()
+	read := func(p string) string {
+		b, _ := os.ReadFile(a.path(p))
+		return string(b)
+	}
+	write := func(p, data string) {
+		if err := os.MkdirAll(filepath.Dir(a.path(p)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(a.path(p), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, k1 := sshKey(t)
+	_, k2 := sshKey(t)
+	pol := agentproto.Policy{Domain: agentproto.Domain{Name: "Entreprise.lan"}, SSHKeys: []agentproto.SSHUserKeys{
+		{User: "C.Martin", Keys: []string{`from="192.0.2.0/24" ` + k1 + " portable", k2}},
+		{User: "svc.build", Keys: []string{k2, "bad\nline"}},
+		{User: "../etc", Keys: []string{k1}},
+	}}
+	write(sshdConfig, "Include /etc/ssh/sshd_config.d/*.conf\nAuthorizedKeysFile .ssh/authorized_keys\n")
+	if err := a.applySSH(ctx, pol, false); err != nil {
+		t.Fatal(err)
+	}
+	alice := filepath.Join(sshKeysDir, "c.martin@entreprise.lan")
+	if got := read(alice); got != header+`from="192.0.2.0/24" `+k1+" portable\n"+k2+"\n" {
+		t.Errorf("keys file = %q", got)
+	}
+	if got := read(filepath.Join(sshKeysDir, "svc.build@entreprise.lan")); got != header+k2+"\n" {
+		t.Errorf("service keys = %q", got)
+	}
+	if st, err := os.Stat(a.path(alice)); err != nil || st.Mode().Perm() != 0o644 {
+		t.Errorf("mode: %v %v", st, err)
+	}
+	if entries, _ := os.ReadDir(a.path(sshKeysDir)); len(entries) != 2 {
+		t.Errorf("files = %v", entries)
+	}
+	want := SSHDConf(SSHDOptions{KeysFiles: ".ssh/authorized_keys /etc/ssh/libreds_authorized_keys/%u"})
+	if read(sshdDropIn) != want || strings.Contains(want, "TrustedUserCAKeys") || !r.ran("sshd -t") || !r.ran("systemctl reload ssh") {
+		t.Fatalf("drop-in %q, calls %v", read(sshdDropIn), r.calls)
+	}
+	// Keys change: files only, sshd reads them at each connection.
+	r.calls = nil
+	pol.ShortNames = true
+	pol.SSHKeys = pol.SSHKeys[:1]
+	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 {
+		t.Fatalf("keys changed: %v, %v", err, r.calls)
+	}
+	if entries, _ := os.ReadDir(a.path(sshKeysDir)); len(entries) != 1 || entries[0].Name() != "c.martin" {
+		t.Errorf("files after change = %v", entries)
+	}
+	// With the authority too.
+	_, userCA := sshKey(t)
+	pol.SSH = &agentproto.SSHPolicy{UserCAKeys: []string{userCA}}
+	if err := a.applySSH(ctx, pol, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(sshdDropIn); !strings.Contains(got, "AuthorizedKeysFile ") || !strings.Contains(got, "TrustedUserCAKeys ") {
+		t.Errorf("drop-in with both = %q", got)
+	}
+	// Authority off, keys kept: the authority's files go.
+	pol.SSH = nil
+	if err := a.applySSH(ctx, pol, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(a.path(sshUserCAFile)); !os.IsNotExist(err) || strings.Contains(read(sshdDropIn), "TrustedUserCAKeys") {
+		t.Errorf("authority left: %q", read(sshdDropIn))
+	}
+	// A drop-in read before the agent's that sets AuthorizedKeysFile.
+	write("/etc/ssh/sshd_config.d/10-local.conf", "AuthorizedKeysFile none\n")
+	if err := a.applySSH(ctx, pol, false); err == nil || !strings.Contains(err.Error(), "10-local.conf") {
+		t.Errorf("err = %v", err)
+	}
+	if err := os.Remove(a.path("/etc/ssh/sshd_config.d/10-local.conf")); err != nil {
+		t.Fatal(err)
+	}
+	// No keys and no authority: everything goes.
+	pol.SSHKeys = nil
+	if err := a.applySSH(ctx, pol, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{sshdDropIn, sshKeysDir} {
+		if _, err := os.Stat(a.path(f)); !os.IsNotExist(err) {
+			t.Errorf("%s still there", f)
+		}
+	}
+}
+
+func TestKeysFiles(t *testing.T) {
+	a := newTestAgent(t, &fakeRunner{})
+	for main, want := range map[string]string{
+		"":                          defaultKeysFiles + " " + sshKeysDir + "/%u",
+		"AuthorizedKeysFile none\n": sshKeysDir + "/%u",
+		"#AuthorizedKeysFile x\nMatch User a\n  AuthorizedKeysFile y\n": defaultKeysFiles + " " + sshKeysDir + "/%u",
+		"AuthorizedKeysFile /etc/ssh/keys/%u .ssh/authorized_keys\n":    "/etc/ssh/keys/%u .ssh/authorized_keys " + sshKeysDir + "/%u",
+	} {
+		if got, err := a.keysFiles(main); err != nil || got != want {
+			t.Errorf("keysFiles(%q) = %q, %v; want %q", main, got, err, want)
+		}
 	}
 }

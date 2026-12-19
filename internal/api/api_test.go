@@ -33,6 +33,7 @@ import (
 	"github.com/dpnac/libreds/internal/secretbox"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
+	"github.com/dpnac/libreds/internal/sshkeys"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
 )
@@ -104,6 +105,9 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	devSvc.SmartCard = scSvc
 	radiusSvc.Certificates = scSvc.RADIUSCertificates
 	dir.AddCertificateRevoker(scSvc)
+	keys := sshkeys.New(pool)
+	devSvc.SSHKeys = keys
+	dir.AddCertificateRevoker(keys)
 	backupSvc := backup.New(pool, box, backup.Paths{DataDir: cfg.DataDir, ConfigDir: t.TempDir()}, log)
 	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
 	s, err := New(Options{
@@ -112,6 +116,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Dir: dir, AppPasswords: aps,
 		Devices:   devSvc,
 		SSH:       sshSvc,
+		SSHKeys:   keys,
 		RADIUS:    radiusSvc,
 		SmartCard: scSvc,
 		Mail:      mail.New(pool, box),

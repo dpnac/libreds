@@ -353,6 +353,9 @@ func (a *Agent) Facts() agentproto.Facts {
 	f := a.System.Facts(&a.state)
 	f.AgentVersion = a.Version
 	f.Features = a.laps().Features()
+	if k, ok := a.System.(SSHKeysSystem); ok && k.WritesSSHKeys() {
+		f.Features = append(f.Features, agentproto.FeatureSSHKeys)
+	}
 	if f.Addresses == nil {
 		f.Addresses = []string{}
 	}

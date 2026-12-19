@@ -176,6 +176,13 @@ Depuis l'agent 0.5.0, le mot de passe de `root` peut être géré par LibreDS : 
 Avec l'[autorité SSH](ssh.md) activée, l'agent 0.6.0 configure sshd pour accepter les certificats des comptes
 de l'annuaire et installe le certificat d'hôte du serveur.
 
+## Clés SSH des comptes
+
+Depuis l'agent 0.10.2, les clés publiques enregistrées sur la fiche des comptes (ou dans Mon espace) sont
+écrites dans `/etc/ssh/libreds_authorized_keys/<compte>` et ajoutées à `AuthorizedKeysFile` : un compte,
+y compris un compte de service pour un agent ou un automate, se connecte par clé là où les règles d'accès
+l'autorisent. Voir [ssh.md](ssh.md#clés-publiques-des-comptes).
+
 ## Mettre à jour l'agent
 
 ```sh

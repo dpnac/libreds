@@ -2292,6 +2292,92 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /users/{id}/ssh-keys:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [ssh]
+      operationId: listUserSSHKeys
+      summary: A user's SSH public keys
+      x-permission: users.read
+      responses:
+        "200":
+          description: Keys, oldest first
+          content:
+            application/json:
+              schema: { type: object, properties: { ssh_keys: { type: array, items: { $ref: "#/components/schemas/SSHKey" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [ssh]
+      operationId: addUserSSHKey
+      summary: Register an SSH public key for a user
+      description: >
+        The Linux agents (0.10.2 and later) write the keys of every account
+        where sshd reads them; whether the account may log in on a server
+        stays decided by the HBAC rules. A disabled account's keys are
+        suspended, a deleted account's removed. Keys of an administrator's
+        account need admins.write.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSHKeyInput" }
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/ssh-keys/{kid}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+      - { name: kid, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [ssh]
+      operationId: updateUserSSHKey
+      summary: Change the name or the allowed addresses of a key
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSHKeyUpdate" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHKey" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [ssh]
+      operationId: deleteUserSSHKey
+      summary: Remove a key
+      description: Works without the directory (account deleted outside LibreDS).
+      x-permission: users.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /auth-clients:
     get:
       tags: [app-passwords]
@@ -5550,6 +5636,73 @@ paths:
         "204": { description: Revoked }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /account/ssh-keys:
+    get:
+      tags: [account]
+      operationId: listAccountSSHKeys
+      summary: The user's SSH public keys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Keys, oldest first
+          content:
+            application/json:
+              schema: { type: object, properties: { ssh_keys: { type: array, items: { $ref: "#/components/schemas/SSHKey" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [account]
+      operationId: addAccountSSHKey
+      summary: Register one of the user's SSH public keys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSHKeyInput" }
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHKey" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /account/ssh-keys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [account]
+      operationId: updateAccountSSHKey
+      summary: Change the name or the allowed addresses of one of the user's keys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SSHKeyUpdate" }
+      responses:
+        "200":
+          description: Changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SSHKey" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [account]
+      operationId: deleteAccountSSHKey
+      summary: Remove one of the user's keys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
@@ -6053,6 +6206,45 @@ components:
         last_used_at: { type: string, format: date-time }
         last_used_ip: { type: string }
         last_used_service: { type: string }
+    SSHKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_login: { type: string }
+        public_key: { type: string, description: '"type base64", without options nor comment' }
+        type: { type: string, example: ssh-ed25519 }
+        bits: { type: integer }
+        fingerprint: { type: string, example: "SHA256:3q2+7w…" }
+        comment: { type: string }
+        from: { type: array, items: { type: string }, description: Addresses, networks or host patterns (authorized_keys from=); empty allows any address }
+        suspended: { type: boolean, description: The account is disabled; the servers do not get the key }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time }
+    SSHKeyInput:
+      type: object
+      required: [public_key]
+      properties:
+        public_key:
+          type: string
+          description: >
+            One authorized_keys line without options (ed25519, ECDSA, FIDO
+            sk-ed25519 / sk-ecdsa, RSA of 2048 bits or more); certificates
+            and DSA are refused.
+          example: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… agent@build-01
+        comment: { type: string, maxLength: 100, description: Empty takes the comment of the line }
+        from:
+          type: array
+          maxItems: 20
+          items: { type: string }
+          description: Addresses, CIDR networks or host name patterns (* ?), "!" to exclude; at least one entry must allow
+          example: ["192.0.2.0/24", "2001:db8::/32"]
+    SSHKeyUpdate:
+      type: object
+      properties:
+        comment: { type: string, maxLength: 100 }
+        from: { type: array, maxItems: 20, items: { type: string } }
     Device:
       type: object
       properties:

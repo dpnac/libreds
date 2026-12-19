@@ -13,6 +13,7 @@
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 	import SmartCards from './SmartCards.svelte';
+	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
 	let status = $state<SSOStatus>({ enabled: false });
 	let account = $state<MyAccount | null>(null);
@@ -399,6 +400,12 @@
 						</table>
 					</div>
 					{#if apListError}<div class="alert error">{apListError}</div>{/if}
+				</section>
+
+				<section class="card pad stack wide" aria-label="Clés SSH">
+					<SSHKeys base="/account/ssh-keys" canWrite
+						intro="Vos clés publiques sont installées sur les serveurs Linux du domaine (sous une minute) : vous vous y connectez avec la clé privée correspondante, là où les règles d’accès vous l’autorisent."
+						empty="Aucune clé enregistrée." />
 				</section>
 
 				{#if ssh.enabled && ssh.ca}

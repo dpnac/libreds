@@ -41,6 +41,10 @@ type Facts struct {
 // FeatureLAPS means the agent changes the local administrator password.
 const FeatureLAPS = "laps"
 
+// FeatureSSHKeys means the agent writes the SSH public keys of directory
+// accounts where sshd reads them (Policy.SSHKeys).
+const FeatureSSHKeys = "ssh_keys"
+
 // RestartRequired is the error an agent reports while the domain join
 // waits for the computer's restart: a step, not a failure.
 const RestartRequired = "redémarrage requis pour terminer la jonction au domaine" //nolint:misspell // French.
@@ -98,6 +102,18 @@ type Policy struct {
 	// SmartCard is set when smart card logon is enabled (agents 0.8.0
 	// and later).
 	SmartCard *SmartCardPolicy `json:"smartcard,omitempty"`
+	// SSHKeys are the public keys of directory accounts, sent to agents
+	// announcing FeatureSSHKeys (0.10.2 and later); the agent removes the
+	// files of accounts that leave the list.
+	SSHKeys []SSHUserKeys `json:"ssh_keys,omitempty"`
+}
+
+// SSHUserKeys are the authorized_keys lines of one directory account.
+type SSHUserKeys struct {
+	// User is the login, lower case, without the domain: the agent adds
+	// it unless ShortNames.
+	User string   `json:"user"`
+	Keys []string `json:"keys"`
 }
 
 // SmartCardPolicy lets the computer accept smart card logon: the

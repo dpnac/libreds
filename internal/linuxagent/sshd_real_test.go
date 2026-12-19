@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -73,7 +74,7 @@ func TestRealSSHD(t *testing.T) {
 	if err != nil || cert == "" {
 		t.Fatalf("host certificate: %q, %v", cert, err)
 	}
-	a := &Linux{Root: dir}
+	a := &Linux{Root: dir, Log: slog.New(slog.DiscardHandler)}
 	emptyKRL, err := revocationList(&agentproto.SSHPolicy{UserCAKeys: []string{st.UserCA}})
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +101,8 @@ func TestRealSSHD(t *testing.T) {
 	}
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
-	dropIn := strings.ReplaceAll(SSHDConf(true), "/etc/ssh/", dir+"/etc/ssh/")
+	dropIn := strings.ReplaceAll(SSHDConf(SSHDOptions{CA: true, HostCert: true, KeysFiles: ".ssh/authorized_keys " + sshKeysDir + "/%u"}),
+		"/etc/ssh/", dir+"/etc/ssh/")
 	dropIn = strings.ReplaceAll(dropIn, PrincipalsCommand, bin)
 	conf := fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s\nPidFile %s\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel VERBOSE\n%s",
 		port, filepath.Join(dir, "host_key"), filepath.Join(dir, "sshd.pid"), dropIn)
@@ -212,6 +214,38 @@ func TestRealSSHD(t *testing.T) {
 	}
 	if got, err := login(dirUser, dirUser); err != nil || got != dirUser {
 		t.Fatalf("new certificate after the revocation: %q, %v", got, err)
+	}
+	// Account keys: written by the agent, read through AuthorizedKeysFile
+	// at each connection, limited by from=.
+	newSigner := func() (ssh.Signer, string) {
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		s, _ := ssh.NewSignerFromKey(priv)
+		return s, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(s.PublicKey())))
+	}
+	key, keyLine := newSigner()
+	elsewhere, elsewhereLine := newSigner()
+	pol := agentproto.Policy{ShortNames: true, SSHKeys: []agentproto.SSHUserKeys{{User: dirUser,
+		Keys: []string{`from="127.0.0.1,::1" ` + keyLine + " agent", `from="192.0.2.1" ` + elsewhereLine}}}}
+	if err := a.applySSHKeys(pol); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := dial(dirUser, key); err != nil || got != dirUser {
+		t.Fatalf("account key: %q, %v\n%s", got, err, log.String())
+	}
+	if _, err := dial(dirUser, elsewhere); err == nil {
+		t.Fatal("key accepted outside its from= addresses")
+	}
+	if localUser != "" {
+		if _, err := dial(localUser, key); err == nil {
+			t.Fatal("directory account's key accepted for a local account")
+		}
+	}
+	pol.SSHKeys = nil
+	if err := a.applySSHKeys(pol); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dial(dirUser, key); err == nil {
+		t.Fatal("removed key accepted")
 	}
 	if testing.Verbose() {
 		t.Log(log.String())

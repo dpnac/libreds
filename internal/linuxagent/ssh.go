@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,6 +22,10 @@ import (
 // SSH certificate authority: sshd trusts the user CA for directory
 // accounts only (ssh-principals) and presents a host certificate. Keys and
 // passwords keep working beside them.
+//
+// SSH public keys of directory accounts (Policy.SSHKeys): one
+// authorized_keys file per account in sshKeysDir, added to sshd's
+// AuthorizedKeysFile.
 
 const (
 	sshdConfig    = "/etc/ssh/sshd_config"
@@ -38,21 +43,46 @@ const (
 	// user certificate must hold for an account.
 	PrincipalsCommand = "/usr/bin/libreds-agent"
 	passwdFile        = "/etc/passwd"
+	// sshKeysDir holds the agent's authorized_keys files, named after the
+	// account as sshd knows it (%u).
+	sshKeysDir    = "/etc/ssh/libreds_authorized_keys"
+	sshdDropInDir = "/etc/ssh/sshd_config.d"
+	// defaultKeysFiles is sshd's default AuthorizedKeysFile.
+	defaultKeysFiles = ".ssh/authorized_keys .ssh/authorized_keys2"
 )
 
-// SSHDConf is the sshd drop-in; withCert adds the host certificate.
-func SSHDConf(withCert bool) string {
+// SSHDOptions say what the sshd drop-in holds.
+type SSHDOptions struct {
+	// CA: the user certificate authority (TrustedUserCAKeys, RevokedKeys,
+	// principals command).
+	CA bool
+	// HostCert: the host certificate.
+	HostCert bool
+	// KeysFiles is the AuthorizedKeysFile value; empty: not set.
+	KeysFiles string
+}
+
+// SSHDConf is the sshd drop-in.
+func SSHDConf(o SSHDOptions) string {
 	var b strings.Builder
 	b.WriteString(header)
-	b.WriteString("TrustedUserCAKeys " + sshUserCAFile + "\n")
-	b.WriteString("RevokedKeys " + sshRevoked + "\n")
-	b.WriteString("AuthorizedPrincipalsCommand " + PrincipalsCommand + " ssh-principals %u\n")
-	b.WriteString("AuthorizedPrincipalsCommandUser nobody\n")
-	if withCert {
+	if o.KeysFiles != "" {
+		b.WriteString("AuthorizedKeysFile " + o.KeysFiles + "\n")
+	}
+	if o.CA {
+		b.WriteString("TrustedUserCAKeys " + sshUserCAFile + "\n")
+		b.WriteString("RevokedKeys " + sshRevoked + "\n")
+		b.WriteString("AuthorizedPrincipalsCommand " + PrincipalsCommand + " ssh-principals %u\n")
+		b.WriteString("AuthorizedPrincipalsCommandUser nobody\n")
+	}
+	if o.HostCert {
 		b.WriteString("HostCertificate " + sshHostCert + "\n")
 	}
 	return b.String()
 }
+
+// WritesSSHKeys implements agent.SSHKeysSystem.
+func (a *Linux) WritesSSHKeys() bool { return true }
 
 // sshInstalled: the OpenSSH server is there.
 func (a *Linux) sshInstalled() bool {
@@ -96,16 +126,23 @@ func (a *Linux) InstallSSHHostCertificate(ctx context.Context, st *agent.State, 
 	if err := agent.WriteAtomic(a.path(sshHostCert), []byte(strings.TrimSpace(cert)+"\n"), 0o644); err != nil {
 		return err //nolint:wrapcheck // explicit.
 	}
-	return a.applySSH(ctx, st.Policy.SSH, true)
+	return a.applySSH(ctx, st.Policy, true)
 }
 
-// applySSH writes or removes the sshd configuration; reload forces a reload
-// (new host certificate).
-func (a *Linux) applySSH(ctx context.Context, p *agentproto.SSHPolicy, reload bool) error {
+// applySSH writes or removes the sshd configuration (certificate
+// authority, account keys); reload forces a reload (new host
+// certificate).
+func (a *Linux) applySSH(ctx context.Context, pol agentproto.Policy, reload bool) error {
 	if !a.sshInstalled() {
 		return nil
 	}
-	if p == nil || len(p.UserCAKeys) == 0 {
+	p := pol.SSH
+	withCA := p != nil && len(p.UserCAKeys) > 0
+	withKeys := len(pol.SSHKeys) > 0
+	if err := a.applySSHKeys(pol); err != nil {
+		return err
+	}
+	if !withCA && !withKeys {
 		return a.removeSSH(ctx)
 	}
 	main, err := os.ReadFile(a.path(sshdConfig))
@@ -113,32 +150,24 @@ func (a *Linux) applySSH(ctx context.Context, p *agentproto.SSHPolicy, reload bo
 		return fmt.Errorf("lire %s : %w", sshdConfig, err)
 	}
 	if !includesDropIns(string(main)) {
-		return fmt.Errorf("%s n'inclut pas /etc/ssh/sshd_config.d/*.conf : certificats SSH non configurés", sshdConfig)
+		return fmt.Errorf("%s n'inclut pas /etc/ssh/sshd_config.d/*.conf : SSH non configuré", sshdConfig)
 	}
-	ca := header + strings.Join(p.UserCAKeys, "\n") + "\n"
-	caChanged, err := a.put(sshUserCAFile, []byte(ca), 0o644)
-	if err != nil {
-		return err
-	}
-	krl, err := revocationList(p)
-	if err != nil {
-		return err
-	}
-	// sshd reads the list for each connection: no reload needed.
-	// Binary, without the agent's header: written as is (put would keep
-	// the former list as an administrator's file).
-	krlChanged := false
-	if cur, err := os.ReadFile(a.path(sshRevoked)); err != nil || !bytes.Equal(cur, krl) {
-		if err := agent.WriteAtomic(a.path(sshRevoked), krl, 0o644); err != nil {
-			return err //nolint:wrapcheck // explicit.
+	caChanged := false
+	if withCA {
+		if caChanged, err = a.applySSHCA(p); err != nil {
+			return err
 		}
-		krlChanged = true
-	}
-	if krlChanged {
-		a.Log.Info("certificats SSH révoqués mis à jour", "nombre", len(p.RevokedSerials))
+	} else if caChanged, err = a.removeFiles(sshUserCAFile, sshHostCert, sshRevoked); err != nil {
+		return err
 	}
 	_, certErr := os.Stat(a.path(sshHostCert))
-	conf := SSHDConf(certErr == nil)
+	o := SSHDOptions{CA: withCA, HostCert: withCA && certErr == nil}
+	if withKeys {
+		if o.KeysFiles, err = a.keysFiles(string(main)); err != nil {
+			return err
+		}
+	}
+	conf := SSHDConf(o)
 	old, oldErr := os.ReadFile(a.path(sshdDropIn))
 	confChanged, err := a.put(sshdDropIn, []byte(conf), 0o644)
 	if err != nil {
@@ -157,9 +186,181 @@ func (a *Linux) applySSH(ctx context.Context, p *agentproto.SSHPolicy, reload bo
 		return fmt.Errorf("configuration refusée par sshd -t : %w", err)
 	}
 	if confChanged || caChanged {
-		a.Log.Info("certificats SSH configurés", "fichier", sshdDropIn)
+		a.Log.Info("configuration SSH mise à jour", "fichier", sshdDropIn)
 	}
 	return a.reloadSSHD(ctx)
+}
+
+// applySSHCA writes the user CA keys and the revocation list; it reports
+// whether the keys changed (sshd reads the list at each connection).
+func (a *Linux) applySSHCA(p *agentproto.SSHPolicy) (bool, error) {
+	ca := header + strings.Join(p.UserCAKeys, "\n") + "\n"
+	caChanged, err := a.put(sshUserCAFile, []byte(ca), 0o644)
+	if err != nil {
+		return false, err
+	}
+	krl, err := revocationList(p)
+	if err != nil {
+		return false, err
+	}
+	// Binary, without the agent's header: written as is (put would keep
+	// the former list as an administrator's file).
+	if cur, err := os.ReadFile(a.path(sshRevoked)); err != nil || !bytes.Equal(cur, krl) {
+		if err := agent.WriteAtomic(a.path(sshRevoked), krl, 0o644); err != nil {
+			return false, err //nolint:wrapcheck // explicit.
+		}
+		a.Log.Info("certificats SSH révoqués mis à jour", "nombre", len(p.RevokedSerials))
+	}
+	return caChanged, nil
+}
+
+// removeFiles removes files of the agent; it reports whether one was
+// there.
+func (a *Linux) removeFiles(files ...string) (bool, error) {
+	removed := false
+	for _, f := range files {
+		err := os.Remove(a.path(f))
+		switch {
+		case err == nil:
+			removed = true
+		case !errors.Is(err, os.ErrNotExist):
+			return removed, fmt.Errorf("retirer %s : %w", f, err)
+		}
+	}
+	return removed, nil
+}
+
+// accountFile is the name sshd gives an account (%u): SSSD reports
+// directory names in lower case, with the domain unless short names.
+func accountFile(user string, p agentproto.Policy) (string, bool) {
+	name := strings.ToLower(strings.TrimSpace(user))
+	if !p.ShortNames {
+		name += "@" + strings.ToLower(p.Domain.Name)
+	}
+	ok := name != "" && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@") &&
+		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r < ' ' || r == 0x7f })
+	return name, ok
+}
+
+// applySSHKeys writes one authorized_keys file per account of the policy
+// and removes the others; sshd reads them at each connection.
+func (a *Linux) applySSHKeys(p agentproto.Policy) error {
+	dir := a.path(sshKeysDir)
+	if len(p.SSHKeys) == 0 {
+		if _, err := os.Stat(dir); err == nil {
+			if err := os.RemoveAll(dir); err != nil {
+				return fmt.Errorf("retirer %s : %w", sshKeysDir, err)
+			}
+			a.Log.Info("clés SSH des comptes retirées")
+		}
+		return nil
+	}
+	if err := mkdirPublic(dir); err != nil {
+		return err
+	}
+	want := map[string]bool{}
+	written := 0
+	for _, u := range p.SSHKeys {
+		name, ok := accountFile(u.User, p)
+		if !ok {
+			a.Log.Warn("compte ignoré pour les clés SSH", "compte", u.User)
+			continue
+		}
+		var b strings.Builder
+		b.WriteString(header)
+		for _, k := range u.Keys {
+			if k = strings.TrimSpace(k); k != "" && !strings.ContainsAny(k, "\r\n\x00") {
+				b.WriteString(k + "\n")
+			}
+		}
+		want[name] = true
+		f := filepath.Join(dir, name)
+		if cur, err := os.ReadFile(f); err == nil && string(cur) == b.String() {
+			if st, err := os.Stat(f); err == nil && st.Mode().Perm() == 0o644 {
+				continue
+			}
+		}
+		if err := agent.WriteAtomic(f, []byte(b.String()), 0o644); err != nil {
+			return err //nolint:wrapcheck // explicit.
+		}
+		written++
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("lire %s : %w", sshKeysDir, err)
+	}
+	removed := 0
+	for _, e := range entries {
+		if !want[e.Name()] {
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return fmt.Errorf("retirer %s : %w", e.Name(), err)
+			}
+			removed++
+		}
+	}
+	if written > 0 || removed > 0 {
+		a.Log.Info("clés SSH des comptes mises à jour", "comptes", len(want), "écrits", written, "retirés", removed)
+	}
+	return nil
+}
+
+// keysFiles is the AuthorizedKeysFile of the drop-in: what sshd used so
+// far (the other drop-ins, then sshd_config, else the default) followed by
+// the agent's directory. sshd keeps the first value it reads: a drop-in
+// read before the agent's that sets it would hide the accounts' keys.
+func (a *Linux) keysFiles(main string) (string, error) {
+	ours := sshKeysDir + "/%u"
+	base := ""
+	entries, _ := os.ReadDir(a.path(sshdDropInDir))
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".conf") || filepath.Join(sshdDropInDir, name) == sshdDropIn {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(a.path(sshdDropInDir), name))
+		if err != nil {
+			continue
+		}
+		if v := authorizedKeysFile(string(data)); v != "" {
+			if name < filepath.Base(sshdDropIn) {
+				return "", fmt.Errorf("%s/%s définit AuthorizedKeysFile avant %s : les clés des comptes ne seraient pas lues", sshdDropInDir, name, sshdDropIn)
+			}
+			if base == "" {
+				base = v
+			}
+		}
+	}
+	if v := authorizedKeysFile(main); v != "" && base == "" {
+		base = v
+	}
+	if base == "" {
+		base = defaultKeysFiles
+	}
+	var out []string
+	for _, f := range strings.Fields(base) {
+		if !strings.EqualFold(f, "none") && f != ours {
+			out = append(out, f)
+		}
+	}
+	return strings.Join(append(out, ours), " "), nil
+}
+
+// authorizedKeysFile returns the AuthorizedKeysFile of a configuration,
+// outside Match blocks; "" if none.
+func authorizedKeysFile(conf string) string {
+	for _, l := range strings.Split(conf, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
+		}
+		if strings.EqualFold(f[0], "Match") {
+			return ""
+		}
+		if strings.EqualFold(f[0], "AuthorizedKeysFile") && len(f) > 1 {
+			return strings.Join(f[1:], " ")
+		}
+	}
+	return ""
 }
 
 // revocationList is the KRL of the policy's revoked user certificates.
@@ -176,22 +377,13 @@ func revocationList(p *agentproto.SSHPolicy) ([]byte, error) {
 	return sshkrl.Marshal(cas, p.RevokedSerials, 1, time.Unix(0, 0)), nil
 }
 
-// removeSSH removes what the agent wrote for the authority.
+// removeSSH removes what the agent wrote for sshd.
 func (a *Linux) removeSSH(ctx context.Context) error {
-	removed := false
-	for _, f := range []string{sshdDropIn, sshUserCAFile, sshHostCert, sshRevoked} {
-		err := os.Remove(a.path(f))
-		switch {
-		case err == nil:
-			removed = true
-		case !errors.Is(err, os.ErrNotExist):
-			return fmt.Errorf("retirer %s : %w", f, err)
-		}
+	removed, err := a.removeFiles(sshdDropIn, sshUserCAFile, sshHostCert, sshRevoked)
+	if err != nil || !removed {
+		return err
 	}
-	if !removed {
-		return nil
-	}
-	a.Log.Info("certificats SSH retirés")
+	a.Log.Info("configuration SSH retirée")
 	return a.reloadSSHD(ctx)
 }
 

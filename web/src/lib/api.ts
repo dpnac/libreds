@@ -998,6 +998,23 @@ export interface SmartcardSettings {
 }
 
 /** A user's smart card or PIV key. */
+// An SSH public key of a directory account, written on the Linux servers.
+export interface SSHKey {
+	id: string;
+	user_id: string;
+	user_login: string;
+	public_key: string;
+	type: string;
+	bits: number;
+	fingerprint: string;
+	comment: string;
+	from: string[] | null;
+	suspended: boolean;
+	created_at: string;
+	created_by: string;
+	updated_at: string;
+}
+
 export interface Smartcard {
 	id: string;
 	user_id: string;

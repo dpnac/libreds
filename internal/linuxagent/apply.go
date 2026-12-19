@@ -133,7 +133,7 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	if err := a.applySudo(ctx, p); err != nil {
 		return err
 	}
-	if err := a.applySSH(ctx, p.SSH, false); err != nil {
+	if err := a.applySSH(ctx, p, false); err != nil {
 		return fmt.Errorf("SSH : %w", err)
 	}
 	return nil

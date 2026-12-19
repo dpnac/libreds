@@ -114,6 +114,9 @@ type Service struct {
 	Box *secretbox.Box
 	// SSH is the SSH certificate authority; nil: none.
 	SSH SSHAuthority
+	// SSHKeys gives the public keys of directory accounts
+	// (agentproto.Policy.SSHKeys); nil: none.
+	SSHKeys SSHKeySource
 	// Mail sends the e-mails asked for at enrollment (NewToken.NotifyEmail);
 	// nil: none.
 	Mail Mailer
@@ -127,6 +130,12 @@ type Service struct {
 // (smartcard.Service).
 type SmartCardPolicy interface {
 	AgentPolicy(ctx context.Context) (*agentproto.SmartCardPolicy, error)
+}
+
+// SSHKeySource gives the SSH public keys of directory accounts
+// (sshkeys.Store).
+type SSHKeySource interface {
+	AuthorizedKeys(ctx context.Context) ([]agentproto.SSHUserKeys, error)
 }
 
 // SSHAuthority is what the devices need of the SSH certificate authority.
@@ -446,7 +455,7 @@ func (s *Service) List(ctx context.Context) ([]Device, error) {
 		return nil, err
 	}
 	for i := range ds {
-		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID).Revision
+		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID, ds[i].Facts).Revision
 		ds[i].LAPS = in.settings.status(laps[ds[i].ID], in.settings.lapsEnabled(ds[i].Facts), lapsSupported(ds[i].Facts))
 	}
 	return ds, nil
@@ -577,7 +586,7 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9) RETURNING `+deviceCols,
 		if err != nil {
 			return err
 		}
-		pol = in.policy(d.ID)
+		pol = in.policy(d.ID, req.Facts)
 		return s.record(ctx, tx, audit.Entry{Action: "device.enroll", TargetType: TargetDevice, TargetID: d.ID, TargetName: d.Name,
 			After: d.AuditView(), Details: map[string]any{"token": t.Name, "token_id": t.ID}})
 	})
@@ -677,7 +686,7 @@ applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 W
 	if err != nil {
 		return SyncResult{}, err
 	}
-	res := SyncResult{Policy: in.policy(d.ID)}
+	res := SyncResult{Policy: in.policy(d.ID, facts)}
 	if res.LAPS, res.LAPSAck, err = s.syncLAPS(ctx, lapsSubject{deviceLAPS, d.ID, d.Name}, in.settings.lapsEnabled(facts) && lapsSupported(facts), req.LAPS, in.settings); err != nil {
 		return SyncResult{}, err
 	}
@@ -805,6 +814,7 @@ type policyInputs struct {
 	cas      []string
 	auth     []string
 	sc       *agentproto.SmartCardPolicy
+	keys     []agentproto.SSHUserKeys
 	domain   agentproto.Domain
 	settings Settings
 	hbac     []ruleRow
@@ -835,6 +845,11 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 			if in.revoked, err = s.SSH.RevokedSerials(ctx); err != nil {
 				return in, fmt.Errorf("SSH authority: %w", err)
 			}
+		}
+	}
+	if s.SSHKeys != nil {
+		if in.keys, err = s.SSHKeys.AuthorizedKeys(ctx); err != nil {
+			return in, fmt.Errorf("SSH keys: %w", err)
 		}
 	}
 	if s.SmartCard != nil {
@@ -900,9 +915,9 @@ func (s *Service) ControllerSudo(ctx context.Context) ([]agentproto.SudoGrant, e
 	return in.sudoGrants(func(r ruleRow) bool { return r.allHosts }), nil
 }
 
-// policy computes the policy of one device. Group names are lower case:
-// SSSD reports AD names in lower case.
-func (in policyInputs) policy(deviceID string) agentproto.Policy {
+// policy computes the policy of one device from what its agent reports.
+// Group names are lower case: SSSD reports AD names in lower case.
+func (in policyInputs) policy(deviceID string, facts agentproto.Facts) agentproto.Policy {
 	applies := func(r ruleRow) bool { return r.allHosts || slices.Contains(r.hosts, deviceID) }
 	login := []string{}
 	for _, r := range in.hbac {
@@ -923,6 +938,11 @@ func (in policyInputs) policy(deviceID string) agentproto.Policy {
 		IntegratedAuthHosts: in.auth, SmartCard: in.sc}
 	if len(in.ssh) > 0 {
 		p.SSH = &agentproto.SSHPolicy{UserCAKeys: in.ssh, RevokedSerials: in.revoked}
+	}
+	// Only to agents that write them: an older agent's policy, and its
+	// revision, stay the same.
+	if len(in.keys) > 0 && slices.Contains(facts.Features, agentproto.FeatureSSHKeys) {
+		p.SSHKeys = in.keys
 	}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)

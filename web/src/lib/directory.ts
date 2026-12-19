@@ -159,7 +159,10 @@ const fieldLabels: Record<string, string> = {
 	allow_commands: 'Commandes autorisées',
 	deny_commands: 'Commandes interdites',
 	ids: 'Ordre',
-	service_ous: 'OU des comptes de service'
+	service_ous: 'OU des comptes de service',
+	public_key: 'Clé publique',
+	comment: 'Nom de la clé',
+	from: 'Adresses autorisées'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',
@@ -188,6 +191,12 @@ const fieldCodes: Record<string, string> = {
 	too_large: 'image trop lourde (logo 256 Ko, fond 2 Mo au plus)',
 	unsupported_type: 'format non pris en charge (PNG, JPEG, WebP ; SVG pour le logo)',
 	unsafe_svg: 'SVG refusé : scripts, liens externes et contenus actifs sont interdits',
+	options: 'options (from=, command=…) non acceptées : collez la clé seule et indiquez les adresses dans le champ prévu',
+	multiple: 'une seule clé à la fois',
+	certificate: 'c’est un certificat, pas une clé : enregistrez la clé publique (fichier .pub sans -cert)',
+	type: 'type refusé (ed25519, ECDSA, clés FIDO sk-…, RSA de 2048 bits ou plus ; pas de DSA)',
+	too_short: 'clé RSA trop courte (2048 bits au moins ; préférez ed25519)',
+	negations_only: 'il faut au moins une adresse autorisée (une exclusion « ! » seule n’autorise rien)',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
 	exists:
 		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'

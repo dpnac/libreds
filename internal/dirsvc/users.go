@@ -287,6 +287,15 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 			return directory.User{}, err
 		}
 	}
+	if !before.Enabled && after.Enabled {
+		for _, r := range s.certs {
+			if rr, ok := r.(CredentialRestorer); ok {
+				if _, err := rr.RestoreCredentials(ctx, after); err != nil {
+					return directory.User{}, fmt.Errorf("restore credentials: %w", err)
+				}
+			}
+		}
+	}
 	return after, s.record(ctx, audit.Entry{
 		Action: action, TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login, Before: before, After: after,
 	})

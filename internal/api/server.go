@@ -39,6 +39,7 @@ import (
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
+	"github.com/dpnac/libreds/internal/sshkeys"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
@@ -81,6 +82,8 @@ type Options struct {
 	Devices *devices.Service
 	// SSH is the SSH certificate authority.
 	SSH *sshca.Service
+	// SSHKeys keeps the SSH public keys of the accounts.
+	SSHKeys *sshkeys.Store
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
@@ -131,6 +134,7 @@ type Server struct {
 	apppass   *apppass.Store
 	devices   *devices.Service
 	ssh       *sshca.Service
+	sshkeys   *sshkeys.Store
 	radius    *radius.Service
 	smartcard *smartcard.Service
 	mail      *mail.Service
@@ -164,6 +168,7 @@ func New(o Options) (*Server, error) {
 		apppass:    o.AppPasswords,
 		devices:    o.Devices,
 		ssh:        o.SSH,
+		sshkeys:    o.SSHKeys,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
@@ -360,6 +365,10 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAppPasswords},
 		{method: "POST", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersPassword, handler: s.createAppPassword},
 		{method: "DELETE", path: "/users/{id}/app-passwords/{pid}", access: full, perm: rbac.UsersPassword, handler: s.revokeAppPassword},
+		{method: "GET", path: "/users/{id}/ssh-keys", access: full, perm: rbac.UsersRead, handler: s.listUserSSHKeys},
+		{method: "POST", path: "/users/{id}/ssh-keys", access: full, perm: rbac.UsersWrite, handler: s.addUserSSHKey},
+		{method: "PATCH", path: "/users/{id}/ssh-keys/{kid}", access: full, perm: rbac.UsersWrite, handler: s.updateUserSSHKey},
+		{method: "DELETE", path: "/users/{id}/ssh-keys/{kid}", access: full, perm: rbac.UsersWrite, handler: s.deleteUserSSHKey},
 		{method: "GET", path: "/auth-clients", access: full, perm: rbac.SystemRead, handler: s.listAuthClients},
 		{method: "POST", path: "/auth-clients", access: full, perm: rbac.SettingsWrite, handler: s.createAuthClient},
 		{method: "PATCH", path: "/auth-clients/{id}", access: full, perm: rbac.SettingsWrite, handler: s.updateAuthClient},
@@ -504,6 +513,10 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountAppPasswords},
 		{method: "POST", path: "/account/app-passwords", access: user, userStages: userFull, handler: s.accountCreateAppPassword},
 		{method: "DELETE", path: "/account/app-passwords/{id}", access: user, userStages: userFull, handler: s.accountRevokeAppPassword},
+		{method: "GET", path: "/account/ssh-keys", access: user, userStages: userFull, handler: s.accountSSHKeys},
+		{method: "POST", path: "/account/ssh-keys", access: user, userStages: userFull, handler: s.accountAddSSHKey},
+		{method: "PATCH", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountUpdateSSHKey},
+		{method: "DELETE", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountDeleteSSHKey},
 
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},

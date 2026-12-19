@@ -46,6 +46,7 @@ import (
 	"github.com/dpnac/libreds/internal/selftls"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
+	"github.com/dpnac/libreds/internal/sshkeys"
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
@@ -230,6 +231,9 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc.Box = box
 	sshSvc := sshca.New(e.pool, box)
 	devSvc.SSH = sshSvc
+	// SSH public keys of the accounts, written on the Linux servers.
+	sshKeys := sshkeys.New(e.pool)
+	devSvc.SSHKeys = sshKeys
 	radiusSvc := radius.New(e.pool, box)
 	radiusSvc.Dir = func(ctx context.Context) (radius.Directory, error) { return dirSvc, nil }
 	scSvc := smartcard.New(e.pool, box)
@@ -289,6 +293,8 @@ func runServe(ctx context.Context, args []string) error {
 	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts
 	dirSvc.SetSessionRevoker(ssoSvc)
 	dirSvc.AddCertificateRevoker(sshSvc)
+	// Disabled accounts' SSH keys are suspended, deleted accounts' removed.
+	dirSvc.AddCertificateRevoker(sshKeys)
 	// Disabled or deleted accounts lose their smart card certificates.
 	dirSvc.AddCertificateRevoker(scSvc)
 	if rep == nil {
@@ -434,7 +440,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -489,6 +495,8 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	if rep == nil {
 		go backupSvc.Run(ctx)
+		// Accounts changed outside LibreDS: their SSH keys follow.
+		go sshKeys.Run(ctx, dirSvc, 2*time.Minute, log.Warn)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

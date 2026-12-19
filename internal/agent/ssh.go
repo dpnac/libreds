@@ -6,6 +6,12 @@ import (
 	"github.com/dpnac/libreds/internal/agentproto"
 )
 
+// SSHKeysSystem is a System that writes the SSH public keys of directory
+// accounts where its SSH server reads them (Policy.SSHKeys, Linux).
+type SSHKeysSystem interface {
+	WritesSSHKeys() bool
+}
+
 // SSHHostSystem is a System whose SSH server takes part in the SSH
 // certificate authority (Linux).
 type SSHHostSystem interface {

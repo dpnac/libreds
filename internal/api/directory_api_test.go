@@ -48,6 +48,9 @@ func (e *testEnv) useTestDirectory() {
 	e.server.dir = dirsvc.New(e.pool, func(context.Context) (dirsvc.Connector, error) { return d, nil }, dc.ServiceAccount)
 	e.server.dir.SetRevoker(e.server.apppass)
 	e.server.dir.AddCertificateRevoker(e.server.ssh)
+	if e.server.sshkeys != nil {
+		e.server.dir.AddCertificateRevoker(e.server.sshkeys)
+	}
 	if e.server.smartcard != nil {
 		e.server.dir.AddCertificateRevoker(e.server.smartcard)
 		dir := e.server.dir
@@ -64,6 +67,9 @@ func (e *testEnv) useTestDirectory() {
 		})
 	e.server.devices.Box = box
 	e.server.devices.SSH = e.server.ssh
+	if e.server.sshkeys != nil {
+		e.server.devices.SSHKeys = e.server.sshkeys
+	}
 	// Leftovers of an interrupted run.
 	cleanup := func() {
 		us, _ := d.Users(ctx)

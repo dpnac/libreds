@@ -7,6 +7,7 @@
 	import { byDN, aliasesDiffer, dirErrorText, parseAliases, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import UserSmartCards from './UserSmartCards.svelte';
+	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
 	let users = $state<DirUser[]>([]);
 	let groups = $state<DirGroup[]>([]);
@@ -636,6 +637,9 @@
 					{/each}
 					{#if apError}<div class="alert error">{apError}</div>{/if}
 				</div>
+
+				<SSHKeys base={`/users/${u.id}/ssh-keys`} canWrite={can('users.write')} canAdd={can('users.write') && !u.builtin}
+					empty="Aucune. Pour une personne ou un agent qui se connecte aux serveurs Linux par clé ; l’accès reste décidé par les règles d’accès." />
 
 				<UserSmartCards user={u} />
 

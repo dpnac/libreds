@@ -68,6 +68,12 @@ type CertificateRevoker interface {
 // AddCertificateRevoker adds what revokes a leaving user's certificates.
 func (s *Service) AddCertificateRevoker(r CertificateRevoker) { s.certs = append(s.certs, r) }
 
+// CredentialRestorer is a CertificateRevoker that gives back what it
+// suspended when a disabled account is enabled again (sshkeys.Store).
+type CredentialRestorer interface {
+	RestoreCredentials(ctx context.Context, u directory.User) (int, error)
+}
+
 // CredentialRevoker removes the credentials LibreDS keeps for a user
 // outside the directory, and reports how many it removed.
 type CredentialRevoker interface {

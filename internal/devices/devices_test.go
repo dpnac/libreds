@@ -19,7 +19,7 @@ func TestPolicy(t *testing.T) {
 			{groups: []string{"Domain Admins"}, hosts: []string{"dev1"}, noPassword: true},
 		},
 	}
-	p1, p2 := in.policy("dev1"), in.policy("dev2")
+	p1, p2 := in.policy("dev1", agentproto.Facts{}), in.policy("dev2", agentproto.Facts{})
 	if len(p1.LoginGroups) != 2 || p1.LoginGroups[0] != "domain admins" || p1.LoginGroups[1] != "équipe web" {
 		t.Errorf("dev1 login = %v", p1.LoginGroups)
 	}
@@ -29,7 +29,7 @@ func TestPolicy(t *testing.T) {
 	if len(p2.LoginGroups) != 1 || len(p2.Sudo) != 1 || p2.Sudo[0].NoPassword {
 		t.Errorf("dev2 = %+v", p2)
 	}
-	if p1.Revision == p2.Revision || p1.Revision != in.policy("dev1").Revision || len(p1.Revision) != 16 {
+	if p1.Revision == p2.Revision || p1.Revision != in.policy("dev1", agentproto.Facts{}).Revision || len(p1.Revision) != 16 {
 		t.Errorf("revisions %q %q", p1.Revision, p2.Revision)
 	}
 	// Controllers: the rules for all servers only.
@@ -38,7 +38,18 @@ func TestPolicy(t *testing.T) {
 	if len(dc) != 2 || dc[0].Group != "domain admins" || dc[0].NoPassword || dc[1].Group != "équipe ops" || !dc[1].NoPassword {
 		t.Errorf("controller sudo = %+v", dc)
 	}
-	empty := policyInputs{}.policy("x")
+	// SSH keys: only to agents that write them, without changing the
+	// revision of the others.
+	base := in.policy("dev1", agentproto.Facts{})
+	in.keys = []agentproto.SSHUserKeys{{User: "alice", Keys: []string{"ssh-ed25519 AAAA"}}}
+	if p := in.policy("dev1", agentproto.Facts{}); p.SSHKeys != nil || p.Revision != base.Revision {
+		t.Errorf("keys sent to an old agent: %+v", p)
+	}
+	withKeys := in.policy("dev1", agentproto.Facts{Features: []string{agentproto.FeatureSSHKeys}})
+	if len(withKeys.SSHKeys) != 1 || withKeys.Revision == base.Revision {
+		t.Errorf("keys not sent: %+v", withKeys)
+	}
+	empty := policyInputs{}.policy("x", agentproto.Facts{})
 	if empty.LoginGroups == nil || empty.Sudo == nil || empty.Domain.Controllers == nil {
 		t.Errorf("empty policy has nil lists: %+v", empty)
 	}

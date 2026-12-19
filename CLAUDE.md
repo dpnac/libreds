@@ -431,6 +431,16 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `devices.notify_state` `''` → `error` (première erreur, hors `agentproto.RestartRequired`) → `done` (révision
   appliquée sans erreur), changé dans `Sync` sous verrou de ligne, e-mail envoyé après validation en arrière-plan
   (`devices.Service.Mail`, `ConsoleURL` = `http.public_url`, `WaitNotifications` pour les tests), audit `device.notify`.
+- Clés SSH des comptes (0.10.2, migration `0042`, table `user_ssh_keys`) : `internal/sshkeys` (`Store` : `Add`, `List`,
+  `Update`, `Delete` ; ligne `type base64` sans options, `from_hosts` validés par `cleanFrom`, 20 clés par compte,
+  `ssh_keys.*` dans l'audit) ; suspension / effacement avec le compte par `dirsvc` (`CertificateRevoker` `disabled` /
+  `deleted`, nouvelle interface `CredentialRestorer` à la réactivation) et `Reconcile` toutes les 2 min (compte
+  disparu, désactivé ou expiré, renommé). `Policy.SSHKeys` (`agentproto.SSHUserKeys`, `devices.Service.SSHKeys`)
+  envoyé seulement si l'agent annonce `FeatureSSHKeys` (`agent.SSHKeysSystem`), `policy(deviceID, facts)`.
+  `linuxagent/ssh.go` : `/etc/ssh/libreds_authorized_keys/<compte>` (nom selon `ShortNames`, `accountFile`),
+  `SSHDConf(SSHDOptions)` avec `AuthorizedKeysFile` (valeur en place + dossier, `keysFiles` refuse un drop-in lu
+  avant `libreds.conf` qui la définit). API `/users/{id}/ssh-keys` (`users.read` / `users.write` + `guardPrivileged`)
+  et `/account/ssh-keys` ; console `#lib/components/SSHKeys.svelte`. Test réel : `TestRealSSHD`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à
