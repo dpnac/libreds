@@ -16,6 +16,7 @@ linters:
       # Messages for the console are in French.
       ignore-rules:
         - certificats
+        - restauration
     wrapcheck:
       ignore-package-globs:
         - github.com/dpnac/libreds/*

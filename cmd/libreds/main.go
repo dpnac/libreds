@@ -28,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dc"
@@ -61,6 +62,7 @@ Commands:
   migrate        apply database migrations (with -backup-dir: pg_dump first)
   setup-token    print the one-time token for the first-administrator setup
   admin          administrator recovery: create, reset-password, reset-mfa
+  backup         check (verify) or restore (restore) an encrypted backup
   auth-check      check a password with LibreDS for Dovecot (checkpassword) or PAM (pam_exec)
   version        print the version
 
@@ -90,6 +92,8 @@ func main() {
 		err = runSetupToken(ctx, args)
 	case "admin":
 		err = runAdmin(ctx, args)
+	case "backup":
+		err = runBackup(ctx, args)
 	case "auth-check":
 		authCheckMain(ctx, args)
 	case "version", "-version", "--version":
@@ -415,11 +419,19 @@ func runServe(ctx context.Context, args []string) error {
 		tlsDir := filepath.Join(e.cfg.DataDir, "tls")
 		consoleCovers = func(host string) bool { return selftls.Covers(tlsDir, host) }
 	}
+	// Backups: made by the primary only (the replicas relay the API).
+	confDir := ""
+	if *cfgPath != "" {
+		confDir = filepath.Dir(*cfgPath)
+	}
+	backupSvc := backup.New(e.pool, box, backup.Paths{DataDir: e.cfg.DataDir, ConfigDir: confDir, DatabaseURL: e.cfg.Database.URL},
+		log.With("component", "backup"))
+	backupSvc.Version = version
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mail.New(e.pool, box), SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mail.New(e.pool, box), Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -471,6 +483,9 @@ func runServe(ctx context.Context, args []string) error {
 
 	if upd != nil {
 		go upd.Run(ctx)
+	}
+	if rep == nil {
+		go backupSvc.Run(ctx)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

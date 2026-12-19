@@ -138,6 +138,7 @@ func (a *Agent) syncPolicy(ctx context.Context) error {
 			scErr = a.applySmartCard(ctx, p2.SmartCard)
 		}
 	}
+	a.startBackup(p.Backup)
 	err = errors.Join(a.applySudo(ctx, p), a.applyRADIUS(ctx, p.RADIUS, p.NetBIOS), a.applyTACACS(ctx, p.TACACS, p.NetBIOS), scErr)
 	// A new root password is reported at once.
 	if a.laps().Rotate(ctx, p.LAPS) {
@@ -154,7 +155,7 @@ func (a *Agent) fetchPolicy(ctx context.Context) (dcproto.Policy, error) {
 	l := a.laps()
 	rep := a.radiusReport(ctx)
 	trep := a.tacacsReport()
-	req := dcproto.PolicyRequest{Features: append(l.Features(), dcproto.FeatureRADIUS, dcproto.FeatureTACACS, dcproto.FeatureSmartCard),
+	req := dcproto.PolicyRequest{Features: append(l.Features(), dcproto.FeatureRADIUS, dcproto.FeatureTACACS, dcproto.FeatureSmartCard, dcproto.FeatureBackup),
 		LAPS: l.Report(ctx), RADIUS: rep, TACACS: trep, SmartCard: a.smartcardReport()}
 	var p dcproto.Policy
 	if _, err := a.call(ctx, "/dc/policy", true, req, &p); err != nil {

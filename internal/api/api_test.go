@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
@@ -102,6 +104,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	devSvc.SmartCard = scSvc
 	radiusSvc.Certificates = scSvc.RADIUSCertificates
 	dir.AddCertificateRevoker(scSvc)
+	backupSvc := backup.New(pool, box, backup.Paths{DataDir: cfg.DataDir, ConfigDir: t.TempDir()}, log)
+	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
@@ -111,6 +115,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		RADIUS:    radiusSvc,
 		SmartCard: scSvc,
 		Mail:      mail.New(pool, box),
+		Backups:   backupSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

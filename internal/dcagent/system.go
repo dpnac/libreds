@@ -44,6 +44,9 @@ type Paths struct {
 	// companion through.
 	FreeRADIUS   string // /etc/freeradius/3.0
 	RADIUSSocket string // /run/libreds-dc/radius.sock
+	// BackupDir holds the directory's backup while it is sent to the
+	// console (a fresh directory per backup, removed afterwards).
+	BackupDir string // /var/tmp
 }
 
 // DefaultPaths are the Debian locations.
@@ -74,6 +77,7 @@ func DefaultPaths() Paths {
 
 		FreeRADIUS:   "/etc/freeradius/3.0",
 		RADIUSSocket: "/run/libreds-dc/radius.sock",
+		BackupDir:    "/var/tmp",
 	}
 }
 

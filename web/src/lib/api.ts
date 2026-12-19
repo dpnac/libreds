@@ -704,6 +704,91 @@ export interface SMTPSettings {
 	updated_by?: string;
 }
 
+/** Backups: settings, destinations and runs. */
+export interface BackupSettings {
+	enabled: boolean;
+	schedule_time: string;
+	keep_daily: number;
+	keep_monthly: number;
+	keep_local: number;
+	recipients: string[];
+	include_directory: boolean;
+	configured: boolean;
+	next_run?: string;
+	updated_at: string;
+	updated_by?: string;
+}
+
+export type BackupKind = 'folder' | 'sftp' | 's3' | 'smb' | 'webdav';
+
+export interface BackupDestinationConfig {
+	path?: string;
+	host?: string;
+	port?: number;
+	username?: string;
+	auth?: 'key' | 'password';
+	public_key?: string;
+	host_key?: string;
+	share?: string;
+	domain?: string;
+	endpoint?: string;
+	region?: string;
+	bucket?: string;
+	prefix?: string;
+	access_key?: string;
+	path_style?: boolean;
+	url?: string;
+}
+
+export interface BackupDestination {
+	id: string;
+	name: string;
+	kind: BackupKind;
+	config: BackupDestinationConfig;
+	enabled: boolean;
+	secret_set: boolean;
+	status: 'unverified' | 'ok' | 'failed';
+	last_error?: string;
+	checked_at?: string;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface BackupRun {
+	id: number;
+	trigger: 'schedule' | 'manual';
+	requested_by?: string;
+	status: 'queued' | 'running' | 'ok' | 'partial' | 'failed';
+	step?: string;
+	created_at: string;
+	started_at?: string;
+	finished_at?: string;
+	file_name?: string;
+	size: number;
+	sha256?: string;
+	contents: { database_size?: number; files?: number; directory?: string; directory_size?: number; schema_version?: number };
+	checks: { name: string; ok: boolean; detail?: string }[];
+	destinations: { id: string; name: string; kind: string; status: string; error?: string; removed?: number }[];
+	error?: string;
+	warnings: string[];
+	local_present: boolean;
+	directory_controller?: string;
+	directory_state?: string;
+	directory_error?: string;
+	restore_tested_at?: string;
+	restore_tested_by?: string;
+}
+
+export interface BackupOverview {
+	settings: BackupSettings;
+	destinations: BackupDestination[];
+	runs: BackupRun[];
+	controllers: string[];
+	folder_roots: string[];
+	disk_free?: number;
+	data_dir: string;
+}
+
 export interface SSHSettings {
 	enabled: boolean;
 	user_validity_hours: number;

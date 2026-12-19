@@ -86,6 +86,10 @@ func (f *fakeRunner) Run(_ context.Context, env []string, name string, args ...s
 	case strings.HasPrefix(line, "apt-get install -y -q freeradius"):
 		must(f.t, os.WriteFile(filepath.Join(f.paths.FreeRADIUS, "radiusd.conf"), nil, 0o640))
 		return "Setting up freeradius", nil
+	case strings.HasPrefix(line, "samba-tool domain backup offline --targetdir="):
+		dir := strings.TrimPrefix(args[3], "--targetdir=")
+		must(f.t, os.WriteFile(filepath.Join(dir, "samba-backup-entreprise.lan-2026-01-01T02-30-00.123456.tar.bz2"), backupBytes, 0o600))
+		return "Backup succeeded.", nil
 	case strings.HasPrefix(line, "rsync "):
 		return ">f+++++++++ entreprise.lan/Policies/gpt.ini\n", nil
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/branding"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
@@ -87,6 +88,9 @@ type Options struct {
 	// Mail sends e-mail through the SMTP server set in the console
 	// (nil: the SMTP routes answer 404).
 	Mail *mail.Service
+	// Backups makes and keeps the encrypted backups (nil: the backup
+	// routes answer 404).
+	Backups *backup.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
 	// AgentDir holds the agent installers and libreds-cli for Windows,
@@ -130,6 +134,7 @@ type Server struct {
 	radius    *radius.Service
 	smartcard *smartcard.Service
 	mail      *mail.Service
+	backup    *backup.Service
 	agentMSI  *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -161,6 +166,7 @@ func New(o Options) (*Server, error) {
 		ssh:        o.SSH,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
+		backup:     o.Backups,
 		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
@@ -320,6 +326,16 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/smtp", access: full, perm: rbac.SystemRead, handler: s.smtpSettings},
 		{method: "PUT", path: "/smtp", access: full, perm: rbac.SettingsWrite, handler: s.updateSMTPSettings},
 		{method: "POST", path: "/smtp/test", access: full, perm: rbac.SettingsWrite, limited: true, handler: s.testSMTP},
+
+		{method: "GET", path: "/backups", access: full, perm: rbac.SystemRead, handler: s.backups},
+		{method: "PUT", path: "/backups/settings", access: full, perm: rbac.BackupsWrite, handler: s.updateBackupSettings},
+		{method: "POST", path: "/backups/destinations", access: full, perm: rbac.BackupsWrite, handler: s.createBackupDestination},
+		{method: "PUT", path: "/backups/destinations/{id}", access: full, perm: rbac.BackupsWrite, handler: s.updateBackupDestination},
+		{method: "DELETE", path: "/backups/destinations/{id}", access: full, perm: rbac.BackupsWrite, handler: s.deleteBackupDestination},
+		{method: "POST", path: "/backups/destinations/{id}/test", access: full, perm: rbac.BackupsWrite, limited: true, handler: s.testBackupDestination},
+		{method: "POST", path: "/backups/run", access: full, perm: rbac.BackupsWrite, handler: s.startBackup},
+		{method: "GET", path: "/backups/runs/{id}", access: full, perm: rbac.SystemRead, handler: s.backupRun},
+		{method: "GET", path: "/backups/runs/{id}/download", access: full, perm: rbac.BackupsWrite, handler: s.downloadBackup},
 		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},
 		{method: "POST", path: "/endpoints", access: full, perm: rbac.SettingsWrite, handler: s.createEndpoint},
 		{method: "PUT", path: "/endpoints/settings", access: full, perm: rbac.SettingsWrite, handler: s.updateEndpointSettings},
@@ -337,6 +353,8 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/dc/jobs/{id}/result", access: controller, handler: s.dcJobResult},
 		{method: "POST", path: "/dc/heartbeat", access: controller, handler: s.dcHeartbeat},
 		{method: "POST", path: "/dc/policy", access: controller, handler: s.dcPolicy},
+		{method: "POST", path: "/dc/backup/{run}/chunk", access: controller, handler: s.dcBackupChunk},
+		{method: "POST", path: "/dc/backup/{run}/done", access: controller, handler: s.dcBackupDone},
 
 		{method: "GET", path: "/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAllAppPasswords},
 		{method: "GET", path: "/users/{id}/app-passwords", access: full, perm: rbac.UsersRead, handler: s.listAppPasswords},
@@ -533,6 +551,10 @@ func (s *Server) Handler() http.Handler {
 			}
 		}
 		if h := s.relay.Load(); h != nil && relayed(r.URL.Path) {
+			if isBackupDownload(r.URL.Path) {
+				// An archive relayed from the primary: up to 8 GiB.
+				extendWrite(w, 8<<30)
+			}
 			(*h).ServeHTTP(w, r)
 			return
 		}
@@ -802,8 +824,11 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 				return
 			}
 			limit := int64(maxBodyBytes)
-			if r.URL.Path == apiPrefix+"/branding" {
+			switch {
+			case r.URL.Path == apiPrefix+"/branding":
 				limit = brandingBodyBytes
+			case isBackupChunk(r.URL.Path):
+				limit = chunkBodyBytes
 			}
 			r.Body = http.MaxBytesReader(rec, r.Body, limit)
 		}

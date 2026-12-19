@@ -405,6 +405,22 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Comptes de service : `User.ServiceAccount` posé par `dirsvc.markService` (`sso.ServiceAccountMatcher`, via
   `SetSessionRevoker`) ; création dans une OU de service et réinitialisation sans `must_change_password` → mot de
   passe actif (`pwdLastSet` ≠ 0) et `DONT_EXPIRE_PASSWORD`.
+- Sauvegardes (0.10.0, migration `0040`, tables `backup_settings` à une ligne, `backup_destinations`, `backup_controllers`,
+  `backup_runs`) : `internal/backup` ; archive tar chiffrée age (`ParseRecipient` : `age1…` ou clé SSH) =
+  `database.dump` (pg_dump custom), `files/<chemin>` (ConfigDir, DataDir sauf `backups` et `hydra`),
+  `directory/<contrôleur>.tar.bz2`, `manifest.json` en dernier ; contrôles avant chiffrement (`checkDump`,
+  `checkSambaBackup`, clé maîtresse). Annuaire : `SyncController` (appelé par `POST /dc/policy`, fonction `backup`) →
+  `dcproto.Policy.Backup` tant que `dir_state` vaut `requested`/`uploading` ; compagnon (`dcagent/backup.go`)
+  `samba-tool domain backup offline`, envoi par `POST /dc/backup/{run}/chunk?offset=` (4 Mio, `409 backup_offset`
+  → reprise) puis `/done` (taille + SHA-256) ; attente 20 min sinon « Partielle ». Destinations (`targets.go`) :
+  `folder` (sous `FolderRoots`, `ReadWritePaths` de `libreds.service`), `sftp` (clé Ed25519 générée, clé d'hôte
+  épinglée), `s3`, `smb`, `webdav` ; secret scellé (données associées `backup-destination:<id>`) ; conservation
+  `Expired` (jours + mois), locale `keep_local`. Permission `backups.write` (« * » seulement, hors `Known`),
+  lecture `system.read`. CLI `libreds backup verify|restore` (`cmd/libreds/backup.go`) : `Extract` vérifie tout avant
+  d'écrire, `RestoreTest` (base jetable `libreds_restore_test_<hex>`), `record-test` relancé sous `libreds`,
+  `SafetyCopy` (0600) avant `RestoreDatabase`/`RestoreFiles` ; l'export est copié pour `postgres` (`postgresDump`,
+  `/var/lib/libreds` est en 0750). Tests réels : `LIBREDS_TEST_SMB_SHARE` (partage du DC de test),
+  `LIBREDS_TEST_SAMBA_CONF` (vraie sauvegarde du compagnon). Doc `docs/sauvegarde.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

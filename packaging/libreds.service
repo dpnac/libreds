@@ -18,6 +18,9 @@ UMask=0027
 # Hardening (LibreDS only needs its state directory and the network).
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Folder destinations of the backups (local disk, USB, NFS mounts): the
+# folder, chosen in the console, must also be writable by libreds.
+ReadWritePaths=-/mnt -/media -/srv -/var/backups
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

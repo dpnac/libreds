@@ -272,6 +272,28 @@ type Policy struct {
 	// SmartCard configures PKINIT in the KDC (nil: smart cards off, or a
 	// console before 0.8.0).
 	SmartCard *SmartCard `json:"smartcard,omitempty"`
+	// Backup asks for an offline backup of the directory (nil: none
+	// wanted, or a console before 0.10.0).
+	Backup *BackupRequest `json:"backup,omitempty"`
+}
+
+// FeatureBackup is announced by companions that back up the directory.
+const FeatureBackup = "backup"
+
+// BackupRequest asks the companion for "samba-tool domain backup
+// offline", sent with POST /dc/backup/{run}/chunk?offset= (raw bytes, at
+// most ChunkSize each) then POST /dc/backup/{run}/done (BackupDone).
+type BackupRequest struct {
+	Run       int64 `json:"run"`
+	ChunkSize int   `json:"chunk_size"`
+}
+
+// BackupDone ends an upload: the whole file's size and SHA-256, or the
+// error that prevented the backup.
+type BackupDone struct {
+	Size   int64  `json:"size"`
+	SHA256 string `json:"sha256"`
+	Error  string `json:"error,omitempty"`
 }
 
 // FeatureSmartCard is announced by companions that configure PKINIT.

@@ -291,6 +291,12 @@ func (s *Server) dcPolicy(w http.ResponseWriter, r *http.Request) error {
 			return err //nolint:wrapcheck // already wrapped.
 		}
 	}
+	if s.backup != nil {
+		c := controllerFrom(r.Context())
+		if p.Backup, err = s.backup.SyncController(r.Context(), c.ID, c.Hostname, req.Features); err != nil {
+			return err //nolint:wrapcheck // already wrapped.
+		}
+	}
 	writeJSON(w, http.StatusOK, p)
 	return nil
 }

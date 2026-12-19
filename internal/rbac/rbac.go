@@ -47,6 +47,10 @@ const (
 	// primary). Only "*" grants it: no built-in role but the global
 	// administrator, never a service account.
 	ControllersSecrets Permission = "controllers.secrets"
+	// BackupsWrite changes the backups (encryption keys, destinations),
+	// starts one and downloads the archives: a copy of everything. Only
+	// "*" grants it, like ControllersSecrets.
+	BackupsWrite Permission = "backups.write"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

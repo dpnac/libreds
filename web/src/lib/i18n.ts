@@ -100,6 +100,9 @@ const errors: Record<string, string> = {
 	smtp_auth: 'Le serveur SMTP a refusé l’utilisateur ou le mot de passe.',
 	smtp_rejected: 'Le serveur SMTP a refusé l’expéditeur ou le destinataire.',
 	smtp_failed: 'Le serveur SMTP n’a pas accepté le message.',
+	backup_not_configured: 'Ajoutez d’abord une clé de chiffrement (clé publique age ou SSH) et enregistrez.',
+	backup_busy: 'Une sauvegarde est déjà en cours : attendez qu’elle se termine.',
+	backup_no_local_copy: 'Cette archive n’est plus conservée sur le serveur : récupérez-la depuis une destination.',
 	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
 };
 
@@ -213,6 +216,15 @@ export const actionLabels: Record<string, string> = {
 	'branding.update': 'Personnalisation modifiée',
 	'smtp.settings': 'Serveur d’envoi d’e-mails modifié',
 	'smtp.test': 'E-mail de test',
+	'backup.settings': 'Réglages des sauvegardes modifiés',
+	'backup.destination.create': 'Destination de sauvegarde ajoutée',
+	'backup.destination.update': 'Destination de sauvegarde modifiée',
+	'backup.destination.delete': 'Destination de sauvegarde supprimée',
+	'backup.destination.test': 'Destination de sauvegarde testée',
+	'backup.start': 'Sauvegarde lancée',
+	'backup.run': 'Sauvegarde terminée',
+	'backup.download': 'Archive de sauvegarde téléchargée',
+	'backup.restore_test': 'Restauration testée',
 	'password_policy.domain': 'Politique de mot de passe du domaine modifiée',
 	'password_policy.create': 'Politique de mot de passe affinée créée',
 	'password_policy.update': 'Politique de mot de passe affinée modifiée',
@@ -343,6 +355,20 @@ export const passwordRules = [
 ];
 
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
+
+/** A size in bytes, in French units (Ko, Mo, Go). */
+export function formatBytes(n?: number | null): string {
+	if (n == null) return '—';
+	if (n < 1024) return `${n} o`;
+	const units = ['Ko', 'Mo', 'Go', 'To'];
+	let v = n / 1024;
+	let i = 0;
+	while (v >= 1024 && i < units.length - 1) {
+		v /= 1024;
+		i++;
+	}
+	return `${v.toLocaleString('fr-FR', { maximumFractionDigits: v < 10 ? 1 : 0 })} ${units[i]}`;
+}
 
 export function formatDate(iso?: string | null): string {
 	if (!iso) return '—';

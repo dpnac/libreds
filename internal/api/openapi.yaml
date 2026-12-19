@@ -37,6 +37,10 @@ tags:
       providers' APIs (PowerDNS, RFC 2136, OVH, Cloudflare, Gandi), issued by
       the primary and installed by the companions on every controller
       running a console.
+  - name: backups
+    description: >
+      Encrypted backups (age) of LibreDS and of the directory, checked before
+      encryption, copied to folders, SFTP, S3, SMB or WebDAV servers.
   - name: companion
     description: >
       Endpoints called by the libreds-dc companion on each domain
@@ -1261,7 +1265,7 @@ paths:
             schema:
               type: object
               properties:
-                features: { type: array, items: { type: string, enum: [laps] } }
+                features: { type: array, items: { type: string, enum: [laps, radius, tacacs, smartcard, backup] } }
                 laps:
                   type: object
                   description: Outcome of a root password change, sent until acknowledged (laps_ack)
@@ -1278,6 +1282,58 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ControllerPolicy" }
         "401": { $ref: "#/components/responses/Error" }
+
+  /dc/backup/{run}/chunk:
+    parameters:
+      - { name: run, in: path, required: true, schema: { type: integer, format: int64 } }
+      - { name: offset, in: query, required: true, schema: { type: integer, format: int64, minimum: 0 } }
+    post:
+      tags: [companion]
+      operationId: companionBackupChunk
+      summary: A piece (4 MiB at most) of the directory backup the console asked for
+      description: >
+        Only from the controller asked for that run (policy backup). 409
+        backup_offset when offset does not continue the file (details.expected),
+        backup_not_requested when the run no longer waits; 413
+        backup_too_large.
+      security: [{ companion: [] }]
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "204": { description: Received }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /dc/backup/{run}/done:
+    parameters:
+      - { name: run, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [companion]
+      operationId: companionBackupDone
+      summary: End of the directory backup (size and SHA-256), or why it failed
+      description: >
+        422 backup_mismatch when the file received differs; the run then
+        goes on without the directory.
+      security: [{ companion: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                size: { type: integer, format: int64 }
+                sha256: { type: string }
+                error: { type: string, description: Why the backup could not be made }
+      responses:
+        "204": { description: Recorded }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 
   /devices:
     get:
@@ -4465,6 +4521,197 @@ paths:
         "429": { $ref: "#/components/responses/Error" }
         "502": { $ref: "#/components/responses/Error" }
 
+  /backups:
+    get:
+      tags: [backups]
+      operationId: getBackups
+      summary: Backup settings, destinations, the latest runs and the controllers able to back up the directory
+      x-permission: system.read
+      responses:
+        "200":
+          description: Backups
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupOverview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /backups/settings:
+    put:
+      tags: [backups]
+      operationId: updateBackupSettings
+      summary: Change the schedule, the retention and the encryption keys
+      description: >
+        Fields left out are kept. recipients are age public keys (age1…,
+        age1pq1…) or SSH keys (ssh-ed25519, ssh-rsa), at most 10, checked by
+        a test encryption; post-quantum and classic keys cannot be mixed.
+        Field error codes: invalid, required, too_many, incompatible,
+        out_of_range. Audit: backup.settings.
+      x-permission: backups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupSettingsInput" }
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /backups/destinations:
+    post:
+      tags: [backups]
+      operationId: createBackupDestination
+      summary: Add a destination (folder, SFTP, S3, SMB or WebDAV)
+      description: >
+        Secrets (password, secret_key, the SFTP private key LibreDS makes)
+        are sealed with the master key and never returned. A folder must be
+        under one of folder_roots. Field error codes on name, kind and
+        config.<field>: required, invalid, taken, not_allowed, too_long.
+        Audit: backup.destination.create (never a secret).
+      x-permission: backups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "201":
+          description: Destination (status unverified)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /backups/destinations/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [backups]
+      operationId: updateBackupDestination
+      summary: Change a destination
+      description: >
+        Fields left out are kept; config replaces the settings. A secret is
+        replaced only when given. reset_host_key forgets the pinned SFTP
+        server key, new_key makes a new SFTP key pair. A change makes the
+        status unverified. Audit: backup.destination.update.
+      x-permission: backups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupDestinationInput" }
+      responses:
+        "200":
+          description: Destination
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [backups]
+      operationId: deleteBackupDestination
+      summary: Remove a destination (the archives already copied stay there)
+      description: "Audit: backup.destination.delete."
+      x-permission: backups.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /backups/destinations/{id}/test:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [backups]
+      operationId: testBackupDestination
+      summary: Write, list and delete a small file on the destination
+      description: >
+        The result is kept as the destination's status (last_error: the
+        reason). An SFTP server's key is pinned at the first successful
+        connection; a different key later fails with « a changé ». Audit:
+        backup.destination.test.
+      x-permission: backups.write
+      responses:
+        "200":
+          description: Destination with its new status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupDestination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /backups/run:
+    post:
+      tags: [backups]
+      operationId: startBackup
+      summary: Start a backup now
+      description: >
+        Queues a backup made by the primary console: database dump, files
+        of /etc/libreds and /var/lib/libreds, the directory's offline backup
+        asked of a controller, checked, encrypted, then copied to the
+        destinations. 409 backup_not_configured without an encryption key,
+        backup_busy while another runs. Audit: backup.start, then backup.run
+        (actor system) when it ends.
+      x-permission: backups.write
+      responses:
+        "202":
+          description: Queued run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupRun" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /backups/runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [backups]
+      operationId: getBackupRun
+      summary: One backup run (its step while it runs)
+      x-permission: system.read
+      responses:
+        "200":
+          description: Run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupRun" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /backups/runs/{id}/download:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    get:
+      tags: [backups]
+      operationId: downloadBackup
+      summary: Download an archive kept on the server (encrypted with the age keys)
+      description: >
+        404 backup_no_local_copy once the local copy was removed by the
+        retention. Audit: backup.download.
+      x-permission: backups.write
+      responses:
+        "200":
+          description: Archive
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /branding:
     get:
       tags: [branding]
@@ -5533,6 +5780,135 @@ components:
         idle_timeout_minutes: { type: integer }
         require_totp: { type: boolean }
         version: { type: string }
+    BackupSettings:
+      type: object
+      properties:
+        enabled: { type: boolean, description: Daily backup at schedule_time }
+        schedule_time: { type: string, example: "02:30", description: Server's local time }
+        keep_daily: { type: integer, minimum: 1, maximum: 366, description: Days kept on each destination (one archive a day) }
+        keep_monthly: { type: integer, minimum: 0, maximum: 120, description: Months kept on each destination (one archive a month) }
+        keep_local: { type: integer, minimum: 1, maximum: 60, description: Archives kept on the server }
+        recipients: { type: array, items: { type: string }, description: age or SSH public keys the archives are encrypted for }
+        include_directory: { type: boolean }
+        configured: { type: boolean, description: At least one key is set }
+        next_run: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+    BackupSettingsInput:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        schedule_time: { type: string }
+        keep_daily: { type: integer }
+        keep_monthly: { type: integer }
+        keep_local: { type: integer }
+        recipients: { type: array, items: { type: string } }
+        include_directory: { type: boolean }
+    BackupDestinationConfig:
+      type: object
+      description: Settings of a destination, never a secret
+      properties:
+        path: { type: string, description: "folder: absolute path; sftp, smb: directory on the server" }
+        host: { type: string }
+        port: { type: integer }
+        username: { type: string }
+        auth: { type: string, enum: [key, password], description: "sftp: LibreDS's key (public_key to authorize) or a password" }
+        public_key: { type: string, readOnly: true }
+        host_key: { type: string, description: "sftp: server key fingerprint (SHA256:…), pinned at the first connection when empty" }
+        share: { type: string }
+        domain: { type: string }
+        endpoint: { type: string }
+        region: { type: string }
+        bucket: { type: string }
+        prefix: { type: string }
+        access_key: { type: string }
+        path_style: { type: boolean }
+        url: { type: string, description: "webdav: https URL of the folder" }
+    BackupDestination:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [folder, sftp, s3, smb, webdav] }
+        config: { $ref: "#/components/schemas/BackupDestinationConfig" }
+        enabled: { type: boolean }
+        secret_set: { type: boolean }
+        status: { type: string, enum: [unverified, ok, failed] }
+        last_error: { type: string }
+        checked_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BackupDestinationInput:
+      type: object
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [folder, sftp, s3, smb, webdav], description: Read at creation only }
+        enabled: { type: boolean }
+        config: { $ref: "#/components/schemas/BackupDestinationConfig" }
+        password: { type: string, writeOnly: true }
+        secret_key: { type: string, writeOnly: true }
+        reset_host_key: { type: boolean }
+        new_key: { type: boolean }
+    BackupRun:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        trigger: { type: string, enum: [schedule, manual] }
+        requested_by: { type: string }
+        status: { type: string, enum: [queued, running, ok, partial, failed] }
+        step: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        file_name: { type: string, example: libreds-backup-20260101T013000Z.tar.age }
+        size: { type: integer, format: int64 }
+        sha256: { type: string }
+        contents:
+          type: object
+          properties:
+            database_size: { type: integer, format: int64 }
+            files: { type: integer }
+            directory: { type: string, description: Controller the directory comes from }
+            directory_size: { type: integer, format: int64 }
+            schema_version: { type: integer }
+        checks:
+          type: array
+          description: Verifications made before encryption
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              ok: { type: boolean }
+              detail: { type: string }
+        destinations:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              kind: { type: string }
+              status: { type: string, enum: [ok, failed] }
+              error: { type: string }
+              removed: { type: integer, description: Old archives removed by the retention }
+        error: { type: string }
+        warnings: { type: array, items: { type: string } }
+        local_present: { type: boolean }
+        directory_controller: { type: string }
+        directory_state: { type: string, enum: ["", requested, uploading, received, failed, skipped] }
+        directory_error: { type: string }
+        restore_tested_at: { type: string, format: date-time, description: Last restore test (libreds backup verify --restore-test) }
+        restore_tested_by: { type: string }
+    BackupOverview:
+      type: object
+      properties:
+        settings: { $ref: "#/components/schemas/BackupSettings" }
+        destinations: { type: array, items: { $ref: "#/components/schemas/BackupDestination" } }
+        runs: { type: array, items: { $ref: "#/components/schemas/BackupRun" } }
+        controllers: { type: array, items: { type: string }, description: Controllers able to back up the directory }
+        folder_roots: { type: array, items: { type: string } }
+        disk_free: { type: integer, format: int64 }
+        data_dir: { type: string }
     SMTPSettings:
       type: object
       properties:
@@ -6072,6 +6448,14 @@ components:
           properties:
             nonce: { type: string }
         laps_ack: { type: string, description: Nonce of the stored report; the companion forgets that password }
+        backup:
+          type: object
+          description: >-
+            Asks for an offline backup of the directory (companions announcing
+            the feature backup), sent with /dc/backup/{run}/chunk then done
+          properties:
+            run: { type: integer, format: int64 }
+            chunk_size: { type: integer }
     DevicePolicy:
       type: object
       properties:

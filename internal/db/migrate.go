@@ -188,33 +188,49 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) (int, er
 // and returns its path. The connection password, if any, is passed through
 // the environment rather than the command line.
 func Backup(ctx context.Context, url, dir, label string) (string, error) {
-	cfg, err := pgx.ParseConfig(url)
-	if err != nil {
-		return "", fmt.Errorf("parse database url: %w", err)
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create backup directory: %w", err)
 	}
 	name := fmt.Sprintf("libreds-%s-%s.dump", label, time.Now().UTC().Format("20060102T150405Z"))
 	path := filepath.Join(dir, name)
+	if err := Dump(ctx, "pg_dump", url, path); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// Dump writes a pg_dump custom-format archive of the database to path
+// (mode 0600) with the pg_dump binary given and extra arguments.
+func Dump(ctx context.Context, pgDump, url, path string, extra ...string) error {
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		return fmt.Errorf("parse database url: %w", err)
+	}
 	args := []string{
 		"--format=custom", "--no-owner",
 		"--host=" + cfg.Host, "--port=" + strconv.Itoa(int(cfg.Port)),
 		"--username=" + cfg.User, "--dbname=" + cfg.Database,
 		"--file=" + path,
 	}
-	cmd := exec.CommandContext(ctx, "pg_dump", args...) //nolint:gosec // fixed binary, arguments are not passed to a shell.
+	args = append(args, extra...)
+	// The file is created by pg_dump: make it private from the start.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600) //nolint:gosec // path chosen by the caller.
+	if err != nil {
+		return fmt.Errorf("create %s: %w", path, err)
+	}
+	_ = f.Close()
+	cmd := exec.CommandContext(ctx, pgDump, args...) //nolint:gosec // fixed binary, arguments are not passed to a shell.
 	cmd.Env = append(os.Environ(), "PGPASSWORD="+cfg.Password)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.Remove(path)
 		var ee *exec.Error
 		if errors.As(err, &ee) {
-			return "", fmt.Errorf("pg_dump not found (install postgresql-client): %w", err)
+			return fmt.Errorf("pg_dump not found (install postgresql-client): %w", err)
 		}
-		return "", fmt.Errorf("pg_dump failed: %w: %s", err, out)
+		return fmt.Errorf("pg_dump failed: %w: %s", err, out)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		return "", fmt.Errorf("restrict backup permissions: %w", err)
+		return fmt.Errorf("restrict backup permissions: %w", err)
 	}
-	return path, nil
+	return nil
 }
