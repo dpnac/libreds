@@ -2,6 +2,7 @@
 	// Asks for a code of the current second factor (authenticator app or
 	// recovery code) before it is changed: an open session is not enough.
 	import { errorMessage } from '#lib/i18n.ts';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
 	let {
 		action,
@@ -29,11 +30,7 @@
 </script>
 
 <form class="stack" onsubmit={submit}>
-	<label class="field"
-		>Code actuel : application d’authentification ou code de secours
-		<!-- svelte-ignore a11y_autofocus -->
-		<input class="inp code" bind:value={code} autocomplete="one-time-code" required autofocus />
-	</label>
+	<CodeInput bind:value={code} recovery autofocus disabled={busy} label="Code actuel de l’application d’authentification" />
 	{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 	<div class="row">
 		<button type="submit" class="btnp" disabled={busy || code.trim() === ''}>{action}</button>

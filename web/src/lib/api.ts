@@ -12,6 +12,20 @@ export class ApiError extends Error {
 	}
 }
 
+// Called when the API answers that the session is gone (401
+// unauthorized), before the error is thrown: the console goes back to its
+// sign-in page.
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: (() => void) | null): void {
+	onUnauthorized = fn;
+}
+
+// Time of the last answer of the API (it keeps the session alive).
+let lastAnswer = Date.now();
+export function lastApiAnswer(): number {
+	return lastAnswer;
+}
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
 	const init: RequestInit = { method, credentials: 'same-origin', headers: {} };
 	if (body !== undefined) {
@@ -24,10 +38,12 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 	} catch {
 		throw new ApiError(0, 'network', 'network error');
 	}
+	if (res.status !== 401) lastAnswer = Date.now();
 	if (res.status === 204) return undefined as T;
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) {
 		const e = (data as { error?: { code?: string; message?: string; details?: Record<string, unknown> } }).error ?? {};
+		if (res.status === 401 && e.code === 'unauthorized') onUnauthorized?.();
 		throw new ApiError(res.status, e.code ?? 'internal', e.message ?? res.statusText, e.details);
 	}
 	return data as T;

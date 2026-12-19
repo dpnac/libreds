@@ -6,6 +6,7 @@
 	import { errorMessage } from '#lib/i18n.ts';
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
 	let {
 		onconfirmed,
@@ -56,9 +57,7 @@
 			<div class="stack" style="flex: 1 1 200px">
 				<div class="small muted">Clé manuelle :</div>
 				<code class="secret">{setup.secret.match(/.{1,4}/g)?.join(' ')}</code>
-				<label class="field"
-					>Code à 6 chiffres<input class="inp code" bind:value={code} inputmode="numeric" autocomplete="one-time-code" required /></label
-				>
+				<CodeInput bind:value={code} disabled={busy} />
 			</div>
 		</div>
 	{/if}

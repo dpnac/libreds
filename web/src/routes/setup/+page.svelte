@@ -18,6 +18,7 @@
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 	import { fingerprint } from '#lib/format.ts';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
 	// Setup wizard. Step 1 chooses the role of this server: create the
 	// domain (primary controller) or join an existing one (replica). For a
@@ -423,10 +424,7 @@
 					<label class="field">Identifiant<input class="inp" bind:value={joinUser} autocomplete="username" spellcheck="false" /></label>
 					<label class="field">Mot de passe<input class="inp" type="password" bind:value={joinPass} autocomplete="current-password" /></label>
 				</div>
-				<label class="field"
-					>Code de double authentification
-					<input class="inp code" bind:value={joinCode} autocomplete="one-time-code" placeholder="123456" spellcheck="false" />
-				</label>
+				<CodeInput bind:value={joinCode} recovery autosubmit={false} label="Code de double authentification" />
 				<div class="g2">
 					<label class="field">Nom d'hôte de cette machine<input class="inp" bind:value={myHost} placeholder="dc2" spellcheck="false" /></label>
 					<label class="field"
@@ -560,18 +558,7 @@
 				</div>
 			{/if}
 			<div class="verify">
-				<label class="field" style="flex: 1 1 180px"
-					>Code à 6 chiffres
-					<input
-						class="inp code"
-						value={code}
-						oninput={(e) => (code = e.currentTarget.value.replace(/\D/g, '').slice(0, 6))}
-						inputmode="numeric"
-						autocomplete="one-time-code"
-						placeholder="123456"
-						disabled={verified}
-					/>
-				</label>
+				<div style="flex: 1 1 260px"><CodeInput bind:value={code} autosubmit={false} disabled={verified} oncomplete={() => verify()} /></div>
 				<button type="button" class="btn" onclick={verify} disabled={busy || verified}>Vérifier</button>
 			</div>
 			{#if verifyMsg}<div class="alert ok">{verifyMsg}</div>{/if}

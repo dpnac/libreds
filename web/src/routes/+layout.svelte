@@ -3,7 +3,7 @@
 	import '../app.css';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { auth, refresh, requiredPath } from '#lib/session.svelte.ts';
+	import { afterSignIn, arrived, auth, refresh, requiredPath, watchSession } from '#lib/session.svelte.ts';
 	import { errorMessage } from '#lib/i18n.ts';
 	import Shell from '#lib/components/Shell.svelte';
 	import { loadBranding } from '#lib/branding.svelte.ts';
@@ -21,6 +21,8 @@
 	$effect(() => {
 		loadBranding();
 	});
+	// An expired session goes back to the sign-in page.
+	$effect(() => watchSession(() => isUserPage(window.location.pathname)));
 
 	const userPage = $derived(isUserPage(page.url.pathname));
 
@@ -45,7 +47,9 @@
 		if (need && path !== need) {
 			goto(need, { replaceState: true });
 		} else if (!need && authPages.includes(path) && !bareAllowed(path)) {
-			goto('/', { replaceState: true });
+			goto(afterSignIn(), { replaceState: true });
+		} else if (!need && !authPages.includes(path)) {
+			arrived();
 		}
 	});
 

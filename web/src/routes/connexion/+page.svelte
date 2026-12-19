@@ -11,6 +11,7 @@
 	import PasswordChecks from '#lib/components/PasswordChecks.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
 	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect';
 
@@ -315,10 +316,7 @@
 		{:else if step === 'mfa'}
 			<form class="stack" onsubmit={verify}>
 				<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
-				<!-- svelte-ignore a11y_autofocus -->
-				<label class="field"
-					>Code de vérification<input class="inp code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" autofocus required /></label
-				>
+				<CodeInput bind:value={code} recovery autofocus disabled={busy} label="Code de vérification" />
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 				<button type="submit" class="btnp" disabled={busy}>Valider</button>
 				<button type="button" class="btn" onclick={cancel}>Retour</button>

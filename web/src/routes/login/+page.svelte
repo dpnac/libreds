@@ -2,12 +2,13 @@
 	import { goto } from '$app/navigation';
 	import { api, type Stage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
-	import { auth, refresh, requiredPath } from '#lib/session.svelte.ts';
+	import { afterSignIn, auth, forgetSignIn, refresh, requiredPath } from '#lib/session.svelte.ts';
 	import { branding } from '#lib/branding.svelte.ts';
 	import BrandFooter from '#lib/components/BrandFooter.svelte';
 	import Logo from '#lib/components/Logo.svelte';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
-	let username = $state('');
+	let username = $state(auth.expiredUser);
 	let password = $state('');
 	let code = $state('');
 	let error = $state('');
@@ -21,7 +22,7 @@
 			return;
 		}
 		await refresh();
-		goto(requiredPath() ?? '/', { replaceState: true });
+		goto(requiredPath() ?? afterSignIn(), { replaceState: true });
 	}
 
 	async function submit(e: SubmitEvent) {
@@ -51,6 +52,7 @@
 	}
 
 	async function back() {
+		forgetSignIn();
 		await api('POST', '/auth/logout').catch(() => {});
 		await refresh();
 		step = 'password';
@@ -66,6 +68,11 @@
 		{#if step === 'password'}
 			<h1 style="font-size: 22px">Connexion à la console</h1>
 			{#if branding.value.welcome_text}<p class="welcome muted">{branding.value.welcome_text}</p>{/if}
+			{#if auth.expired}
+				<div class="alert info" role="status">
+					Votre session a expiré (inactivité ou durée maximale atteinte). Reconnectez-vous : vous reviendrez à la page où vous étiez.
+				</div>
+			{/if}
 			<label class="field">Identifiant<input class="inp" bind:value={username} autocomplete="username" required /></label>
 			<label class="field"
 				>Mot de passe<input class="inp" type="password" bind:value={password} autocomplete="current-password" required /></label
@@ -73,10 +80,7 @@
 		{:else}
 			<h1 style="font-size: 22px">Vérification en deux étapes</h1>
 			<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
-			<!-- svelte-ignore a11y_autofocus -->
-			<label class="field"
-				>Code de vérification<input class="inp code" bind:value={code} autocomplete="one-time-code" inputmode="numeric" autofocus required /></label
-			>
+			<CodeInput bind:value={code} recovery autofocus disabled={busy} label="Code de vérification" />
 		{/if}
 		{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 		<button type="submit" class="btnp" disabled={busy}>{step === 'password' ? 'Se connecter' : 'Vérifier'}</button>

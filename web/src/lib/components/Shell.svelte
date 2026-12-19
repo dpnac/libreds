@@ -4,7 +4,7 @@
 	import type { Snippet } from 'svelte';
 	import { api } from '#lib/api.ts';
 	import { nav, type NavItem } from '#lib/nav.ts';
-	import { auth, can, refresh } from '#lib/session.svelte.ts';
+	import { auth, can, forgetSignIn, refresh } from '#lib/session.svelte.ts';
 	import { initials } from '#lib/format.ts';
 	import Logo from './Logo.svelte';
 	import { toasts } from '#lib/toast.svelte.ts';
@@ -42,6 +42,7 @@
 	}
 
 	async function logout() {
+		forgetSignIn();
 		await api('POST', '/auth/logout').catch(() => {});
 		await refresh();
 	}

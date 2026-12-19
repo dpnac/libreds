@@ -2,10 +2,11 @@
 	import { goto } from '$app/navigation';
 	import { api, type Stage } from '#lib/api.ts';
 	import { errorMessage } from '#lib/i18n.ts';
-	import { auth, refresh, requiredPath } from '#lib/session.svelte.ts';
+	import { auth, forgetSignIn, refresh, requiredPath } from '#lib/session.svelte.ts';
 	import Logo from '#lib/components/Logo.svelte';
 	import QrCode from '#lib/components/QrCode.svelte';
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
+	import CodeInput from '#lib/components/CodeInput.svelte';
 
 	let enrollment = $state<{ secret: string; otpauth_uri: string } | null>(null);
 	let code = $state('');
@@ -42,6 +43,7 @@
 	}
 
 	async function logout() {
+		forgetSignIn();
 		await api('POST', '/auth/logout').catch(() => {});
 		await refresh();
 	}
@@ -67,9 +69,7 @@
 						<div class="stack" style="flex: 1 1 200px">
 							<div class="small muted">Saisie manuelle de la clé :</div>
 							<code class="secret">{enrollment.secret.match(/.{1,4}/g)?.join(' ')}</code>
-							<label class="field"
-								>Code à 6 chiffres<input class="inp code" bind:value={code} inputmode="numeric" autocomplete="one-time-code" required /></label
-							>
+							<CodeInput bind:value={code} disabled={busy} />
 						</div>
 					</div>
 				{/if}

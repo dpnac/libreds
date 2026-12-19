@@ -371,6 +371,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   d'ouverture de session (e-mail si le compte en a un, 365 jours au plus) ; renouvellement = même carte, nouveau
   numéro ; `VerifyLogin` sans contrôle d'UPN pour un fichier ; vérificateur SSO `(userID, software, err)` → méthode
   `swk` (un facteur : étape `mfa`/`enroll`) ; règle certmap SSSD `<EKU>clientAuth,1.3.6.1.4.1.311.20.2.2`.
+- Session de la console (0.8.7) : `api.ts` appelle `setUnauthorizedHandler` sur un `401 unauthorized` ;
+  `watchSession` (`session.svelte.ts`, branché dans `+layout.svelte`) retire une session complète (`markExpired` :
+  `auth.expired`, `auth.expiredUser`, page gardée dans `sessionStorage` `libreds:return`), vérifie `GET /auth/session`
+  seulement après `expires_at` ou `lastApiAnswer() + idle_timeout_seconds` ; repère `libreds:signed-in` pour un
+  rechargement ; `forgetSignIn()` avant toute déconnexion volontaire ; `afterSignIn()` / `arrived()` pour le retour.
+  Codes TOTP : composant `CodeInput.svelte` (six cases, `recovery` pour le lien vers un code de secours, `autosubmit`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à
