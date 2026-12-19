@@ -4,7 +4,7 @@
 	import { appExpiries, appUsageLabel, appUsages, formatDate, relative } from '#lib/i18n.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
-	import { byDN, dirErrorText, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
+	import { byDN, aliasesDiffer, dirErrorText, parseAliases, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import UserSmartCards from './UserSmartCards.svelte';
 
@@ -70,7 +70,7 @@
 			if (filter === 'disabled' && u.enabled) return false;
 			if (filter === 'attention' && !(u.enabled && (u.locked || u.must_change_password))) return false;
 			const q = query.trim().toLowerCase();
-			return !q || [u.display_name, u.login, u.mail, u.department, u.title].some((v) => v?.toLowerCase().includes(q));
+			return !q || [u.display_name, u.login, u.mail, ...(u.aliases ?? []), u.department, u.title].some((v) => v?.toLowerCase().includes(q));
 		})
 	);
 	const pills: [typeof filter, string][] = [
@@ -212,6 +212,8 @@
 		act(() => api('POST', `/groups/${groupMap.get(dn.toLowerCase())!.id}/members`, { remove: [u.dn] }), `${u.login} retiré de ${groupName(dn)}`);
 
 	// Edit.
+	let edAliases = $state('');
+	let sentAliases: string[] = [];
 	let editing = $state<DirUser | null>(null);
 	let ed = $state({ given_name: '', family_name: '', display_name: '', mail: '', title: '', department: '', phone: '', mobile: '', description: '' });
 	let edError = $state('');
@@ -239,6 +241,7 @@
 			mobile: u.mobile,
 			description: u.description
 		};
+		edAliases = (u.aliases ?? []).join('\n');
 		edError = '';
 		editing = u;
 	}
@@ -250,12 +253,14 @@
 			// the right to manage administrators.
 			if (edNever !== editing!.password_never_expires) body.password_never_expires = edNever;
 			if (edLastDay !== lastDay(editing!.expires)) body.account_expires = edLastDay;
+			sentAliases = parseAliases(edAliases);
+			if (aliasesDiffer(sentAliases, editing!.aliases ?? [])) body.aliases = sentAliases;
 			await api('PATCH', `/users/${editing!.id}`, body);
 			toast(`${editing!.login} modifié`);
 			editing = null;
 			await load();
 		} catch (err) {
-			edError = dirErrorText(err);
+			edError = dirErrorText(err, { aliases: sentAliases });
 		}
 	}
 
@@ -583,6 +588,7 @@
 				<dl class="kv small">
 					<dt>Identifiant</dt><dd class="mono">{u.login}</dd>
 					<dt>E-mail</dt><dd>{u.mail || '—'}</dd>
+					{#if u.aliases?.length}<dt>Alias</dt><dd>{#each u.aliases as a (a)}<div>{a}</div>{/each}</dd>{/if}
 					<dt>UPN</dt><dd class="mono">{u.upn || '—'}</dd>
 					<dt>OU</dt><dd>{ouPath(u.ou, base)}</dd>
 					<dt>DN</dt><dd class="mono dn">{u.dn}</dd>
@@ -794,6 +800,11 @@
 			</div>
 			<label class="field">Nom affiché<input class="inp" bind:value={ed.display_name} /></label>
 			<label class="field">E-mail<input class="inp" type="email" bind:value={ed.mail} /></label>
+			<label class="field">
+				Alias
+				<textarea class="inp" rows="2" bind:value={edAliases} placeholder="contact@entreprise.fr" spellcheck="false"></textarea>
+				<span class="muted small">Autres adresses qui arrivent dans la même boîte, une par ligne. Chacune doit être libre dans l’annuaire.</span>
+			</label>
 			<div class="two">
 				<label class="field">Fonction<input class="inp" bind:value={ed.title} /></label>
 				<label class="field">Service<input class="inp" bind:value={ed.department} /></label>

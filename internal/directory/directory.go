@@ -39,12 +39,15 @@ type User struct {
 	FamilyName  string `json:"family_name"`
 	DisplayName string `json:"display_name"`
 	Mail        string `json:"mail"`
-	Title       string `json:"title"`
-	Department  string `json:"department"`
-	Phone       string `json:"phone"`
-	Mobile      string `json:"mobile"`
-	Description string `json:"description"`
-	Manager     string `json:"manager,omitempty"` // DN
+	// Aliases are the other addresses that deliver to the account
+	// (proxyAddresses smtp:).
+	Aliases     []string `json:"aliases"`
+	Title       string   `json:"title"`
+	Department  string   `json:"department"`
+	Phone       string   `json:"phone"`
+	Mobile      string   `json:"mobile"`
+	Description string   `json:"description"`
+	Manager     string   `json:"manager,omitempty"` // DN
 	// OU is the DN of the container holding the account.
 	OU       string   `json:"ou"`
 	MemberOf []string `json:"member_of"` // group DNs
@@ -81,12 +84,14 @@ type UserInput struct {
 	FamilyName  *string `json:"family_name"`
 	DisplayName *string `json:"display_name"`
 	Mail        *string `json:"mail"`
-	Title       *string `json:"title"`
-	Department  *string `json:"department"`
-	Phone       *string `json:"phone"`
-	Mobile      *string `json:"mobile"`
-	Description *string `json:"description"`
-	Manager     *string `json:"manager"`
+	// Aliases replace the secondary addresses; nil: unchanged.
+	Aliases     *[]string `json:"aliases"`
+	Title       *string   `json:"title"`
+	Department  *string   `json:"department"`
+	Phone       *string   `json:"phone"`
+	Mobile      *string   `json:"mobile"`
+	Description *string   `json:"description"`
+	Manager     *string   `json:"manager"`
 	// OU is where a new account is created; on update, use MoveUser.
 	OU      *string `json:"ou"`
 	Enabled *bool   `json:"enabled"`
@@ -117,6 +122,7 @@ type Group struct {
 	Name        string    `json:"name"` // sAMAccountName
 	Description string    `json:"description"`
 	Mail        string    `json:"mail"`
+	Aliases     []string  `json:"aliases"`
 	Type        string    `json:"type"`
 	Scope       string    `json:"scope"`
 	OU          string    `json:"ou"`
@@ -130,13 +136,14 @@ type Group struct {
 
 // GroupInput creates or updates a group; nil fields are left unchanged.
 type GroupInput struct {
-	Name        *string `json:"name"`
-	Description *string `json:"description"`
-	Mail        *string `json:"mail"`
-	Type        *string `json:"type"`
-	Scope       *string `json:"scope"`
-	OU          *string `json:"ou"`
-	ManagedBy   *string `json:"managed_by"`
+	Name        *string   `json:"name"`
+	Description *string   `json:"description"`
+	Mail        *string   `json:"mail"`
+	Aliases     *[]string `json:"aliases"`
+	Type        *string   `json:"type"`
+	Scope       *string   `json:"scope"`
+	OU          *string   `json:"ou"`
+	ManagedBy   *string   `json:"managed_by"`
 }
 
 // OU is an organisational unit or a built-in container.

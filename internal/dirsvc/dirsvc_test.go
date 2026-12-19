@@ -3,6 +3,7 @@ package dirsvc
 import (
 	"context"
 	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/dpnac/libreds/internal/directory"
@@ -147,5 +148,22 @@ func TestClassifyDNS(t *testing.T) {
 		if r.Origin != want[i] || r.ID == "" {
 			t.Errorf("%s: origin %s, want %s", r.Name, r.Origin, want[i])
 		}
+	}
+}
+
+func TestCleanAliases(t *testing.T) {
+	for a, want := range map[string]bool{
+		"compta@entreprise.fr": true, "a.b-c+d@sous.entreprise.fr": true,
+		"compta": false, "compta@entreprise": false, "a..b@entreprise.fr": false, ".a@entreprise.fr": false,
+		"a b@entreprise.fr": false, "a@-entreprise.fr": false, "Jean <j@entreprise.fr>": false, "a@b@entreprise.fr": false,
+	} {
+		if validAddress(a) != want {
+			t.Errorf("validAddress(%q) = %v", a, !want)
+		}
+	}
+	fe := FieldErrors{}
+	out, pos := cleanAliases([]string{" B@Entreprise.fr", "", "a@entreprise.fr", "b@entreprise.fr", "faux", "c@entreprise.fr"}, "a@entreprise.fr", fe)
+	if !slices.Equal(out, []string{"b@entreprise.fr", "c@entreprise.fr"}) || !slices.Equal(pos, []int{0, 5}) || fe["aliases.4"] != "invalid" || len(fe) != 1 {
+		t.Fatalf("cleanAliases = %v %v %v", out, pos, fe)
 	}
 }

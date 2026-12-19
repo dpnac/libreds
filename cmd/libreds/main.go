@@ -427,11 +427,14 @@ func runServe(ctx context.Context, args []string) error {
 	backupSvc := backup.New(e.pool, box, backup.Paths{DataDir: e.cfg.DataDir, ConfigDir: confDir, DatabaseURL: e.cfg.Database.URL},
 		log.With("component", "backup"))
 	backupSvc.Version = version
+	mailSvc := mail.New(e.pool, box)
+	// E-mails asked for at enrollment, with a link to the console.
+	devSvc.Mail, devSvc.ConsoleURL = mailSvc, e.cfg.HTTP.PublicURL
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mail.New(e.pool, box), Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {

@@ -191,13 +191,15 @@ type UserUpdate struct {
 	FamilyName  *string `json:"family_name"`
 	DisplayName *string `json:"display_name"`
 	Mail        *string `json:"mail"`
-	Title       *string `json:"title"`
-	Department  *string `json:"department"`
-	Phone       *string `json:"phone"`
-	Mobile      *string `json:"mobile"`
-	Description *string `json:"description"`
-	Manager     *string `json:"manager"`
-	Enabled     *bool   `json:"enabled"`
+	// Aliases replace the secondary addresses (proxyAddresses smtp:).
+	Aliases     *[]string `json:"aliases"`
+	Title       *string   `json:"title"`
+	Department  *string   `json:"department"`
+	Phone       *string   `json:"phone"`
+	Mobile      *string   `json:"mobile"`
+	Description *string   `json:"description"`
+	Manager     *string   `json:"manager"`
+	Enabled     *bool     `json:"enabled"`
 	// PasswordNeverExpires exempts the account from the maximum password
 	// age (service accounts).
 	PasswordNeverExpires *bool `json:"password_never_expires"`
@@ -261,8 +263,14 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 	if before.Builtin && in.Enabled != nil && !*in.Enabled {
 		return directory.User{}, fmt.Errorf("disable %s: %w", before.Login, directory.ErrProtected)
 	}
+	if err := (addressChange{self: before.GUID, oldMail: before.Mail, oldAlias: before.Aliases, mail: in.Mail, aliases: in.Aliases}).check(ctx, d, fe); err != nil {
+		return directory.User{}, err
+	}
+	if err := fe.err(); err != nil {
+		return directory.User{}, err
+	}
 	after, err := d.UpdateUser(ctx, id, directory.UserInput{
-		GivenName: in.GivenName, FamilyName: in.FamilyName, DisplayName: in.DisplayName, Mail: in.Mail,
+		GivenName: in.GivenName, FamilyName: in.FamilyName, DisplayName: in.DisplayName, Mail: in.Mail, Aliases: in.Aliases,
 		Title: in.Title, Department: in.Department, Phone: in.Phone, Mobile: in.Mobile,
 		Description: in.Description, Manager: in.Manager, Enabled: in.Enabled,
 		PasswordNeverExpires: in.PasswordNeverExpires, Expires: expires,

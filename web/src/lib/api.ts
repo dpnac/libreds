@@ -257,6 +257,7 @@ export interface DirUser {
 	family_name: string;
 	display_name: string;
 	mail: string;
+	aliases?: string[];
 	title: string;
 	department: string;
 	phone: string;
@@ -285,6 +286,7 @@ export interface DirGroup {
 	name: string;
 	description: string;
 	mail: string;
+	aliases?: string[];
 	type: 'security' | 'distribution';
 	scope: 'global' | 'domain_local' | 'universal';
 	ou: string;
@@ -487,6 +489,8 @@ export interface DeviceToken {
 	used: number;
 	created_at: string;
 	created_by: string;
+	/** Address told when a computer enrolled with the token is ready or fails; empty: none. */
+	notify_email: string;
 }
 
 export interface DeviceSettings {

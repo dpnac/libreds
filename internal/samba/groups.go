@@ -16,7 +16,7 @@ import (
 const groupFilter = "(objectClass=group)"
 
 var groupAttrs = []string{
-	"objectGUID", "sAMAccountName", "cn", "description", "mail", "groupType", "managedBy",
+	"objectGUID", "sAMAccountName", "cn", "description", "mail", "proxyAddresses", "groupType", "managedBy",
 	"member", "memberOf", "whenCreated", "whenChanged", "isCriticalSystemObject",
 }
 
@@ -28,6 +28,7 @@ func toGroup(e *ldap.Entry) directory.Group {
 		Name:        attr(e, "sAMAccountName"),
 		Description: attr(e, "description"),
 		Mail:        attr(e, "mail"),
+		Aliases:     aliasesOf(e),
 		Type:        directory.GroupDistribution,
 		OU:          parentDN(e.DN),
 		ManagedBy:   attr(e, "managedBy"),
@@ -213,6 +214,7 @@ func (d *Directory) UpdateGroup(ctx context.Context, id string, in directory.Gro
 	}
 	set("description", in.Description)
 	set("mail", in.Mail)
+	setProxyAddresses(m, e, in.Mail, in.Aliases)
 	set("managedBy", in.ManagedBy)
 	set("sAMAccountName", in.Name)
 	if in.Type != nil || in.Scope != nil {

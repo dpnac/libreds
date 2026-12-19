@@ -35,6 +35,7 @@ type Connector interface {
 	ChangePassword(ctx context.Context, u directory.User, current, next string) error
 	GroupsOf(ctx context.Context, dn string) ([]directory.Group, error)
 	AddressTaken(ctx context.Context, addr string) (bool, error)
+	AddressOwners(ctx context.Context, addr string) ([]string, error)
 	UsersOU() string
 	GroupsOU() string
 }

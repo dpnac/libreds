@@ -80,6 +80,20 @@ Chaque fichier géré commence par `# Managed by libreds-agent`.
 Si la jonction échoue (horloge, réseau), corriger la cause puis relancer `sudo libreds-agent join` :
 l'agent reprend sans nouveau jeton. L'erreur est aussi affichée dans la console.
 
+### Être prévenu quand l'ordinateur est prêt
+
+À la création du jeton, cocher **Prévenir par e-mail quand un ordinateur est prêt** et donner une adresse
+(par défaut celle de l'administrateur connecté). Pour chaque ordinateur inscrit avec ce jeton, LibreDS envoie :
+
+- un e-mail « *NOM* a rejoint le domaine » quand l'agent a appliqué sa politique sans erreur (nom complet,
+  système, adresses, unité d'organisation, jeton, dates, lien vers la console) ;
+- un e-mail « *NOM* : enrôlement en erreur » à la première erreur signalée par l'agent, avec le message ;
+  le redémarrage qui termine la jonction d'un ordinateur Windows n'est pas une erreur.
+
+Chaque e-mail part une seule fois par ordinateur. L'envoi passe par **Envoi d'e-mails** (à configurer
+d'abord) et figure dans l'audit (`device.notify`, réussi ou non, avec l'adresse). Le lien vers la console
+utilise `http.public_url` ; sans ce réglage, l'e-mail n'en contient pas.
+
 ## Règles
 
 Après l'installation, deux règles existent :

@@ -95,7 +95,7 @@ func (a *Agent) statePath() string { return filepath.Join(a.StateDir, "state.jso
 
 // ErrRestartRequired means the domain join completes at the next start
 // (Windows). The console matches the start of its text.
-var ErrRestartRequired = errors.New("redémarrage requis pour terminer la jonction au domaine") //nolint:misspell // French.
+var ErrRestartRequired = errors.New(agentproto.RestartRequired)
 
 // ErrNotEnrolled means the agent has no state yet.
 var ErrNotEnrolled = errors.New("cet ordinateur n'est pas inscrit : lancez « libreds-agent join --url URL --token JETON »")

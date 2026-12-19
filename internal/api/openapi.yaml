@@ -1496,6 +1496,12 @@ paths:
                 ou: { type: string, description: DN of the OU for the computer accounts; empty for the Computers container }
                 expires_in_hours: { type: integer, minimum: 1, maximum: 720, default: 24 }
                 uses: { type: integer, minimum: 1, maximum: 1000, default: 1 }
+                notify_email:
+                  type: string
+                  description: >-
+                    One address that receives an e-mail when a computer enrolled with this token is ready,
+                    and on its first error (sent through the SMTP settings, audited as device.notify);
+                    empty for none. 422 notify_email=invalid otherwise.
       responses:
         "201":
           description: Created; value is shown once
@@ -6115,6 +6121,7 @@ components:
         used: { type: integer }
         created_at: { type: string, format: date-time }
         created_by: { type: string }
+        notify_email: { type: string, description: Address told when a computer is ready or fails; empty for none }
     SmartcardUnblockCode:
       type: object
       properties:
@@ -6627,7 +6634,8 @@ components:
         given_name: { type: string }
         family_name: { type: string }
         display_name: { type: string }
-        mail: { type: string }
+        mail: { type: string, description: Primary address }
+        aliases: { type: array, items: { type: string }, description: "Secondary addresses (proxyAddresses smtp:)" }
         title: { type: string }
         department: { type: string }
         phone: { type: string }
@@ -6678,7 +6686,12 @@ components:
         given_name: { type: string }
         family_name: { type: string }
         display_name: { type: string }
-        mail: { type: string }
+        mail: { type: string, description: "Primary address; unique in the directory (422 taken). On a privileged account: admins.write" }
+        aliases:
+          type: array
+          items: { type: string }
+          maxItems: 50
+          description: "Replaces the secondary addresses; needs a primary address; each unique in the directory (422 aliases.<i>: invalid | taken). On a privileged account: admins.write"
         title: { type: string }
         department: { type: string }
         phone: { type: string }
@@ -6711,6 +6724,7 @@ components:
         name: { type: string }
         description: { type: string }
         mail: { type: string }
+        aliases: { type: array, items: { type: string }, description: "Secondary addresses (proxyAddresses smtp:)" }
         type: { type: string, enum: [security, distribution] }
         scope: { type: string, enum: [global, domain_local, universal] }
         ou: { type: string }
@@ -6738,7 +6752,12 @@ components:
         type: { type: string, enum: [security, distribution] }
         scope: { type: string, enum: [global, domain_local, universal] }
         description: { type: string }
-        mail: { type: string }
+        mail: { type: string, description: Unique in the directory (422 taken) }
+        aliases:
+          type: array
+          items: { type: string }
+          maxItems: 50
+          description: "Replaces the secondary addresses; needs a primary address; each unique in the directory (422 aliases.<i>: invalid | taken)"
         managed_by: { type: string }
     OU:
       type: object

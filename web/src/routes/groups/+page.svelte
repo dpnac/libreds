@@ -3,7 +3,7 @@
 	import { api, ApiError, type DirGroup, type DirUser } from '#lib/api.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
-	import { byDN, dirErrorText, isSystem, effectiveMembers, ouPath, rdnValue, sameDN } from '#lib/directory.ts';
+	import { byDN, aliasesDiffer, dirErrorText, parseAliases, isSystem, effectiveMembers, ouPath, rdnValue, sameDN } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
 
 	let groups = $state<DirGroup[]>([]);
@@ -45,7 +45,7 @@
 			.filter((g) => {
 				if (!showBuiltin && isSystem(g)) return false;
 				const q = query.trim().toLowerCase();
-				return !q || [g.name, g.description, g.mail].some((v) => v?.toLowerCase().includes(q));
+				return !q || [g.name, g.description, g.mail, ...(g.aliases ?? [])].some((v) => v?.toLowerCase().includes(q));
 			})
 			.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
 	);
@@ -144,11 +144,14 @@
 	let mError = $state('');
 	let mDescription = $state('');
 	let mMail = $state('');
+	let mAliases = $state('');
+	let sentAliases: string[] = [];
 
 	function openManage(g: DirGroup) {
 		manageId = g.id;
 		mDescription = g.description;
 		mMail = g.mail;
+		mAliases = (g.aliases ?? []).join('\n');
 		mError = '';
 	}
 
@@ -159,14 +162,19 @@
 			if (done) toast(done);
 			await load();
 		} catch (err) {
-			mError = dirErrorText(err);
+			mError = dirErrorText(err, { aliases: sentAliases });
 		}
 	}
 	const members = (g: DirGroup, add: string[], remove: string[]) => api('POST', `/groups/${g.id}/members`, { add, remove });
 	// Description and address are saved by the button; the rest at once.
-	const detailsChanged = (g: DirGroup) => (mDescription ?? '') !== (g.description ?? '') || (mMail ?? '') !== (g.mail ?? '');
-	const saveDetails = (g: DirGroup) =>
-		act(() => api('PATCH', `/groups/${g.id}`, { description: mDescription, mail: mMail }), `Groupe ${g.name} enregistré`);
+	const detailsChanged = (g: DirGroup) =>
+		(mDescription ?? '') !== (g.description ?? '') || (mMail ?? '') !== (g.mail ?? '') || aliasesDiffer(parseAliases(mAliases), g.aliases ?? []);
+	const saveDetails = (g: DirGroup) => {
+		const body: Record<string, unknown> = { description: mDescription, mail: mMail };
+		sentAliases = parseAliases(mAliases);
+		if (aliasesDiffer(sentAliases, g.aliases ?? [])) body.aliases = sentAliases;
+		return act(() => api('PATCH', `/groups/${g.id}`, body), `Groupe ${g.name} enregistré`);
+	};
 	const setOwner = (g: DirGroup, dn: string) => act(() => api('PATCH', `/groups/${g.id}`, { managed_by: dn }), `Propriétaire de ${g.name} modifié`);
 	const remove = (g: DirGroup) =>
 		window.confirm(`Supprimer le groupe ${g.name} ? Ses membres perdront les droits qu’il donne.`) &&
@@ -241,7 +249,7 @@
 							{#if sec.key === 'builtin'}
 								<td class="hide-m">{#if g.type === 'distribution'}<span class="chip accent">Diffusion</span>{:else}<span class="chip">Sécurité</span>{/if}</td>
 							{/if}
-							{#if sec.mail}<td class="hide-m">{g.mail || '—'}</td>{/if}
+							{#if sec.mail}<td class="hide-m">{g.mail || '—'}{#if g.aliases?.length}<div class="muted small">alias : {g.aliases.join(', ')}</div>{/if}</td>{/if}
 							<td class="hide-m small">
 								{#if eff.all.length}
 									<b>{eff.all.length}</b>
@@ -294,7 +302,7 @@
 			<div class="row">
 				{#if g.type === 'distribution'}<span class="chip accent">Diffusion</span>{:else}<span class="chip">Sécurité</span>{/if}
 				{#if g.builtin}<span class="chip">Intégré</span>{/if}
-				{#if g.mail}<span class="small">{g.mail}</span>{/if}
+				{#if g.mail}<span class="small">{g.mail}{#if g.aliases?.length}{' · alias : ' + g.aliases.join(', ')}{/if}</span>{/if}
 			</div>
 			<div class="muted small mono dn">{g.dn}</div>
 
@@ -340,6 +348,11 @@
 			{#if canWrite}
 				<label class="field">Description<input class="inp" bind:value={mDescription} /></label>
 				<label class="field">Adresse e-mail<input class="inp" type="email" bind:value={mMail} /></label>
+				<label class="field">
+					Alias
+					<textarea class="inp" rows="2" bind:value={mAliases} placeholder="direction@entreprise.fr" spellcheck="false"></textarea>
+					<span class="muted small">Autres adresses du groupe, une par ligne{managed?.type === 'distribution' ? ' : le courrier est remis à tous les membres' : ''}.</span>
+				</label>
 				<div class="muted small">Membres, groupes imbriqués et propriétaire sont enregistrés dès qu’ils sont choisis.</div>
 				<div class="row" style="justify-content: space-between">
 					{#if !g.builtin}<button type="button" class="btn sm danger" onclick={() => remove(g)}>Supprimer le groupe</button>{:else}<span></span>{/if}

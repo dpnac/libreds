@@ -421,6 +421,16 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `SafetyCopy` (0600) avant `RestoreDatabase`/`RestoreFiles` ; l'export est copié pour `postgres` (`postgresDump`,
   `/var/lib/libreds` est en 0750). Tests réels : `LIBREDS_TEST_SMB_SHARE` (partage du DC de test),
   `LIBREDS_TEST_SAMBA_CONF` (vraie sauvegarde du compagnon). Doc `docs/sauvegarde.md`.
+- Alias d'adresse (0.10.1, sans migration) : `directory.User`/`Group.Aliases`, `UserInput`/`GroupInput.Aliases`
+  (`*[]string`) ; `samba/addresses.go` (`proxyAddresses` : `SMTP:` principale + `smtp:` alias, autres préfixes gardés,
+  entrées SMTP retirées sans alias ; `AddressOwners` cherche `mail`, `smtp:` et UPN) ; `dirsvc/addresses.go`
+  (`cleanAliases`, 50 au plus, `addressChange.check` : `aliases.<index>` `invalid`|`taken`, `aliases`
+  `mail_required`|`too_many`, `mail` `taken`) ; `updateUser` n'applique `guardPrivileged` aux adresses que si elles
+  changent (`addressesChanged`). Doc Postfix `virtual_alias_maps` dans `docs/messagerie.md`.
+- E-mail à l'inscription (0.10.1, migration `0041`) : `device_tokens.notify_email` copié dans `devices.notify_email` ;
+  `devices.notify_state` `''` → `error` (première erreur, hors `agentproto.RestartRequired`) → `done` (révision
+  appliquée sans erreur), changé dans `Sync` sous verrou de ligne, e-mail envoyé après validation en arrière-plan
+  (`devices.Service.Mail`, `ConsoleURL` = `http.public_url`, `WaitNotifications` pour les tests), audit `device.notify`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

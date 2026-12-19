@@ -41,6 +41,10 @@ type Facts struct {
 // FeatureLAPS means the agent changes the local administrator password.
 const FeatureLAPS = "laps"
 
+// RestartRequired is the error an agent reports while the domain join
+// waits for the computer's restart: a step, not a failure.
+const RestartRequired = "redémarrage requis pour terminer la jonction au domaine" //nolint:misspell // French.
+
 // EnrollRequest is sent once, with a token from the console.
 type EnrollRequest struct {
 	Token string `json:"token"`

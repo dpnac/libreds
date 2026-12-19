@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -113,6 +114,13 @@ type Service struct {
 	Box *secretbox.Box
 	// SSH is the SSH certificate authority; nil: none.
 	SSH SSHAuthority
+	// Mail sends the e-mails asked for at enrollment (NewToken.NotifyEmail);
+	// nil: none.
+	Mail Mailer
+	// ConsoleURL is the console's address, linked from those e-mails.
+	ConsoleURL string
+
+	notifying sync.WaitGroup
 }
 
 // SmartCardPolicy is what the devices need of the smart card authority
@@ -251,6 +259,9 @@ type Token struct {
 	Used      int       `json:"used"`
 	CreatedAt time.Time `json:"created_at"`
 	CreatedBy string    `json:"created_by"`
+	// NotifyEmail receives an e-mail when a computer enrolled with this
+	// token is ready, or reports an error; empty: none.
+	NotifyEmail string `json:"notify_email"`
 }
 
 // NewToken is the input of CreateToken.
@@ -263,13 +274,15 @@ type NewToken struct {
 	ExpiresInHours int `json:"expires_in_hours"`
 	// Uses is how many servers the token may enroll, 1 to 1000 (default 1).
 	Uses int `json:"uses"`
+	// NotifyEmail: see Token.NotifyEmail.
+	NotifyEmail string `json:"notify_email"`
 }
 
-const tokenCols = `id, name, ou, expires_at, uses_left, used, created_at, created_by` //nolint:gosec // G101: column names, not a credential.
+const tokenCols = `id, name, ou, expires_at, uses_left, used, created_at, created_by, notify_email` //nolint:gosec // G101: column names, not a credential.
 
 func scanToken(row pgx.Row, extra ...any) (Token, error) {
 	var t Token
-	dest := append([]any{&t.ID, &t.Name, &t.OU, &t.ExpiresAt, &t.UsesLeft, &t.Used, &t.CreatedAt, &t.CreatedBy}, extra...)
+	dest := append([]any{&t.ID, &t.Name, &t.OU, &t.ExpiresAt, &t.UsesLeft, &t.Used, &t.CreatedAt, &t.CreatedBy, &t.NotifyEmail}, extra...)
 	err := row.Scan(dest...)
 	return t, err //nolint:wrapcheck // wrapped by callers.
 }
@@ -305,6 +318,7 @@ func (s *Service) CreateToken(ctx context.Context, in NewToken) (Token, string, 
 		fe["uses"] = "invalid"
 	}
 	ou := strings.TrimSpace(in.OU)
+	notify := cleanNotifyEmail(in.NotifyEmail, fe)
 	if len(fe) > 0 {
 		return Token{}, "", fe
 	}
@@ -337,9 +351,9 @@ func (s *Service) CreateToken(ctx context.Context, in NewToken) (Token, string, 
 	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		t, err = scanToken(tx.QueryRow(ctx, `
-INSERT INTO device_tokens (id, name, secret_hash, ou, expires_at, uses_left, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+tokenCols,
-			id, name, hash, ou, expires, in.Uses, actor.Name))
+INSERT INTO device_tokens (id, name, secret_hash, ou, expires_at, uses_left, created_by, notify_email)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+tokenCols,
+			id, name, hash, ou, expires, in.Uses, actor.Name, notify))
 		if err != nil {
 			return fmt.Errorf("create device token: %w", err)
 		}
@@ -550,9 +564,9 @@ WHERE id = $1 AND uses_left > 0 AND expires_at > now()`, t.ID)
 			return ErrInvalidToken
 		}
 		d, err := scanDevice(tx.QueryRow(ctx, `
-INSERT INTO devices (id, name, dns_host_name, computer_dn, secret_hash, token_id, facts, last_seen_at, last_seen_ip)
-VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8) RETURNING `+deviceCols,
-			devID, name, dnsName, c.DN, devHash, t.ID, factsJSON, ip))
+INSERT INTO devices (id, name, dns_host_name, computer_dn, secret_hash, token_id, facts, last_seen_at, last_seen_ip, notify_email)
+VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9) RETURNING `+deviceCols,
+			devID, name, dnsName, c.DN, devHash, t.ID, factsJSON, ip, t.NotifyEmail))
 		if isUnique(err) {
 			return ErrDeviceExists
 		}
@@ -623,9 +637,41 @@ func (s *Service) Sync(ctx context.Context, d Device, req agentproto.SyncRequest
 	}
 	// An agent that just started has applied nothing yet in this run: what
 	// it applied before stays in place (files, groups) until it does.
-	if _, err := s.pool.Exec(ctx, `UPDATE devices SET facts = $2, last_seen_at = now(), last_seen_ip = $3,
-applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 WHERE id = $1`, d.ID, factsJSON, ip, rev, msg); err != nil {
-		return SyncResult{}, fmt.Errorf("update device: %w", err)
+	// The row is locked first, so that one sync only moves the
+	// notification state (notifyState) and sends its e-mail.
+	var (
+		applied, notifyEmail, oldState, tokenName, ou string
+		enrolledAt                                    time.Time
+		send                                          *notification
+	)
+	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `SELECT d.notify_state, d.notify_email, d.computer_dn, d.enrolled_at, COALESCE(t.name, '')
+FROM devices d LEFT JOIN device_tokens t ON t.id = d.token_id WHERE d.id = $1 FOR UPDATE OF d`, d.ID).Scan(&oldState, &notifyEmail, &ou, &enrolledAt, &tokenName)
+		if err != nil {
+			return fmt.Errorf("read device: %w", err)
+		}
+		if err := tx.QueryRow(ctx, `UPDATE devices SET facts = $2, last_seen_at = now(), last_seen_ip = $3,
+applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 WHERE id = $1 RETURNING applied_revision`,
+			d.ID, factsJSON, ip, rev, msg).Scan(&applied); err != nil {
+			return fmt.Errorf("update device: %w", err)
+		}
+		if notifyEmail == "" {
+			return nil
+		}
+		if state := notifyState(oldState, applied, msg); state != oldState {
+			if _, err := tx.Exec(ctx, `UPDATE devices SET notify_state = $2 WHERE id = $1`, d.ID, state); err != nil {
+				return fmt.Errorf("update device: %w", err)
+			}
+			send = &notification{to: notifyEmail, state: state, device: d, facts: facts, tokenName: tokenName,
+				ou: parentDN(ou), errMsg: msg, enrolledAt: enrolledAt, at: s.now()}
+		}
+		return nil
+	})
+	if err != nil {
+		return SyncResult{}, err //nolint:wrapcheck // wrapped inside.
+	}
+	if send != nil {
+		s.notify(ctx, *send, ip)
 	}
 	in, err := s.policyInputs(ctx, s.pool)
 	if err != nil {

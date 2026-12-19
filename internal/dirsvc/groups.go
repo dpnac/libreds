@@ -139,7 +139,9 @@ type GroupUpdate struct {
 	Scope       *string `json:"scope"`
 	Description *string `json:"description"`
 	Mail        *string `json:"mail"`
-	ManagedBy   *string `json:"managed_by"`
+	// Aliases replace the secondary addresses (proxyAddresses smtp:).
+	Aliases   *[]string `json:"aliases"`
+	ManagedBy *string   `json:"managed_by"`
 }
 
 // UpdateGroup changes a group.
@@ -181,8 +183,14 @@ func (s *Service) UpdateGroup(ctx context.Context, id string, in GroupUpdate) (d
 	if before.Builtin && (in.Name != nil || in.Type != nil || in.Scope != nil) {
 		return directory.Group{}, fmt.Errorf("update %s: %w", before.Name, directory.ErrProtected)
 	}
+	if err := (addressChange{self: before.GUID, oldMail: before.Mail, oldAlias: before.Aliases, mail: in.Mail, aliases: in.Aliases}).check(ctx, d, fe); err != nil {
+		return directory.Group{}, err
+	}
+	if err := fe.err(); err != nil {
+		return directory.Group{}, err
+	}
 	after, err := d.UpdateGroup(ctx, id, directory.GroupInput{
-		Name: in.Name, Type: in.Type, Scope: in.Scope, Description: in.Description, Mail: in.Mail, ManagedBy: in.ManagedBy,
+		Name: in.Name, Type: in.Type, Scope: in.Scope, Description: in.Description, Mail: in.Mail, Aliases: in.Aliases, ManagedBy: in.ManagedBy,
 	})
 	if err != nil {
 		return directory.Group{}, fmt.Errorf("update group: %w", err)

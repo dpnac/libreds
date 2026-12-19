@@ -221,6 +221,75 @@ ou une configuration invalide, avec sa cause dans le même journal. Tous les mot
 aucune ligne `libreds-auth-check` : le programme ne démarre pas, vérifiez `vsz_limit` (plus haut) et le
 chemin du programme dans les fichiers PAM.
 
+## Alias d'adresse
+
+Un utilisateur ou un groupe de diffusion peut recevoir sur plusieurs adresses : son adresse principale
+(attribut `mail`) et des **alias** (Console → **Utilisateurs** ou **Groupes** → *Modifier*, champ *Alias*,
+une adresse par ligne ou séparées par des virgules, 50 au plus). LibreDS les range comme Exchange et
+Microsoft 365, dans l'attribut `proxyAddresses` de l'annuaire :
+
+```
+mail: c.martin@entreprise.fr
+proxyAddresses: SMTP:c.martin@entreprise.fr
+proxyAddresses: smtp:compta@entreprise.fr
+proxyAddresses: smtp:factures@entreprise.fr
+```
+
+- `SMTP:` (majuscules) marque l'adresse principale, `smtp:` (minuscules) chaque alias. Les autres valeurs
+  (`X500:`, `SIP:`…) sont gardées telles quelles.
+- Une adresse n'appartient qu'à un seul objet : LibreDS refuse un alias déjà utilisé comme adresse
+  principale, alias ou UPN d'un autre utilisateur ou groupe (« déjà utilisée »).
+- Un alias demande une adresse principale ; un groupe de sécurité sans adresse n'en a pas.
+- Changer d'adresse principale : mettre l'ancienne dans les alias pour continuer à la recevoir.
+- Les adresses d'un compte privilégié (compte lié, groupes d'administration) ne changent qu'avec la
+  permission `admins.write`.
+- Un alias désigne aussi le compte à la connexion (console, SSO, `libreds auth-check`).
+
+### Postfix : livrer les alias
+
+Postfix lit les alias dans l'annuaire par LDAP (`postfix-ldap`), avec un compte de service en lecture
+seule (OU de service : pas de MFA ni de connexion SSO) :
+
+```
+# /etc/postfix/main.cf
+virtual_alias_maps = ldap:/etc/postfix/ldap-alias.cf, ldap:/etc/postfix/ldap-groupes.cf
+```
+
+```
+# /etc/postfix/ldap-alias.cf : alias d'un utilisateur → son adresse principale
+server_host = ldaps://dc1.entreprise.lan
+version = 3
+tls_ca_cert_file = /etc/postfix/libreds-ca.crt
+bind = yes
+bind_dn = CN=postfix,OU=Services,DC=entreprise,DC=lan
+bind_pw = …
+search_base = DC=entreprise,DC=lan
+query_filter = (&(objectClass=user)(proxyAddresses=smtp:%s)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))
+result_attribute = mail
+```
+
+```
+# /etc/postfix/ldap-groupes.cf : adresse ou alias d'un groupe → adresses de ses membres
+server_host = ldaps://dc1.entreprise.lan
+version = 3
+tls_ca_cert_file = /etc/postfix/libreds-ca.crt
+bind = yes
+bind_dn = CN=postfix,OU=Services,DC=entreprise,DC=lan
+bind_pw = …
+search_base = DC=entreprise,DC=lan
+query_filter = (&(objectClass=group)(|(mail=%s)(proxyAddresses=smtp:%s)))
+special_result_attribute = member
+leaf_result_attribute = mail
+```
+
+La recherche `proxyAddresses` ne tient pas compte de la casse. L'adresse principale d'un utilisateur se
+retrouve elle-même (`SMTP:`) : Postfix la garde. Rendez les fichiers lisibles par Postfix seulement
+(`chmod 640`, groupe `postfix`) : ils contiennent un mot de passe. Vérifier :
+
+```sh
+postmap -q factures@entreprise.fr ldap:/etc/postfix/ldap-alias.cf
+```
+
 ## Autres services (PAM)
 
 `auth-check` n'est pas propre à la messagerie : tout logiciel qui authentifie par PAM (serveur FTP,

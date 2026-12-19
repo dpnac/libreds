@@ -3,7 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/directory"
@@ -109,9 +111,18 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	// A password that never expires, or an account that expires, on an
-	// administrator is for whoever manages administrators.
-	if in.PasswordNeverExpires != nil || in.AccountExpires != nil {
+	// A password that never expires, an account that expires, or new
+	// addresses on an administrator are for whoever manages
+	// administrators.
+	guard := in.PasswordNeverExpires != nil || in.AccountExpires != nil
+	if !guard && (in.Mail != nil || in.Aliases != nil) {
+		cur, err := s.dir.User(r.Context(), r.PathValue("id"))
+		if err != nil {
+			return dirError(err)
+		}
+		guard = addressesChanged(cur.Mail, cur.Aliases, in.Mail, in.Aliases)
+	}
+	if guard {
 		if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
 			return err
 		}
@@ -433,4 +444,26 @@ func (s *Server) deleteDNSRecord(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// addressesChanged tells whether an update changes an account's primary
+// address or its aliases (case and order aside).
+func addressesChanged(mail string, aliases []string, newMail *string, newAliases *[]string) bool {
+	if newMail != nil && !strings.EqualFold(strings.TrimSpace(*newMail), mail) {
+		return true
+	}
+	if newAliases == nil {
+		return false
+	}
+	norm := func(in []string) []string {
+		out := []string{}
+		for _, a := range in {
+			if a = strings.ToLower(strings.TrimSpace(a)); a != "" && !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	return !slices.Equal(norm(aliases), norm(*newAliases))
 }

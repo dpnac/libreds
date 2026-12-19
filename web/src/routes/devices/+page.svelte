@@ -80,6 +80,9 @@
 	let tHours = $state(24);
 	let tUses = $state(1);
 	let tOU = $state('');
+	let tNotify = $state(false);
+	let tEmail = $state('');
+	let smtpReady = $state<boolean | null>(null);
 	let tError = $state('');
 	let ous = $state<DirOU[]>([]);
 	type WindowsInstaller = { msi_url: string; msi_sha256: string };
@@ -92,8 +95,15 @@
 		tHours = 24;
 		tUses = 1;
 		tOU = '';
+		tNotify = false;
+		tEmail = auth.session?.account.email ?? '';
 		tError = '';
 		tOpen = true;
+		if (can('system.read') && smtpReady === null) {
+			api<{ configured: boolean }>('GET', '/smtp')
+				.then((r) => (smtpReady = r.configured))
+				.catch(() => {});
+		}
 		if (can('users.read') && ous.length === 0) {
 			api<{ ous: DirOU[] | null }>('GET', '/ous')
 				.then((r) => (ous = (r.ous ?? []).filter((o) => !o.builtin)))
@@ -108,7 +118,8 @@
 				name: tName.trim(),
 				expires_in_hours: tHours,
 				uses: tUses,
-				ou: tOU
+				ou: tOU,
+				notify_email: tNotify ? tEmail.trim() : ''
 			});
 			created = { name: r.token.name, value: r.value, url: r.url || location.origin, ca_sha256: r.ca_sha256, dns: r.dns, windows: r.windows };
 			copied = '';
@@ -293,7 +304,10 @@ Restart-Computer -Confirm
 				<tbody>
 					{#each tokens as t (t.id)}
 						<tr>
-							<td><b>{t.name}</b>{#if t.ou}<div class="muted small">{ouPath(t.ou, baseDN(t.ou))}</div>{/if}</td>
+							<td>
+								<b>{t.name}</b>{#if t.ou}<div class="muted small">{ouPath(t.ou, baseDN(t.ou))}</div>{/if}
+								{#if t.notify_email}<div class="muted small">Prévient {t.notify_email}</div>{/if}
+							</td>
 							<td class="small">{formatDate(t.expires_at)}</td>
 							<td class="small">{t.used} utilisé{t.used > 1 ? 's' : ''} · {tokenState(t)}</td>
 							<td class="small">{t.created_by}</td>
@@ -335,10 +349,24 @@ Restart-Computer -Confirm
 					</select>
 				</label>
 			{/if}
+			<label class="row" style="gap: 8px; align-items: center">
+				<input type="checkbox" bind:checked={tNotify} />
+				Prévenir par e-mail quand un ordinateur est prêt
+			</label>
+			{#if tNotify}
+				<label class="field">
+					Adresse à prévenir
+					<input class="inp" type="email" bind:value={tEmail} maxlength="254" placeholder="support@entreprise.fr" autocomplete="email" required />
+					<span class="muted small">Un e-mail quand l’ordinateur a rejoint le domaine et appliqué sa politique, et un au premier problème signalé.</span>
+				</label>
+				{#if smtpReady === false}
+					<div class="alert warn">L’envoi d’e-mails n’est pas configuré : réglez-le dans <a href="/smtp">Envoi d’e-mails</a>, sinon aucun message ne partira.</div>
+				{/if}
+			{/if}
 			{#if tError}<div class="alert error">{tError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (tOpen = false)}>Annuler</button>
-				<button type="submit" class="btnp" disabled={!tName.trim()}>Créer le jeton</button>
+				<button type="submit" class="btnp" disabled={!tName.trim() || (tNotify && !tEmail.trim())}>Créer le jeton</button>
 			</div>
 		</form>
 	</Modal>

@@ -92,6 +92,8 @@ const fieldLabels: Record<string, string> = {
 	family_name: 'Nom',
 	login: 'Identifiant',
 	mail: 'E-mail',
+	aliases: 'Alias',
+	notify_email: 'Adresse à prévenir',
 	name: 'Nom',
 	ou: 'Unité d’organisation',
 	groups: 'Groupes',
@@ -173,6 +175,7 @@ const fieldCodes: Record<string, string> = {
 	internal: 'nom interne : une autorité publique ne peut pas le valider (la console garde son certificat interne pour ces noms)',
 	too_long: 'trop long',
 	too_many: 'trop d’éléments',
+	mail_required: 'une adresse e-mail principale est nécessaire',
 	cname_apex: 'un alias (CNAME) est impossible à la racine de la zone',
 	not_allowed: 'non applicable à ce type',
 	unknown_scope: 'portée inconnue',
@@ -191,11 +194,18 @@ const fieldCodes: Record<string, string> = {
 };
 
 // Field-level validation details, in French; empty when there are none.
-export function fieldErrors(err: unknown): string {
+// lists gives the values sent for list fields, whose errors are reported
+// per item ("aliases.2"): the item is then named by its value.
+export function fieldErrors(err: unknown, lists: Record<string, string[]> = {}): string {
 	if (!(err instanceof ApiError) || err.code !== 'validation_failed') return '';
 	const fields = (err.details?.fields ?? {}) as Record<string, string>;
 	return Object.entries(fields)
-		.map(([f, c]) => `${fieldLabels[f] ?? f} : ${fieldCodes[c] ?? c}`)
+		.map(([f, c]) => {
+			const [base, i] = f.split('.');
+			const label = fieldLabels[base] ?? base;
+			const item = i !== undefined && lists[base]?.[Number(i)] !== undefined ? ` « ${lists[base][Number(i)].trim()} »` : '';
+			return `${label}${item} : ${fieldCodes[c] ?? c}`;
+		})
 		.join(' · ');
 }
 
@@ -208,4 +218,17 @@ export function importError(e: string): string {
 }
 
 // Error text for the directory pages: field details when there are some.
-export const dirErrorText = (err: unknown) => fieldErrors(err) || errorMessage(err);
+export const dirErrorText = (err: unknown, lists: Record<string, string[]> = {}) => fieldErrors(err, lists) || errorMessage(err);
+
+// Aliases typed one per line (or separated by commas or spaces).
+export const parseAliases = (text: string) =>
+	text
+		.split(/[\s,;]+/)
+		.map((a) => a.trim())
+		.filter(Boolean);
+
+// Whether two alias lists differ, case and order aside.
+export const aliasesDiffer = (a: string[], b: string[]) => {
+	const norm = (l: string[]) => [...new Set(l.map((x) => x.toLowerCase()))].sort().join('\n');
+	return norm(a) !== norm(b);
+};
