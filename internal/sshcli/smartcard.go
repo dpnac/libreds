@@ -37,7 +37,13 @@ type SmartcardIssued struct {
 func smartcardErr(err error) error {
 	switch code(err) {
 	case "invalid_code":
-		return errors.New("code inconnu, expiré ou déjà utilisé : demandez un nouveau code d'enrôlement")
+		return errors.New("code inconnu, expiré ou déjà utilisé : demandez-en un nouveau")
+	case "smartcard_other_card":
+		return errors.New("ce n'est pas la carte de ce code : branchez la carte à débloquer (ou choisissez-la avec --reader)")
+	case "smartcard_token":
+		return errors.New("LibreDS ne conserve pas le PUK d'un token : débloquez-le avec l'outil de son fabricant")
+	case "smartcard_self_unblock":
+		return errors.New("le déblocage depuis Mon espace est désactivé : demandez un code à un administrateur")
 	case "smartcards_disabled":
 		return errors.New("les cartes à puce ne sont pas activées sur cette console")
 	case "smartcard_in_use":
@@ -74,4 +80,34 @@ func (c *Client) SmartcardIssue(ctx context.Context, secret, csrPEM string) (Sma
 		return out, smartcardErr(err)
 	}
 	return out, nil
+}
+
+// SmartcardUnblock is the console's answer to an unblock code: the PUK it
+// keeps for the card and the one to set (never shown).
+type SmartcardUnblock struct {
+	Secret      string `json:"secret"`
+	Login       string `json:"login"`
+	UPN         string `json:"upn"`
+	DisplayName string `json:"display_name"`
+	PUK         string `json:"puk"`
+	NewPUK      string `json:"new_puk"`
+}
+
+// SmartcardUnblockBegin starts a PIN unblock with its code.
+func (c *Client) SmartcardUnblockBegin(ctx context.Context, unblockCode, serial string) (SmartcardUnblock, error) {
+	in := map[string]string{"code": unblockCode, "serial": serial}
+	var out SmartcardUnblock
+	if err := c.call(ctx, "POST", "/smartcards/unblock/begin", in, &out); err != nil {
+		return out, smartcardErr(err)
+	}
+	return out, nil
+}
+
+// SmartcardUnblockFinish tells the console the PIN was reset and the new
+// PUK set.
+func (c *Client) SmartcardUnblockFinish(ctx context.Context, secret string) error {
+	if err := c.call(ctx, "POST", "/smartcards/unblock/finish", map[string]string{"secret": secret}, nil); err != nil {
+		return smartcardErr(err)
+	}
+	return nil
 }

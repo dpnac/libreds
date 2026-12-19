@@ -66,7 +66,11 @@ func (termPrompter) CurrentPIN(retries int) (string, error) {
 func (termPrompter) Step(msg string) { fmt.Fprintln(os.Stderr, msg) }
 
 func (p termPrompter) code() (string, error) {
-	fmt.Fprint(os.Stderr, "Code d'enrôlement (Mon espace ou administrateur) : ")
+	return p.ask("Code d'enrôlement (Mon espace ou administrateur) : ")
+}
+
+func (p termPrompter) ask(prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
 	line, err := p.in.ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("saisie : %w", err)
@@ -84,6 +88,8 @@ func smartcardCmd(args []string) error {
 		return smartcardEnroll(args[1:])
 	case "status":
 		return smartcardStatus(args[1:])
+	case "unblock":
+		return smartcardUnblock(args[1:])
 	}
 	fmt.Fprint(os.Stderr, usage)
 	os.Exit(2)
@@ -145,6 +151,54 @@ func smartcardEnroll(args []string) error {
 	}
 	fmt.Printf("Carte %s pour %s : certificat valable jusqu'au %s.\n", what, res.Login, res.Certificate.NotAfter.Local().Format("02/01/2006"))
 	fmt.Println("Elle sert à l'ouverture de session dès que les contrôleurs et le poste ont reçu la politique (quelques minutes).")
+	return nil
+}
+
+// smartcardUnblock sets a new PIN on a PIV card whose PIN is forgotten or
+// blocked, with a code from Mon espace or an administrator.
+func smartcardUnblock(args []string) error {
+	fs := flag.NewFlagSet("smartcard unblock", flag.ContinueOnError)
+	urlFlag := fs.String("url", "", "adresse de la console LibreDS (https://…)")
+	caFlag := fs.String("ca-file", "", "certificat de la CA de la console (PEM), si elle n'est pas reconnue par le système")
+	codeFlag := fs.String("code", "", "code de déblocage (demandé sinon)")
+	reader := fs.String("reader", "", "lecteur à utiliser (partie de son nom), si plusieurs")
+	if err := fs.Parse(args); err != nil {
+		return err //nolint:wrapcheck // flag errors are explicit.
+	}
+	c, save, err := connect(*urlFlag, *caFlag)
+	if err != nil {
+		return err
+	}
+	p := termPrompter{in: bufio.NewReader(os.Stdin)}
+	code := *codeFlag
+	if code == "" {
+		if code, err = p.ask("Code de déblocage (Mon espace ou administrateur) : "); err != nil {
+			return err
+		}
+	}
+	if code == "" {
+		return errors.New("code de déblocage requis")
+	}
+	card, err := piv.Open(*reader)
+	if errors.Is(err, piv.ErrNoPIV) {
+		return errors.New("pas d'application PIV sur la carte : un token se débloque avec l'outil de son fabricant")
+	}
+	if err != nil {
+		return err //nolint:wrapcheck // messages for the user.
+	}
+	defer card.Close() //nolint:errcheck // nothing to do on failure.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	res, err := scenroll.Unblock(ctx, c, card, code, p)
+	if err != nil {
+		return err //nolint:wrapcheck // messages for the user.
+	}
+	save()
+	fmt.Printf("Code PIN de la carte de %s changé : la carte sert de nouveau à l'ouverture de session.\n", res.Login)
+	if !res.Confirmed {
+		fmt.Fprintf(os.Stderr, "Avertissement : la console n'a pas enregistré le changement de PUK (%v).\n", res.ConfirmError)
+		fmt.Fprintln(os.Stderr, "La carte fonctionne ; le prochain déblocage en tiendra compte.")
+	}
 	return nil
 }
 

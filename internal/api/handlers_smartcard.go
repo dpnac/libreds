@@ -35,6 +35,12 @@ func smartcardError(err error) error {
 		return errorf(http.StatusForbidden, "smartcard_self_enroll", "enrolling from Mon espace is disabled")
 	case errors.Is(err, smartcard.ErrCardInUse):
 		return errorf(http.StatusConflict, "smartcard_in_use", "this card is already enrolled")
+	case errors.Is(err, smartcard.ErrSelfUnblock):
+		return errorf(http.StatusForbidden, "smartcard_self_unblock", "unblocking from Mon espace is disabled")
+	case errors.Is(err, smartcard.ErrToken):
+		return errorf(http.StatusConflict, "smartcard_token", "LibreDS keeps no PUK for a token: use its manufacturer's tool")
+	case errors.Is(err, smartcard.ErrWrongCard):
+		return errorf(http.StatusConflict, "smartcard_other_card", "this is not the card of this code")
 	}
 	return err
 }
@@ -168,6 +174,27 @@ func (s *Server) createSmartcardEnrollment(w http.ResponseWriter, r *http.Reques
 	return nil
 }
 
+// createSmartcardUnblock gives a one-time code to unblock the PIN of a
+// card with libreds-cli (forgotten or blocked PIN).
+func (s *Server) createSmartcardUnblock(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSmartcards(); err != nil {
+		return err
+	}
+	c, err := s.smartcard.Card(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return smartcardError(err)
+	}
+	if err := s.guardPrivileged(r, c.UserID); err != nil {
+		return err
+	}
+	u, err := s.smartcard.NewUnblock(r.Context(), c.ID, false)
+	if err != nil {
+		return smartcardError(err)
+	}
+	writeJSON(w, http.StatusCreated, u)
+	return nil
+}
+
 // cardOf checks that a card belongs to a user.
 func (s *Server) cardOf(r *http.Request, cardID, userID string) error {
 	c, err := s.smartcard.Card(r.Context(), cardID)
@@ -248,7 +275,8 @@ func (s *Server) accountSmartcards(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err //nolint:wrapcheck // already wrapped.
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "self_enroll": st.SelfEnroll, "mfa": mfa.TOTP, "cards": cards})
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "self_enroll": st.SelfEnroll, "self_unblock": st.SelfUnblock, "mfa": mfa.TOTP,
+		"cards": cards})
 	return nil
 }
 
@@ -296,6 +324,52 @@ func (s *Server) accountSmartcardEnrollment(w http.ResponseWriter, r *http.Reque
 		return smartcardError(err)
 	}
 	writeJSON(w, http.StatusCreated, e)
+	return nil
+}
+
+// accountSmartcardUnblock gives the user a code to unblock the PIN of one
+// of their cards with libreds-cli, after a fresh code of their second
+// factor.
+func (s *Server) accountSmartcardUnblock(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSmartcards(); err != nil {
+		return err
+	}
+	var in struct {
+		CurrentCode string `json:"current_code"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	_, sess, err := s.sessionUser(r)
+	if err != nil {
+		return err
+	}
+	// Checked before the code is spent.
+	st, err := s.smartcard.Settings(r.Context())
+	if err != nil {
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	if !st.Enabled {
+		return smartcardError(smartcard.ErrDisabled)
+	}
+	if !st.SelfUnblock {
+		return smartcardError(smartcard.ErrSelfUnblock)
+	}
+	id := r.PathValue("id")
+	if err := s.cardOf(r, id, sess.UserID); err != nil {
+		return err
+	}
+	if err := s.sso.ProveCode(r.Context(), *sess, in.CurrentCode); err != nil {
+		if errors.Is(err, sso.ErrTooManyCodes) {
+			s.clearUserCookie(w)
+		}
+		return ssoError(err)
+	}
+	u, err := s.smartcard.NewUnblock(withUserActor(r.Context(), sess), id, true)
+	if err != nil {
+		return smartcardError(err)
+	}
+	writeJSON(w, http.StatusCreated, u)
 	return nil
 }
 
@@ -366,5 +440,50 @@ func (s *Server) smartcardEnrollIssue(w http.ResponseWriter, r *http.Request) er
 		return smartcardError(err)
 	}
 	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// smartcardUnblockBegin trades an unblock code for the card's PUKs.
+func (s *Server) smartcardUnblockBegin(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSmartcardsOn(r); err != nil {
+		return err
+	}
+	var in struct {
+		Code   string `json:"code"`
+		Serial string `json:"serial"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	b, err := s.smartcard.BeginUnblock(r.Context(), in.Code, in.Serial)
+	if errors.Is(err, smartcard.ErrNotFound) {
+		return errorf(http.StatusBadRequest, "invalid_code", "the code is unknown, expired or already used")
+	}
+	if err != nil {
+		return smartcardError(err)
+	}
+	writeJSON(w, http.StatusOK, b)
+	return nil
+}
+
+// smartcardUnblockFinish records that the PIN was reset and the new PUK set.
+func (s *Server) smartcardUnblockFinish(w http.ResponseWriter, r *http.Request) error {
+	if err := s.requireSmartcards(); err != nil {
+		return err
+	}
+	var in struct {
+		Secret string `json:"secret"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	c, err := s.smartcard.FinishUnblock(r.Context(), in.Secret)
+	if errors.Is(err, smartcard.ErrNotFound) {
+		return errorf(http.StatusBadRequest, "invalid_code", "the unblock is unknown, expired or already finished")
+	}
+	if err != nil {
+		return smartcardError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"card": c.ID, "login": c.Login})
 	return nil
 }

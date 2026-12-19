@@ -3220,6 +3220,7 @@ paths:
                 enabled: { type: boolean }
                 validity_days: { type: integer, minimum: 30, maximum: 1095 }
                 self_enroll: { type: boolean }
+                self_unblock: { type: boolean, description: Users may unblock the PIN of their PIV cards from Mon espace }
       responses:
         "200":
           description: Updated
@@ -3347,6 +3348,29 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /smartcards/{id}/unblock:
+    post:
+      tags: [smartcards]
+      operationId: createSmartcardUnblock
+      summary: One-time code to unblock the PIN of a PIV card with libreds-cli
+      description: >
+        For a forgotten or blocked PIN of an active PIV card (not a token: LibreDS keeps no PUK of it). The code
+        (XXXX-XXXX-XXXX, 15 minutes) is shown once, stored hashed, and replaces the card's unused codes. A card of
+        a privileged account needs admins.write.
+      x-permission: smartcards.write
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201":
+          description: Code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardUnblockCode" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /users/{id}/smartcards:
     get:
       tags: [smartcards]
@@ -3461,6 +3485,74 @@ paths:
                   certificate: { type: string }
                   ca: { type: string }
                   card: { $ref: "#/components/schemas/Smartcard" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /smartcards/unblock/begin:
+    post:
+      tags: [smartcards]
+      operationId: beginSmartcardUnblock
+      summary: Start a PIN unblock with its code (libreds-cli; public, rate limited)
+      description: >
+        Returns the session secret for /smartcards/unblock/finish, the PUK LibreDS keeps for the card and the new
+        PUK to set after the PIN is reset (never shown to the user). Until the new PUK is confirmed, later unblocks
+        return the same pair: the card holds one of them. A refusal (other card) does not use the code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, serial]
+              properties:
+                code: { type: string }
+                serial: { type: string, description: Identifier of the card found by libreds-cli }
+      responses:
+        "200":
+          description: Unblock session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  login: { type: string }
+                  upn: { type: string }
+                  display_name: { type: string }
+                  puk: { type: string }
+                  new_puk: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /smartcards/unblock/finish:
+    post:
+      tags: [smartcards]
+      operationId: finishSmartcardUnblock
+      summary: Confirm the PIN was reset and the new PUK set (libreds-cli; public, rate limited)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secret]
+              properties:
+                secret: { type: string, description: Secret returned by /smartcards/unblock/begin }
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  card: { type: string, format: uuid }
+                  login: { type: string }
         "400": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
@@ -4660,7 +4752,8 @@ paths:
                 properties:
                   enabled: { type: boolean }
                   self_enroll: { type: boolean }
-                  mfa: { type: boolean, description: The user has a second factor (needed to enroll) }
+                  self_unblock: { type: boolean }
+                  mfa: { type: boolean, description: The user has a second factor (needed to enroll or unblock) }
                   cards: { type: array, items: { $ref: "#/components/schemas/Smartcard" } }
         "401": { $ref: "#/components/responses/Error" }
   /account/smartcards/enrollments:
@@ -4712,6 +4805,38 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /account/smartcards/{id}/unblock:
+    post:
+      tags: [account]
+      operationId: createAccountSmartcardUnblock
+      summary: One-time code to unblock the PIN of one of the user's PIV cards with libreds-cli
+      description: Needs a fresh code of the user's second factor and the self_unblock setting.
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_code]
+              properties:
+                current_code: { type: string }
+      responses:
+        "201":
+          description: Code
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SmartcardUnblockCode" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /account/ssh/certificate:
     post:
       tags: [account]
@@ -5201,12 +5326,21 @@ components:
         used: { type: integer }
         created_at: { type: string, format: date-time }
         created_by: { type: string }
+    SmartcardUnblockCode:
+      type: object
+      properties:
+        id: { type: string }
+        code: { type: string, description: Shown once }
+        login: { type: string }
+        card: { type: string, format: uuid }
+        expires_at: { type: string, format: date-time }
     SmartcardSettings:
       type: object
       properties:
         enabled: { type: boolean }
         validity_days: { type: integer, minimum: 30, maximum: 1095 }
         self_enroll: { type: boolean }
+        self_unblock: { type: boolean }
         ca: { type: string, description: Authority certificate (PEM), once created }
         ca_sha256: { type: string }
         ca_not_after: { type: string, format: date-time }

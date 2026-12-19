@@ -110,6 +110,21 @@ func TestPCSC(t *testing.T) {
 	if got, err := c.Certificate(); err != nil || got == nil || string(got.Raw) != string(cert.Raw) {
 		t.Fatalf("certificate read back: %v", err)
 	}
+	// PIN unblock: a new PIN with the PUK, then a new PUK.
+	if err := c.ResetPIN(piv.DefaultPUK, "24681357"); err != nil {
+		t.Fatalf("reset PIN: %v", err)
+	}
+	if err := c.ChangePUK(piv.DefaultPUK, "13572468"); err != nil {
+		t.Fatalf("change PUK: %v", err)
+	}
+	if err := c.VerifyPIN("24681357"); err != nil {
+		t.Fatalf("new PIN: %v", err)
+	}
+	if err := c.ResetPIN(piv.DefaultPUK, "97531864"); err == nil {
+		t.Fatal("former PUK accepted")
+	} else if n, refused := piv.Retries(err); !refused || n != 2 {
+		t.Fatalf("former PUK: %v", err)
+	}
 	resets := sim.ResetCount()
 	if err := c.Close(); err != nil {
 		t.Fatal(err)

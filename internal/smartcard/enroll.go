@@ -261,7 +261,7 @@ func (s *Service) Begin(ctx context.Context, code string, info CardInfo) (Begun,
 		var reused bool
 		err := tx.QueryRow(ctx, `
 SELECT id, user_id, card_id::text FROM smartcard_enrollments
-WHERE code_hash = $1 AND status = 'new' AND expires_at > now() FOR UPDATE`, hashSecret(NormalizeCode(code))).Scan(&id, &userID, &renew)
+WHERE code_hash = $1 AND purpose = 'enroll' AND status = 'new' AND expires_at > now() FOR UPDATE`, hashSecret(NormalizeCode(code))).Scan(&id, &userID, &renew)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -424,7 +424,7 @@ func (s *Service) Issue(ctx context.Context, secret string, csrData []byte) (Iss
 		var id, userID, cardID string
 		err := tx.QueryRow(ctx, `
 SELECT id, user_id, card_id::text FROM smartcard_enrollments
-WHERE secret_hash = $1 AND status = 'started' AND expires_at > now() FOR UPDATE`, hashSecret(secret)).Scan(&id, &userID, &cardID)
+WHERE secret_hash = $1 AND purpose = 'enroll' AND status = 'started' AND expires_at > now() FOR UPDATE`, hashSecret(secret)).Scan(&id, &userID, &cardID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
