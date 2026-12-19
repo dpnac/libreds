@@ -23,7 +23,7 @@ func (s *Service) Users(ctx context.Context) ([]directory.User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
-	return slices.DeleteFunc(us, func(u directory.User) bool { return s.isHidden(u.Login) }), nil
+	return s.markService(ctx, slices.DeleteFunc(us, func(u directory.User) bool { return s.isHidden(u.Login) })), nil
 }
 
 // User returns one account.
@@ -43,7 +43,7 @@ func (s *Service) user(ctx context.Context, d Connector, id string) (directory.U
 	if s.isHidden(u.Login) {
 		return directory.User{}, fmt.Errorf("get user: %w", directory.ErrNotFound)
 	}
-	return u, nil
+	return s.markService(ctx, []directory.User{u})[0], nil
 }
 
 // NewUser creates an account. Only the names are required: the login, the
@@ -63,7 +63,7 @@ type NewUser struct {
 	Description string   `json:"description"`
 	// Password is generated (temporary) when empty.
 	Password string `json:"password"`
-	// MustChangePassword defaults to true.
+	// MustChangePassword defaults to true, false for a service account.
 	MustChangePassword *bool `json:"must_change_password"`
 }
 
@@ -107,13 +107,22 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 	if in.OU == "" {
 		in.OU = d.UsersOU()
 	}
-	mustChange := in.MustChangePassword == nil || *in.MustChangePassword
+	// A service account (created in a service OU) gets a password that
+	// works at once and never expires: nobody signs in to change it.
+	service := s.serviceAccounts(ctx)(directory.User{DN: "CN=x," + in.OU})
+	mustChange := !service
+	if in.MustChangePassword != nil {
+		mustChange = *in.MustChangePassword
+	}
 	generated := in.Password == ""
 	input := directory.UserInput{
 		Login: &id.Login, UPN: &id.UPN, Mail: &id.Mail,
 		GivenName: &in.GivenName, FamilyName: &in.FamilyName,
 		Title: &in.Title, Department: &in.Department, Phone: &in.Phone, Mobile: &in.Mobile,
 		Description: &in.Description, OU: &in.OU, MustChangePassword: &mustChange,
+	}
+	if service {
+		input.PasswordNeverExpires = &service
 	}
 	var u directory.User
 	minLength := 0
@@ -143,6 +152,7 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 	if u, err = d.User(ctx, u.GUID); err != nil {
 		return directory.User{}, "", fmt.Errorf("read back user: %w", err)
 	}
+	u.ServiceAccount = service
 	if err := s.record(ctx, audit.Entry{
 		Action: "users.create", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, After: u,
 		Details: map[string]any{"generated_password": generated, "must_change_password": mustChange, "template": in.Template},

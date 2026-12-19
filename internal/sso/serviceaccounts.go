@@ -128,6 +128,20 @@ func (s *Service) IsServiceAccount(ctx context.Context, u directory.User) (bool,
 	return inServiceOU(dns, u), nil
 }
 
+// ServiceAccountMatcher returns a test for "is a service account", with
+// the service OUs read once (lists of accounts).
+func (s *Service) ServiceAccountMatcher(ctx context.Context) (func(directory.User) bool, error) {
+	st, err := s.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dns, err := s.serviceOUDNs(ctx, st.ServiceOUs)
+	if err != nil {
+		return nil, err
+	}
+	return func(u directory.User) bool { return inServiceOU(dns, u) }, nil
+}
+
 // RevokeIfService ends the sessions and tokens of an account that became
 // a service account (moved into a service OU).
 func (s *Service) RevokeIfService(ctx context.Context, u directory.User) error {

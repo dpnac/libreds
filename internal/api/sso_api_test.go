@@ -1019,7 +1019,7 @@ func testServiceOUs(t *testing.T, env *testEnv, admin, ro *client) {
 		admin.must(200, "POST", "/users/"+id+"/password", map[string]any{"password": pw, "must_change_password": false})
 		return id, u["login"].(string)
 	}
-	_, svcLogin := newUser("Sauvegarde", "Service", ouDN)
+	svcID, svcLogin := newUser("Sauvegarde", "Service", ouDN)
 	personID, personLogin := newUser("Hugo", "Petit", "")
 
 	// Before: asked to set up a second factor, like everyone.
@@ -1042,6 +1042,32 @@ func testServiceOUs(t *testing.T, env *testEnv, admin, ro *client) {
 	}
 	if !strings.Contains(admin.do("GET", "/audit?action=sso.settings", nil).raw, ouID) {
 		t.Error("service OUs not in the audit log")
+	}
+	// Service accounts are flagged; their password works at once and never
+	// expires, at the creation and after a reset.
+	userByID := func(id string) map[string]any {
+		t.Helper()
+		for _, x := range admin.must(200, "GET", "/users", nil)["users"].([]any) {
+			if x := x.(map[string]any); x["id"] == id {
+				return x
+			}
+		}
+		t.Fatalf("user %s not listed", id)
+		return nil
+	}
+	if userByID(svcID)["service_account"] != true || userByID(personID)["service_account"] != nil {
+		t.Fatalf("service_account: %v / %v", userByID(svcID), userByID(personID))
+	}
+	admin.must(200, "POST", "/users/"+svcID+"/password", map[string]any{})
+	if u := userByID(svcID); u["must_change_password"] != false || u["password_never_expires"] != true {
+		t.Fatalf("service account after reset = %v", u)
+	}
+	admin.must(200, "POST", "/users/"+svcID+"/password", map[string]any{"password": pw, "must_change_password": false})
+	created := admin.must(201, "POST", "/users", map[string]any{"given_name": "Annuaire", "family_name": "Lecture", "ou": ouDN})
+	cu := created["user"].(map[string]any)
+	t.Cleanup(func() { admin.do("DELETE", "/users/"+cu["id"].(string), nil) })
+	if cu["service_account"] != true || cu["must_change_password"] != false || cu["password_never_expires"] != true || created["password"] == "" {
+		t.Fatalf("created service account = %v", created)
 	}
 	// The session opened before is over; the account no longer signs in.
 	svc.expectErr(401, "unauthorized", "GET", "/sign-in/session", nil)

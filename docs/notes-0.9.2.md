@@ -46,6 +46,28 @@ Sur un compte intégré ou privilégié (compte lié d'un administrateur, membre
 ces deux réglages demandent le droit de gérer les administrateurs (`admins.write`), comme la réinitialisation
 du mot de passe.
 
+## Comptes de service : mot de passe actif tout de suite
+
+Un compte placé dans une OU de comptes de service (SSO & applications, « Pas de connexion SSO ») ne se
+connecte jamais au SSO : personne ne viendrait changer un mot de passe temporaire, et un compte « mot de passe
+à changer » ne peut pas se connecter à l'annuaire (un navigateur LDAP, une application qui se lie avec ce
+compte échouent). Désormais :
+
+- **création** dans une telle OU : le mot de passe (saisi ou généré) est actif tout de suite et n'expire pas ;
+- **Réinitialiser le MDP** d'un compte de service : nouveau mot de passe actif tout de suite (pas de changement
+  demandé) et qui n'expire pas ; la fenêtre le dit et rappelle de le reporter dans l'application qui l'utilise ;
+- la fiche et l'API indiquent **Compte de service** (`service_account`).
+
+Un compte de service déjà créé avec un mot de passe « à changer » : **Réinitialiser le MDP** depuis sa fiche
+suffit. L'API garde la main : `must_change_password` explicite l'emporte.
+
+## Clients d'authentification
+
+Le texte de la page Mots de passe d'application explique mieux ce qu'est un client d'authentification : un
+serveur (Dovecot, Postfix…) qui vérifie auprès de LibreDS les mots de passe de ses utilisateurs, avec un jeton
+`lds_svc_…` ; ce n'est pas un compte de l'annuaire. La colonne devient « Mot de passe AD des utilisateurs » :
+*refusé* = seulement les mots de passe d'application.
+
 ## Paramètres
 
 - **Organisation** : nom (affiché par les applications d'authentification pour les TOTP enregistrés

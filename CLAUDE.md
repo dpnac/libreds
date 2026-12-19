@@ -402,6 +402,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `password_never_expires` (`DONT_EXPIRE_PASSWORD`), `password_expires` (`msDS-UserPasswordExpiryTimeComputed`),
   `account_expires` (dernier jour, fuseau du serveur ; `Expires` à l'heure zéro = jamais), soumis à
   `guardPrivileged`. `GET/PUT /settings` : `org.Update` (nom, format des identifiants), audit `settings.update`.
+  Comptes de service : `User.ServiceAccount` posé par `dirsvc.markService` (`sso.ServiceAccountMatcher`, via
+  `SetSessionRevoker`) ; création dans une OU de service et réinitialisation sans `must_change_password` → mot de
+  passe actif (`pwdLastSet` ≠ 0) et `DONT_EXPIRE_PASSWORD`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

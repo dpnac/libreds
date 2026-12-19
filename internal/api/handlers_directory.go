@@ -143,13 +143,27 @@ func (s *Server) resetUserPassword(w http.ResponseWriter, r *http.Request) error
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	mustChange := in.MustChangePassword == nil || *in.MustChangePassword
 	if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
 		return err
+	}
+	// By default the password is temporary, except for a service account:
+	// nobody signs in to change it.
+	mustChange, service := true, false
+	if in.MustChangePassword != nil {
+		mustChange = *in.MustChangePassword
+	} else if u, err := s.dir.User(r.Context(), r.PathValue("id")); err == nil && u.ServiceAccount {
+		mustChange, service = false, true
 	}
 	pw, err := s.dir.ResetPassword(r.Context(), r.PathValue("id"), in.Password, mustChange)
 	if err != nil {
 		return dirError(err)
+	}
+	// ... and one that never expires.
+	if service {
+		never := true
+		if _, err := s.dir.UpdateUser(r.Context(), r.PathValue("id"), dirsvc.UserUpdate{PasswordNeverExpires: &never}); err != nil {
+			return dirError(err)
+		}
 	}
 	if in.RevokeAppPasswords && s.apppass != nil {
 		u, err := s.dir.User(r.Context(), r.PathValue("id"))

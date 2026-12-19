@@ -276,6 +276,7 @@ export interface DirUser {
 	created: string;
 	changed: string;
 	builtin: boolean;
+	service_account?: boolean;
 }
 
 export interface DirGroup {

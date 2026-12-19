@@ -79,6 +79,31 @@ type ServiceAccountRevoker interface {
 	RevokeIfService(ctx context.Context, u directory.User) error
 }
 
+// ServiceAccountMatcher tells the service accounts (sso.Service).
+type ServiceAccountMatcher interface {
+	ServiceAccountMatcher(ctx context.Context) (func(directory.User) bool, error)
+}
+
+// serviceAccounts returns the test for service accounts; none when the
+// single sign-on is not set up or cannot answer.
+func (s *Service) serviceAccounts(ctx context.Context) func(directory.User) bool {
+	if m, ok := s.sessions.(ServiceAccountMatcher); ok {
+		if f, err := m.ServiceAccountMatcher(ctx); err == nil {
+			return f
+		}
+	}
+	return func(directory.User) bool { return false }
+}
+
+// markService sets ServiceAccount on accounts.
+func (s *Service) markService(ctx context.Context, us []directory.User) []directory.User {
+	is := s.serviceAccounts(ctx)
+	for i := range us {
+		us[i].ServiceAccount = is(us[i])
+	}
+	return us
+}
+
 // SetRevoker sets what removes a leaving user's application passwords.
 func (s *Service) SetRevoker(r CredentialRevoker) { s.revoker = r }
 

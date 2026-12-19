@@ -185,9 +185,11 @@
 			{#if canWrite}<button type="button" class="btn sm" onclick={() => openClient(null)}>+ Client</button>{/if}
 		</div>
 		<p class="muted small" style="margin-top: 6px">
-			Les serveurs qui vérifient les connexions auprès de LibreDS : Dovecot et Postfix avec <span class="mono">libreds auth-check</span> (PAM sous
-			Dovecot 2.4, checkpassword sous 2.3). Un mot de passe qui commence par <span class="mono">lds_app_</span> n’est jamais envoyé à l’annuaire :
-			une erreur ne verrouille pas le compte AD. Les autres mots de passe ne sont acceptés que si le client autorise le mot de passe de l’annuaire.
+			Un client est un <b>serveur</b> (Dovecot, Postfix…) qui demande à LibreDS, par <span class="mono">libreds auth-check</span> et un jeton
+			<span class="mono">lds_svc_…</span>, si le mot de passe saisi par un utilisateur est bon. Ce n’est pas un compte de l’annuaire : il n’a ni
+			identifiant ni mot de passe AD, et ne sert pas à un navigateur LDAP. La colonne « Mot de passe de l’annuaire » dit ce que le client accepte
+			des utilisateurs : <i>refusé</i> = seulement leurs mots de passe d’application (<span class="mono">lds_app_…</span>, jamais envoyés à l’annuaire,
+			donc sans risque de verrouiller le compte AD) ; <i>accepté</i> = aussi leur mot de passe AD.
 		</p>
 		<div style="overflow-x: auto; margin-top: 10px">
 			<table class="t" style="min-width: 620px">
@@ -195,7 +197,7 @@
 					<tr>
 						<th>Nom</th>
 						<th>Usages</th>
-						<th>Mot de passe de l’annuaire</th>
+						<th>Mot de passe AD des utilisateurs</th>
 						<th>Dernière utilisation</th>
 						{#if canWrite}<th></th>{/if}
 					</tr>
@@ -205,7 +207,7 @@
 						<tr>
 							<td><b>{c.name}</b></td>
 							<td>{c.usages.map(appUsageLabel).join(' · ')}</td>
-							<td>{#if c.directory_password}<span class="chip warn">accepté</span>{:else}<span class="muted">refusé</span>{/if}</td>
+							<td>{#if c.directory_password}<span class="chip warn">accepté</span>{:else}<span class="muted">refusé (mots de passe d’application seulement)</span>{/if}</td>
 							<td class="small">{lastUse(c.last_used_at, c.last_used_ip)}</td>
 							{#if canWrite}
 								<td style="text-align: right; white-space: nowrap">

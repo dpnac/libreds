@@ -2053,7 +2053,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { type: object, properties: { password: { type: string, description: "Generated when empty" }, must_change_password: { type: boolean, default: true }, revoke_app_passwords: { type: boolean, default: false, description: "Also revoke the user's application passwords" } } }
+            schema: { type: object, properties: { password: { type: string, description: "Generated when empty" }, must_change_password: { type: boolean, description: "Default true; false for a service account (in a service OU)" }, revoke_app_passwords: { type: boolean, default: false, description: "Also revoke the user's application passwords" } } }
       responses:
         "200":
           description: The new password, shown once
@@ -6263,6 +6263,7 @@ components:
         created: { type: string, format: date-time }
         changed: { type: string, format: date-time }
         builtin: { type: boolean }
+        service_account: { type: boolean, description: In a service OU (no single sign-on, no second factor) }
     UserWithPassword:
       type: object
       required: [user, password]
@@ -6286,7 +6287,7 @@ components:
         mobile: { type: string }
         description: { type: string }
         password: { type: string, description: Generated (temporary) when empty }
-        must_change_password: { type: boolean, default: true }
+        must_change_password: { type: boolean, description: "Default true; false in a service OU, where the password also never expires" }
     UserUpdate:
       type: object
       properties:

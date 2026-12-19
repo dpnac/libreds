@@ -81,7 +81,7 @@
 	];
 
 	// One-time secrets (new account, password reset).
-	let secret = $state<{ title: string; login: string; mail?: string; password: string } | null>(null);
+	let secret = $state<{ title: string; login: string; mail?: string; password: string; service?: boolean } | null>(null);
 	let copied = $state(false);
 	async function copy(text: string) {
 		await navigator.clipboard.writeText(text);
@@ -154,7 +154,7 @@
 				department: cDepartment
 			});
 			creating = false;
-			secret = { title: 'Compte créé', login: r.user.login, mail: r.user.mail, password: r.password };
+			secret = { title: 'Compte créé', login: r.user.login, mail: r.user.mail, password: r.password, service: r.user.service_account };
 			copied = false;
 			toast(`${r.user.login} créé · boîte ${r.user.mail}`);
 			if (r.warning) error = `Compte créé, mais : ${r.warning}`;
@@ -181,7 +181,11 @@
 	}
 
 	const resetPassword = (u: DirUser) =>
-		window.confirm(`Générer un mot de passe temporaire pour ${u.login} ? Il devra le changer à la prochaine connexion.`) &&
+		window.confirm(
+			u.service_account
+				? `Générer un nouveau mot de passe pour ${u.login} ? Compte de service : il est actif tout de suite, sans changement demandé. Pensez à le reporter dans l’application qui l’utilise.`
+				: `Générer un mot de passe temporaire pour ${u.login} ? Il devra le changer à la prochaine connexion.`
+		) &&
 		act(async () => {
 			// After a compromise, application passwords created by whoever had
 			// the account would keep working: offer to revoke them.
@@ -189,7 +193,7 @@
 			const revoke = n > 0 && window.confirm(`Révoquer aussi ses ${n} mot${n > 1 ? 's' : ''} de passe d’application ? (conseillé si le compte a pu être utilisé par un tiers)`);
 			const r = await api<{ password: string }>('POST', `/users/${u.id}/password`, { revoke_app_passwords: revoke });
 			if (revoke) await loadAppPasswords(u.id);
-			secret = { title: 'Mot de passe temporaire', login: u.login, password: r.password };
+			secret = { title: u.service_account ? 'Nouveau mot de passe' : 'Mot de passe temporaire', login: u.login, password: r.password, service: u.service_account };
 			copied = false;
 		});
 	const unlock = (u: DirUser) => act(() => api('POST', `/users/${u.id}/unlock`), `${u.login} déverrouillé`);
@@ -575,7 +579,7 @@
 					</div>
 					<button type="button" class="lnk" onclick={() => (selectedId = null)}>Fermer</button>
 				</div>
-				<div class="row"><span class="chip {cls}">{label}</span>{#if u.builtin}<span class="chip">Compte intégré</span>{/if}</div>
+				<div class="row"><span class="chip {cls}">{label}</span>{#if u.builtin}<span class="chip">Compte intégré</span>{/if}{#if u.service_account}<span class="chip" title="OU des comptes de service : pas de connexion SSO, pas de MFA, mot de passe actif dès sa création">Compte de service</span>{/if}</div>
 				<dl class="kv small">
 					<dt>Identifiant</dt><dd class="mono">{u.login}</dd>
 					<dt>E-mail</dt><dd>{u.mail || '—'}</dd>
@@ -719,7 +723,11 @@
 				<dt>Identifiant</dt><dd class="mono">{secret.login}</dd>
 				{#if secret.mail}<dt>E-mail</dt><dd>{secret.mail}</dd>{/if}
 			</dl>
-			<p style="margin: 0">Mot de passe temporaire, à transmettre par un canal sûr. Il ne sera plus affiché :</p>
+			{#if secret.service}
+				<p style="margin: 0">Compte de service : mot de passe actif tout de suite, qui n’expire pas. À reporter dans l’application qui l’utilise ; il ne sera plus affiché :</p>
+			{:else}
+				<p style="margin: 0">Mot de passe temporaire, à transmettre par un canal sûr. Il ne sera plus affiché :</p>
+			{/if}
 			<code class="otp">{secret.password}</code>
 			<div class="row"><button type="button" class="btn" onclick={() => copy(secret!.password)}>{copied ? 'Copié' : 'Copier'}</button></div>
 		</div>

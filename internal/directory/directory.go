@@ -66,6 +66,10 @@ type User struct {
 	Changed         time.Time  `json:"changed"`
 	// Builtin marks critical system accounts (Administrator, krbtgt…).
 	Builtin bool `json:"builtin"`
+	// ServiceAccount marks an account in an OU of service accounts: no
+	// single sign-on, no second factor, a password that stays valid.
+	// Set by LibreDS, not read from the directory.
+	ServiceAccount bool `json:"service_account,omitempty"`
 }
 
 // UserInput creates or updates a user. On update, nil fields are left
