@@ -201,24 +201,39 @@ func pinBounds(t Token) (minLen, maxLen int) {
 
 // tokenCertificate has the key's request signed by the console.
 func tokenCertificate(ctx context.Context, console Console, b sshcli.SmartcardBegun, signer crypto.Signer) (*x509.Certificate, error) {
+	cert, _, err := issueCertificate(ctx, console, b, signer, "du token")
+	return cert, err
+}
+
+// issueCertificate has the key's request signed by the console; it
+// returns the certificate and the authority's (nil if not sent). whose
+// names the key in messages.
+func issueCertificate(ctx context.Context, console Console, b sshcli.SmartcardBegun, signer crypto.Signer, whose string) (cert, ca *x509.Certificate, err error) {
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: b.Login}}, signer)
 	if err != nil {
-		return nil, fmt.Errorf("demande de certificat : %w", err)
+		return nil, nil, fmt.Errorf("demande de certificat : %w", err)
 	}
 	issued, err := console.SmartcardIssue(ctx, b.Secret, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})))
 	if err != nil {
-		return nil, err //nolint:wrapcheck // messages for the user.
+		return nil, nil, err //nolint:wrapcheck // messages for the user.
 	}
 	block, _ := pem.Decode([]byte(issued.Certificate))
 	if block == nil {
-		return nil, errors.New("certificat reçu illisible")
+		return nil, nil, errors.New("certificat reçu illisible")
 	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("certificat reçu illisible : %w", err)
+	if cert, err = x509.ParseCertificate(block.Bytes); err != nil {
+		return nil, nil, fmt.Errorf("certificat reçu illisible : %w", err)
 	}
 	if k, ok := cert.PublicKey.(*rsa.PublicKey); !ok || !k.Equal(signer.Public()) {
-		return nil, errors.New("le certificat reçu ne correspond pas à la clé du token")
+		return nil, nil, errors.New("le certificat reçu ne correspond pas à la clé " + whose)
 	}
-	return cert, nil
+	if block, _ = pem.Decode([]byte(issued.CA)); block != nil {
+		if ca, err = x509.ParseCertificate(block.Bytes); err != nil {
+			return nil, nil, fmt.Errorf("certificat de l'autorité illisible : %w", err)
+		}
+		if err := cert.CheckSignatureFrom(ca); err != nil {
+			return nil, nil, fmt.Errorf("le certificat reçu n'est pas signé par l'autorité : %w", err)
+		}
+	}
+	return cert, ca, nil
 }

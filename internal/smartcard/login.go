@@ -22,7 +22,7 @@ type LoginCard struct {
 	UserID string // objectGUID of the account
 	Login  string
 	UPN    string
-	Kind   string // piv or token
+	Kind   string // piv, token or file
 }
 
 // VerifyLogin checks a certificate presented in a TLS handshake (the
@@ -50,9 +50,6 @@ func (s *Service) VerifyLogin(ctx context.Context, cert *x509.Certificate) (Logi
 		return LoginCard{}, fmt.Errorf("%w: %w", ErrLoginRefused, err)
 	}
 	upn := CertUPN(cert)
-	if upn == "" {
-		return LoginCard{}, fmt.Errorf("%w: no UPN", ErrLoginRefused)
-	}
 	var der []byte
 	c, err := scanCardWith(s.pool.QueryRow(ctx, `SELECT `+cardCols+`, certificate FROM smartcards WHERE cert_serial = $1`,
 		serialHex(cert.SerialNumber)), &der)
@@ -75,8 +72,9 @@ func (s *Service) VerifyLogin(ctx context.Context, cert *x509.Certificate) (Logi
 	if revoked {
 		return LoginCard{}, fmt.Errorf("%w: revoked", ErrLoginRefused)
 	}
-	if !strings.EqualFold(upn, c.UPN) {
-		return LoginCard{}, fmt.Errorf("%w: UPN changed", ErrLoginRefused)
+	// A file's certificate holds no UPN: the exact certificate names it.
+	if c.CardKind != KindFile && (upn == "" || !strings.EqualFold(upn, c.UPN)) {
+		return LoginCard{}, fmt.Errorf("%w: UPN missing or changed", ErrLoginRefused)
 	}
 	return LoginCard{CardID: c.ID, UserID: c.UserID, Login: c.Login, UPN: c.UPN, Kind: c.CardKind}, nil
 }

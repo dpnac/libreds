@@ -56,6 +56,30 @@ func (termPrompter) NewPIN(minLen, maxLen int) (string, error) {
 	return "", errors.New("code PIN non confirmé")
 }
 
+func (termPrompter) FilePassword(minLen int) (string, error) {
+	fmt.Fprintf(os.Stderr, "Choisissez le mot de passe du fichier (%d caractères au moins, demandé à son importation) ;\n", minLen)
+	fmt.Fprintln(os.Stderr, "le fichier peut être copié : seul ce mot de passe le protège.")
+	for range 3 {
+		pw, err := readSecret("Mot de passe du fichier : ")
+		if err != nil {
+			return "", err
+		}
+		if err := scenroll.CheckFilePassword(pw); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+		again, err := readSecret("Confirmez le mot de passe : ")
+		if err != nil {
+			return "", err
+		}
+		if pw == again {
+			return pw, nil
+		}
+		fmt.Fprintln(os.Stderr, "Les deux saisies diffèrent.")
+	}
+	return "", errors.New("mot de passe non confirmé")
+}
+
 func (termPrompter) CurrentPIN(retries int) (string, error) {
 	if retries < 0 {
 		return readSecret("Code PIN actuel du token : ")
@@ -104,8 +128,17 @@ func smartcardEnroll(args []string) error {
 	reader := fs.String("reader", "", "lecteur ou token à utiliser (partie de son nom), si plusieurs")
 	tokenFlag := fs.Bool("token", false, "passer par le pilote du token (Windows) ou PKCS#11, même si la carte est PIV")
 	module := fs.String("module", "", "bibliothèque PKCS#11 du token (Linux, macOS ; p11-kit puis OpenSC par défaut)")
+	file := fs.String("file", "", "écrire un fichier de certificat .p12 (clé USB de stockage) au lieu d'une carte")
+	legacy := fs.Bool("legacy", false, "avec --file : chiffrement 3DES pour les anciens systèmes (Windows avant 10 1709, ancien macOS)")
+	force := fs.Bool("force", false, "avec --file : remplacer le fichier s'il existe")
 	if err := fs.Parse(args); err != nil {
 		return err //nolint:wrapcheck // flag errors are explicit.
+	}
+	if *file == "" && (*legacy || *force) {
+		return errors.New("--legacy et --force vont avec --file")
+	}
+	if *file != "" && (*reader != "" || *tokenFlag || *module != "") {
+		return errors.New("--file ne va pas avec --reader, --token ni --module")
 	}
 	c, save, err := connect(*urlFlag, *caFlag)
 	if err != nil {
@@ -123,6 +156,22 @@ func smartcardEnroll(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+
+	if *file != "" {
+		res, err := scenroll.EnrollFile(ctx, c, code, scenroll.FileOptions{Path: *file, Legacy: *legacy, Force: *force}, p)
+		if err != nil {
+			return err //nolint:wrapcheck // messages for the user.
+		}
+		save()
+		what := "écrit"
+		if res.Renewal {
+			what = "renouvelé"
+		}
+		fmt.Printf("Fichier de certificat %s pour %s : %s, valable jusqu'au %s.\n", what, res.Login, *file, res.Certificate.NotAfter.Local().Format("02/01/2006"))
+		fmt.Println("Il sert à la connexion SSO, au Wi-Fi / VPN (EAP-TLS) et à la signature des e-mails, pas à l'ouverture de session.")
+		fmt.Println("Importez-le dans le navigateur ou le système avec son mot de passe ; gardez la clé USB en lieu sûr.")
+		return nil
+	}
 
 	var res *scenroll.Result
 	card, err := openPIV(*reader, *tokenFlag)

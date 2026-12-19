@@ -7,6 +7,7 @@ go 1.26.12
 godebug x509negativeserial=1
 
 require (
+	github.com/ebitengine/purego v0.11.3
 	github.com/facebookincubator/tacquito v0.0.0-20261207233434-1b2320ba4f39
 	github.com/go-ldap/ldap/v3 v3.4.15
 	github.com/jackc/pgx/v5 v5.13.0
@@ -18,13 +19,13 @@ require (
 	golang.org/x/term v0.49.0
 	golang.org/x/text v0.45.0
 	gopkg.in/yaml.v3 v3.0.1
+	software.sslmate.com/src/go-pkcs12 v0.8.0
 )
 
 require (
 	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.1.2 // indirect
-	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/go-asn1-ber/asn1-ber v1.5.8 // indirect
 	github.com/golang/protobuf v1.5.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect

@@ -268,17 +268,17 @@ func runServe(ctx context.Context, args []string) error {
 	})
 	// Smart card sign-in: the certificate presented on the certificate
 	// listener must be the current one of an active card.
-	ssoSvc.SetCertificateVerifier(func(ctx context.Context, cert *x509.Certificate) (string, error) {
+	ssoSvc.SetCertificateVerifier(func(ctx context.Context, cert *x509.Certificate) (string, bool, error) {
 		c, err := scSvc.VerifyLogin(ctx, cert)
 		switch {
 		case errors.Is(err, smartcard.ErrDisabled):
-			return "", sso.ErrCertificateDisabled
+			return "", false, sso.ErrCertificateDisabled
 		case errors.Is(err, smartcard.ErrLoginRefused):
-			return "", fmt.Errorf("%w: %w", sso.ErrCertificateFailed, err)
+			return "", false, fmt.Errorf("%w: %w", sso.ErrCertificateFailed, err)
 		case err != nil:
-			return "", err //nolint:wrapcheck // wrapped by smartcard.
+			return "", false, err //nolint:wrapcheck // wrapped by smartcard.
 		}
-		return c.UserID, nil
+		return c.UserID, c.Kind == smartcard.KindFile, nil
 	})
 	// Computers let their browsers send Kerberos tickets to the SSO name.
 	devSvc.IntegratedAuthHosts = ssoSvc.KerberosHosts

@@ -38,7 +38,9 @@ func smartcardError(err error) error {
 	case errors.Is(err, smartcard.ErrSelfUnblock):
 		return errorf(http.StatusForbidden, "smartcard_self_unblock", "unblocking from Mon espace is disabled")
 	case errors.Is(err, smartcard.ErrToken):
-		return errorf(http.StatusConflict, "smartcard_token", "LibreDS keeps no PUK for a token: use its manufacturer's tool")
+		return errorf(http.StatusConflict, "smartcard_token", "LibreDS keeps no PUK for a token or a file")
+	case errors.Is(err, smartcard.ErrFiles):
+		return errorf(http.StatusForbidden, "smartcard_files", "certificate files are not allowed")
 	case errors.Is(err, smartcard.ErrWrongCard):
 		return errorf(http.StatusConflict, "smartcard_other_card", "this is not the card of this code")
 	}
@@ -275,7 +277,7 @@ func (s *Server) accountSmartcards(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err //nolint:wrapcheck // already wrapped.
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "self_enroll": st.SelfEnroll, "self_unblock": st.SelfUnblock, "mfa": mfa.TOTP,
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": true, "self_enroll": st.SelfEnroll, "self_unblock": st.SelfUnblock, "allow_files": st.AllowFiles, "mfa": mfa.TOTP,
 		"cards": cards})
 	return nil
 }

@@ -802,6 +802,7 @@ export interface SmartcardSettings {
 	validity_days: number;
 	self_enroll: boolean;
 	self_unblock: boolean;
+	allow_files: boolean;
 	ca?: string;
 	ca_sha256?: string;
 	ca_not_after?: string;
@@ -818,7 +819,7 @@ export interface Smartcard {
 	login: string;
 	upn: string;
 	status: 'pending' | 'active' | 'suspended' | 'revoked';
-	card_kind: 'piv' | 'token';
+	card_kind: 'piv' | 'token' | 'file';
 	card_serial: string;
 	card_model: string;
 	card_version: string;
@@ -866,6 +867,7 @@ export interface AccountSmartcards {
 	enabled: boolean;
 	self_enroll?: boolean;
 	self_unblock?: boolean;
+	allow_files?: boolean;
 	mfa?: boolean;
 	cards?: Smartcard[];
 }

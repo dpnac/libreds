@@ -7,7 +7,7 @@ import (
 
 // SmartcardInfo describes the card being enrolled.
 type SmartcardInfo struct {
-	Kind    string `json:"kind,omitempty"` // piv (default) or token
+	Kind    string `json:"kind,omitempty"` // piv (default), token or file
 	Serial  string `json:"serial"`
 	Model   string `json:"model"`
 	Version string `json:"version"`
@@ -42,6 +42,8 @@ func smartcardErr(err error) error {
 		return errors.New("ce n'est pas la carte de ce code : branchez la carte à débloquer (ou choisissez-la avec --reader)")
 	case "smartcard_token":
 		return errors.New("LibreDS ne conserve pas le PUK d'un token : débloquez-le avec l'outil de son fabricant")
+	case "smartcard_files":
+		return errors.New("les fichiers de certificat (.p12) ne sont pas autorisés sur cette console")
 	case "smartcard_self_unblock":
 		return errors.New("le déblocage depuis Mon espace est désactivé : demandez un code à un administrateur")
 	case "smartcards_disabled":

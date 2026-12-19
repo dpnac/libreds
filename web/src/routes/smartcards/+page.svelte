@@ -3,7 +3,7 @@
 	// controllers' KDC certificates and every enrolled card.
 	import { onMount } from 'svelte';
 	import { api, type Smartcard, type SmartcardKDC, type SmartcardSettings } from '#lib/api.ts';
-	import { errorMessage, formatDate, formatDay, relative, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
+	import { errorMessage, formatDate, formatDay, relative, smartcardKinds, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import SmartcardChange from '#lib/components/SmartcardChange.svelte';
@@ -42,7 +42,7 @@
 	$effect(() => {
 		if (settings) days = settings.validity_days;
 	});
-	async function save(patch: Partial<Pick<SmartcardSettings, 'enabled' | 'validity_days' | 'self_enroll' | 'self_unblock'>>, done: string) {
+	async function save(patch: Partial<Pick<SmartcardSettings, 'enabled' | 'validity_days' | 'self_enroll' | 'self_unblock' | 'allow_files'>>, done: string) {
 		try {
 			settings = await api<SmartcardSettings>('PUT', '/smartcards/settings', patch);
 			toast(done);
@@ -137,6 +137,14 @@
 			<span><b>Déblocage du code PIN depuis Mon espace</b> — code PIN oublié ou bloqué : l’utilisateur obtient un code de déblocage après sa
 				double authentification ; la carte PIV est débloquée sur le poste avec le PUK conservé par LibreDS, qui n’est jamais affiché</span>
 		</label>
+		<label class="row check">
+			<input type="checkbox" checked={settings.allow_files} disabled={!canSettings}
+				onchange={(e) => save({ allow_files: e.currentTarget.checked }, e.currentTarget.checked ? 'Fichiers .p12 autorisés' : 'Fichiers .p12 désactivés')} />
+			<span><b>Fichier .p12 sur clé USB</b> — certificat dans un fichier protégé par mot de passe, pour la connexion SSO, le Wi-Fi / VPN
+				(EAP-TLS) et la signature des e-mails, sans ouverture de session Windows ou Linux. <span class="warn-t">Moins sûr qu’une carte :
+				le fichier peut être copié et son mot de passe essayé sans limite</span> ; la connexion SSO demande donc aussi la double
+				authentification. Validité limitée à un an.</span>
+		</label>
 		<p class="muted small" style="margin: 0">
 			Désactiver retire la configuration PKINIT des contrôleurs et la confiance des postes ; les cartes et l’autorité sont conservées.
 			Modifié le {formatDate(settings.updated_at)}{settings.updated_by ? ` par ${settings.updated_by}` : ''}.
@@ -208,13 +216,13 @@
 						{@const [label, cls] = smartcardStatus[c.status] ?? [c.status, '']}
 						<tr>
 							<td><b>{c.login}</b><div class="muted small mono">{c.upn}</div></td>
-							<td>{c.card_model || '—'}{c.card_version ? ` ${c.card_version}` : ''}<div class="muted small mono">{c.card_kind === 'token' ? 'token' : 'PIV'} · n° {c.card_serial}</div></td>
+							<td>{c.card_model || '—'}{c.card_version ? ` ${c.card_version}` : ''}<div class="muted small mono">{smartcardKinds[c.card_kind] ?? c.card_kind} · n° {c.card_serial}</div></td>
 							<td><span class="chip {cls}">{label}</span>{#if c.reason}<div class="muted small">{smartcardReasons[c.reason] ?? c.reason}</div>{/if}</td>
 							<td class="small">{c.not_after ? `jusqu’au ${formatDay(c.not_after)}` : '—'}</td>
 							<td class="small">{c.enrolled_by || '—'}</td>
 							<td class="actions">
 								{#if canWrite}
-									{#if c.status === 'active' && c.card_kind !== 'token'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
+									{#if c.status === 'active' && c.card_kind === 'piv'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
 									{#if c.status === 'active'}<button type="button" class="lnk" onclick={() => (changing = { card: c, action: 'suspend' })}>Suspendre</button>{/if}
 									{#if c.status === 'suspended'}<button type="button" class="lnk" onclick={() => resume(c)}>Réactiver</button>{/if}
 									{#if c.status === 'active' || c.status === 'suspended'}<button type="button" class="lnk danger-t" onclick={() => (changing = { card: c, action: 'revoke' })}>Révoquer</button>{/if}
@@ -240,6 +248,7 @@
 
 <style>
 	.check { align-items: flex-start; gap: 10px; flex-wrap: nowrap; }
+	.warn-t { color: var(--warn); }
 	.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 16px; align-items: start; }
 	.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 	.kv dt { color: var(--muted); }

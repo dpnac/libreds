@@ -3221,6 +3221,11 @@ paths:
                 validity_days: { type: integer, minimum: 30, maximum: 1095 }
                 self_enroll: { type: boolean }
                 self_unblock: { type: boolean, description: Users may unblock the PIN of their PIV cards from Mon espace }
+                allow_files:
+                  type: boolean
+                  description: >
+                    Certificate files (.p12) may be enrolled, for single sign-on, EAP-TLS and S/MIME only (less safe:
+                    copiable, no blocking); their certificates hold no UPN and open no Windows or Linux session.
       responses:
         "200":
           description: Updated
@@ -3442,7 +3447,11 @@ paths:
               required: [code, serial]
               properties:
                 code: { type: string }
-                kind: { type: string, enum: [piv, token], default: piv }
+                kind:
+                  type: string
+                  enum: [piv, token, file]
+                  default: piv
+                  description: file is a .p12 libreds-cli writes (allow_files); its key is made on the computer
                 serial: { type: string }
                 model: { type: string }
                 version: { type: string }
@@ -4753,6 +4762,7 @@ paths:
                   enabled: { type: boolean }
                   self_enroll: { type: boolean }
                   self_unblock: { type: boolean }
+                  allow_files: { type: boolean }
                   mfa: { type: boolean, description: The user has a second factor (needed to enroll or unblock) }
                   cards: { type: array, items: { $ref: "#/components/schemas/Smartcard" } }
         "401": { $ref: "#/components/responses/Error" }
@@ -5341,6 +5351,7 @@ components:
         validity_days: { type: integer, minimum: 30, maximum: 1095 }
         self_enroll: { type: boolean }
         self_unblock: { type: boolean }
+        allow_files: { type: boolean }
         ca: { type: string, description: Authority certificate (PEM), once created }
         ca_sha256: { type: string }
         ca_not_after: { type: string, format: date-time }
@@ -5356,7 +5367,7 @@ components:
         login: { type: string }
         upn: { type: string }
         status: { type: string, enum: [pending, active, suspended, revoked] }
-        card_kind: { type: string, enum: [piv, token] }
+        card_kind: { type: string, enum: [piv, token, file] }
         card_serial: { type: string }
         card_model: { type: string }
         card_version: { type: string }

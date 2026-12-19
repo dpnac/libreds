@@ -27,6 +27,10 @@ const (
 	// scIssuer matches the issuer of the logon certificates (sss-certmap
 	// regular expression on the issuer's DN, most specific part first).
 	scIssuer = "^CN=LibreDS Smart Card CA(,|$)"
+	// scEKU are the usages a logon certificate holds: client
+	// authentication and smart card logon, which certificate files
+	// (.p12, secondary uses) do not have.
+	scEKU = "clientAuth,1.3.6.1.4.1.311.20.2.2"
 )
 
 // pamSmartCardProfile tries the card before the passwords: without a card
@@ -46,7 +50,7 @@ Auth-Initial:
 func sssdSmartCard(domain string) string {
 	return "\n[pam]\npam_cert_auth = True\npam_cert_db_path = " + scCAFile + "\n" +
 		"\n[certmap/" + domain + "/libreds]\n" +
-		"matchrule = &&<ISSUER>" + scIssuer + "<EKU>clientAuth\n" +
+		"matchrule = &&<ISSUER>" + scIssuer + "<EKU>" + scEKU + "\n" +
 		"maprule = (|(userPrincipalName={subject_principal})(sAMAccountName={subject_principal.short_name}))\n"
 }
 

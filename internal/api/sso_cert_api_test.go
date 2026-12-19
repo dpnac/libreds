@@ -64,15 +64,15 @@ func TestSmartcardSignIn(t *testing.T) {
 	env.useSSO()
 	admin.must(200, "PUT", "/sso/settings", map[string]any{"enabled": true, "issuer": ssoIssuer, "require_mfa": true})
 	sc := env.server.smartcard
-	env.server.sso.SetCertificateVerifier(func(ctx context.Context, cert *x509.Certificate) (string, error) {
+	env.server.sso.SetCertificateVerifier(func(ctx context.Context, cert *x509.Certificate) (string, bool, error) {
 		c, err := sc.VerifyLogin(ctx, cert)
 		switch {
 		case errors.Is(err, smartcard.ErrDisabled):
-			return "", sso.ErrCertificateDisabled
+			return "", false, sso.ErrCertificateDisabled
 		case errors.Is(err, smartcard.ErrLoginRefused):
-			return "", fmt.Errorf("%w: %w", sso.ErrCertificateFailed, err)
+			return "", false, fmt.Errorf("%w: %w", sso.ErrCertificateFailed, err)
 		}
-		return c.UserID, err
+		return c.UserID, c.Kind == smartcard.KindFile, err
 	})
 	env.server.certPort = 8444
 	anon := env.client()

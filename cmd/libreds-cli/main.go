@@ -1,7 +1,8 @@
 // Command libreds-cli is the LibreDS command for users: libreds-cli ssh
 // login gets a short SSH certificate approved in Mon espace; libreds-cli
 // smartcard enroll prepares a PIV card or a token for Windows and Linux
-// logon; libreds-cli smartcard unblock sets a new PIN on a blocked PIV card.
+// logon, or writes a certificate file (.p12) for secondary uses;
+// libreds-cli smartcard unblock sets a new PIN on a blocked PIV card.
 package main
 
 import (
@@ -38,6 +39,10 @@ const usage = `usage:
       enrôle (ou renouvelle) une carte à puce, une clé PIV ou un token avec un code d'enrôlement
       donné dans Mon espace ou par un administrateur : clé générée sur la carte, code PIN saisi
       ici. Une carte sans application PIV passe par son pilote (Windows) ou PKCS#11 (--module)
+  libreds-cli smartcard enroll --file FICHIER.p12 [--legacy] [--force] [--url URL] [--ca-file FICHIER] [--code CODE]
+      écrit un fichier de certificat .p12 protégé par mot de passe (clé USB de stockage), si la
+      console l'autorise : clé générée ici ; connexion SSO, Wi-Fi / VPN, S/MIME, pas d'ouverture
+      de session ; --legacy : chiffrement 3DES pour les anciens systèmes
   libreds-cli smartcard unblock [--url URL] [--ca-file FICHIER] [--code CODE] [--reader LECTEUR]
       code PIN oublié ou bloqué d'une carte PIV : nouveau code PIN saisi ici, carte débloquée
       avec le PUK conservé par LibreDS (jamais affiché), puis PUK remplacé ; code de déblocage

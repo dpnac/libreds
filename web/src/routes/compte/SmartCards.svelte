@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Mon espace: the user's smart cards, a code to enroll or renew one
-	// with libreds-cli (after a code of the second factor), a lost card.
+	// or a certificate file with libreds-cli (after a code of the second
+	// factor), a lost card or file.
 	import { onMount } from 'svelte';
 	import { api, type AccountSmartcards, type Smartcard, type SmartcardEnrollment, type SmartcardUnblockCode as UnblockCode } from '#lib/api.ts';
 	import { errorMessage, formatDay, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
@@ -13,6 +14,7 @@
 	let error = $state('');
 	let asking = $state<{ renew?: Smartcard } | null>(null);
 	let enrollment = $state<SmartcardEnrollment | null>(null);
+	let renewedKind = $state<Smartcard['card_kind'] | undefined>(undefined);
 	let lost = $state<Smartcard | null>(null);
 	let unblockAsk = $state<Smartcard | null>(null);
 	let unblock = $state<UnblockCode | null>(null);
@@ -27,6 +29,7 @@
 			current_code: code,
 			...(asking?.renew ? { renew_card: asking.renew.id } : {})
 		});
+		renewedKind = asking?.renew?.card_kind;
 		asking = null;
 		await load();
 	}
@@ -54,17 +57,19 @@
 	<section class="card pad stack wide" aria-label="Cartes à puce">
 		<div class="row" style="justify-content: space-between">
 			<h2>Cartes à puce</h2>
-			{#if data.self_enroll && data.mfa}<button type="button" class="btn sm" onclick={() => (asking = {})}>Enrôler une carte</button>{/if}
+			{#if data.self_enroll && data.mfa}<button type="button" class="btn sm" onclick={() => (asking = {})}>{data.allow_files ? 'Enrôler une carte ou un fichier' : 'Enrôler une carte'}</button>{/if}
 		</div>
 		<p class="muted small" style="margin: 0">
 			Une carte à puce ou une clé PIV (YubiKey, Nitrokey…) ouvre votre session Windows ou Linux avec son code PIN, sans mot de passe.
+			{#if data.allow_files}Un fichier de certificat .p12 sur une clé USB sert à la connexion SSO, au Wi-Fi et à la signature des e-mails,
+				pas à l’ouverture de session.{/if}
 			{#if !data.self_enroll}Pour en enrôler une, demandez un code à votre administrateur.{:else if !data.mfa}Configurez d’abord la double authentification pour enrôler une carte vous-même.{/if}
 		</p>
 		{#each cards as c (c.id)}
 			{@const [label, cls] = smartcardStatus[c.status] ?? [c.status, '']}
 			<div class="item">
 				<div>
-					<b>{c.card_model || 'Carte'}</b> <span class="muted small mono">n° {c.card_serial}</span>
+					<b>{c.card_model || 'Carte'}</b> <span class="muted small mono">{c.card_kind === 'file' ? '' : 'n° '}{c.card_serial}</span>
 					<span class="chip {cls}" style="margin-left: 6px">{label}</span>
 					<div class="muted small">
 						{#if c.not_after}Certificat valable jusqu’au {formatDay(c.not_after)}{/if}{#if c.reason} · {smartcardReasons[c.reason] ?? c.reason}{/if}
@@ -73,17 +78,17 @@
 				{#if c.status === 'active' && data.self_enroll && data.mfa}
 					<button type="button" class="btn sm" onclick={() => (asking = { renew: c })}>Renouveler</button>
 				{/if}
-				{#if c.status === 'active' && c.card_kind !== 'token' && data.self_unblock && data.mfa}
+				{#if c.status === 'active' && c.card_kind === 'piv' && data.self_unblock && data.mfa}
 					<button type="button" class="btn sm" onclick={() => (unblockAsk = c)}>Code PIN oublié ou bloqué</button>
 				{/if}
 				{#if c.status === 'active' || c.status === 'suspended'}
-					<button type="button" class="lnk danger-t" onclick={() => (lost = c)}>Carte perdue</button>
+					<button type="button" class="lnk danger-t" onclick={() => (lost = c)}>{c.card_kind === 'file' ? 'Fichier perdu ou copié' : 'Carte perdue'}</button>
 				{/if}
 			</div>
 		{:else}
 			<span class="muted small">Aucune carte.</span>
 		{/each}
-		{#if cards.some((c) => c.status === 'active')}
+		{#if cards.some((c) => c.status === 'active' && c.card_kind !== 'file')}
 			<p class="muted small" style="margin: 0">
 				Code PIN oublié ou bloqué ?
 				{#if data.self_unblock && data.mfa}Obtenez un code de déblocage ci-dessus (carte ou clé PIV).{:else if data.self_unblock}Configurez d’abord la double
@@ -107,7 +112,7 @@
 {#if enrollment}
 	<Modal title="Code d’enrôlement" onclose={() => (enrollment = null)}>
 		<div class="stack">
-			<SmartcardCode {enrollment} windowsLink="/api/v1/account/ssh/cli/windows" />
+			<SmartcardCode {enrollment} windowsLink="/api/v1/account/ssh/cli/windows" kind={renewedKind} files={data.allow_files} />
 			<div class="row" style="justify-content: flex-end"><button type="button" class="btnp" onclick={() => (enrollment = null)}>Terminé</button></div>
 		</div>
 	</Modal>
@@ -135,15 +140,20 @@
 {/if}
 
 {#if lost}
-	<Modal title="Carte perdue" onclose={() => (lost = null)}>
+	<Modal title={lost.card_kind === 'file' ? 'Fichier perdu ou copié' : 'Carte perdue'} onclose={() => (lost = null)}>
 		<div class="stack">
 			<p style="margin: 0">
-				La carte <b>{lost.card_model}</b> n° <span class="mono">{lost.card_serial}</span> sera <b>révoquée définitivement</b> : elle n’ouvrira plus
-				de session, même retrouvée. Une nouvelle carte devra être enrôlée.
+				{#if lost.card_kind === 'file'}
+					Le fichier de certificat <span class="mono">{lost.card_serial}</span> sera <b>révoqué définitivement</b> : il ne servira plus, même
+					retrouvé, ni ses copies. Un nouveau fichier devra être créé.
+				{:else}
+					La carte <b>{lost.card_model}</b> n° <span class="mono">{lost.card_serial}</span> sera <b>révoquée définitivement</b> : elle n’ouvrira plus
+					de session, même retrouvée. Une nouvelle carte devra être enrôlée.
+				{/if}
 			</p>
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (lost = null)}>Annuler</button>
-				<button type="button" class="btn danger" onclick={declareLost}>Révoquer la carte</button>
+				<button type="button" class="btn danger" onclick={declareLost}>{lost.card_kind === 'file' ? 'Révoquer le fichier' : 'Révoquer la carte'}</button>
 			</div>
 		</div>
 	</Modal>

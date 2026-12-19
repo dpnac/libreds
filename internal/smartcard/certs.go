@@ -9,6 +9,7 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"fmt"
+	"net/mail"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -211,14 +212,21 @@ type UserCertRequest struct {
 	SID         string
 	DisplayName string
 	Domain      string
-	PublicKey   any
-	Validity    time.Duration
+	// Mail goes in a file's certificate, for S/MIME.
+	Mail string
+	// File: a certificate file (.p12), see fileTemplate.
+	File      bool
+	PublicKey any
+	Validity  time.Duration
 }
 
 // userTemplate is the logon certificate: smart card logon and client
 // authentication, the UPN in the subjectAltName, the SID extension, and
 // the directory URLs of the revocation list and of the authority.
 func userTemplate(r UserCertRequest, now time.Time, caNotAfter time.Time) (*x509.Certificate, error) {
+	if r.File {
+		return fileTemplate(r, now, caNotAfter)
+	}
 	if r.UPN == "" || !utf8.ValidString(r.UPN) || !strings.Contains(r.UPN, "@") {
 		return nil, ErrAccount
 	}
@@ -255,6 +263,45 @@ func userTemplate(r UserCertRequest, now time.Time, caNotAfter time.Time) (*x509
 		CRLDistributionPoints: []string{crlURL(r.Domain)},
 		IssuingCertificateURL: []string{caURL(r.Domain)},
 		ExtraExtensions:       exts,
+	}, nil
+}
+
+// fileTemplate is the certificate of a file (.p12): client authentication
+// (single sign-on, EAP-TLS) and, with an e-mail address, S/MIME. It holds
+// neither the UPN nor the SID nor the smart card logon usage, so that no
+// KDC maps it to the account (PKINIT): a copied file opens no session.
+// The card's database entry names the account.
+func fileTemplate(r UserCertRequest, now time.Time, caNotAfter time.Time) (*x509.Certificate, error) {
+	cn := r.DisplayName
+	if cn == "" {
+		cn = r.Login
+	}
+	if cn == "" {
+		return nil, ErrAccount
+	}
+	validity := min(r.Validity, FileMaxValidity)
+	notAfter := now.Add(validity)
+	if notAfter.After(caNotAfter) {
+		notAfter = caNotAfter
+	}
+	usage := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	var emails []string
+	if m, err := mail.ParseAddress(r.Mail); err == nil && m.Address == r.Mail && utf8.ValidString(r.Mail) {
+		emails = []string{r.Mail}
+		usage = append(usage, x509.ExtKeyUsageEmailProtection)
+	}
+	return &x509.Certificate{
+		SerialNumber:          newSerial(),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             now.Add(-clockSkew),
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:           usage,
+		EmailAddresses:        emails,
+		BasicConstraintsValid: true,
+		SubjectKeyId:          keyID(r.PublicKey),
+		CRLDistributionPoints: []string{crlURL(r.Domain)},
+		IssuingCertificateURL: []string{caURL(r.Domain)},
 	}, nil
 }
 

@@ -91,7 +91,8 @@ const errors: Record<string, string> = {
 	smartcard_self_enroll: 'L’enrôlement depuis Mon espace est désactivé : demandez un code à un administrateur.',
 	smartcard_in_use: 'Cette carte est déjà enregistrée.',
 	smartcard_self_unblock: 'Le déblocage depuis Mon espace est désactivé : demandez un code à un administrateur.',
-	smartcard_token: 'LibreDS ne conserve pas le PUK d’un token : il se débloque avec l’outil de son fabricant.',
+	smartcard_token: 'LibreDS ne conserve pas le PUK d’un token ni d’un fichier : un token se débloque avec l’outil de son fabricant.',
+	smartcard_files: 'Les fichiers de certificat (.p12) ne sont pas autorisés.',
 	smartcard_other_card: 'Ce n’est pas la carte de ce code.',
 	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
 };
@@ -379,6 +380,9 @@ export const tacacsReasons: Record<string, string> = {
 };
 export const tacacsKinds: Record<string, string> = { login: 'Connexion', command: 'Commande', accounting: 'Comptabilité' };
 export const tacacsAccounting: Record<string, string> = { start: 'Début', stop: 'Fin', update: 'Suivi' };
+
+/** Kind of a smart card, as shown next to its number. */
+export const smartcardKinds: Record<string, string> = { piv: 'PIV', token: 'token', file: 'fichier .p12' };
 
 /** States of a smart card: label and chip class. */
 export const smartcardStatus: Record<string, [string, string]> = {

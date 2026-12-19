@@ -13,6 +13,10 @@ Thales IDPrime, Feitian ePass…) sont aussi pris en charge, par le pilote de le
 
 Le mot de passe de l'annuaire reste utilisable : la carte est un moyen de connexion de plus.
 
+Depuis la 0.8.6, un **fichier de certificat `.p12`** sur une clé USB de stockage peut servir aux usages
+secondaires (connexion SSO, Wi-Fi / VPN, signature des e-mails), sans ouverture de session : voir
+[Fichier .p12 sur clé USB](#fichier-p12-sur-clé-usb-086).
+
 ## L'autorité
 
 L'autorité de certification des cartes est créée à la première activation : une clé RSA 3072, un
@@ -222,6 +226,57 @@ perd (réseau coupé), la carte fonctionne déjà ; le déblocage suivant essaie
 console d'accord. Un **PUK bloqué** (trois PUK faux) ne laisse que la réinitialisation de la carte
 (`ykman piv reset` pour une YubiKey) et un nouvel enrôlement.
 
+## Fichier .p12 sur clé USB (0.8.6)
+
+Pour qui n'a pas de carte, un **fichier de certificat** (PKCS#12, `.p12`) posé sur une clé USB de stockage
+ordinaire sert aux **usages secondaires** : connexion à l'authentification unique, Wi-Fi / 802.1X / VPN
+(EAP-TLS) et signature ou chiffrement des e-mails (S/MIME). Il **n'ouvre pas de session** Windows ou Linux.
+
+C'est **moins sûr qu'une carte** : la clé privée est dans un fichier, qui peut être copié sans que l'on s'en
+aperçoive, et son mot de passe peut alors être essayé sans limite (pas de blocage après trois essais). En
+conséquence :
+
+- les fichiers sont **désactivés par défaut** : page **Cartes à puce**, case **Fichier .p12 sur clé USB** ;
+- le certificat ne porte **ni UPN, ni extension SID, ni l'usage « ouverture de session par carte à puce »** : le
+  KDC (PKINIT) et SSSD le refusent, même importé dans un token ;
+- à la **connexion SSO**, le fichier compte pour **un seul facteur** (`amr` `swk`) : le code de l'application
+  d'authentification est ensuite demandé s'il est configuré, et son enregistrement est demandé si la double
+  authentification est exigée ;
+- validité d'**un an au plus**, quel que soit le réglage des cartes ;
+- le fichier est protégé par un **mot de passe de 12 caractères au moins**, choisi sur le poste.
+
+Création : **Enrôler une carte ou un fichier** dans Mon espace (ou **Code d'enrôlement** sur la fiche de
+l'utilisateur), puis, dans le dossier de la clé USB :
+
+```bash
+libreds-cli smartcard enroll --url https://console.entreprise.lan --file certificat.p12
+```
+
+La clé (RSA 3072) est générée sur le poste ; seule la demande de signature est envoyée à la console. Le fichier
+contient la clé, le certificat et l'autorité, chiffrés en AES-256 (PBES2, SHA-256). `--legacy` chiffre en
+3DES / SHA-1 pour les systèmes qui ne lisent pas l'AES (Windows avant 10 1709, ancien macOS). Un fichier
+existant n'est remplacé qu'avec `--force`.
+
+Le certificat porte le nom affiché du compte et, si le compte a une adresse de messagerie, cette adresse (avec
+l'usage « protection du courrier ») ; sans adresse, il ne sert pas au S/MIME. Dans la liste des cartes, il
+apparaît comme **fichier .p12**, avec un numéro `p12-…` tiré de sa clé.
+
+Utilisation :
+
+- **Windows** : double-cliquer le fichier, magasin *Utilisateur actuel*, saisir le mot de passe (laisser la clé
+  **non exportable**) ; Edge, Chrome, Outlook et le Wi-Fi (*Microsoft : carte à puce ou autre certificat*, *Utiliser
+  un certificat sur cet ordinateur*) le trouvent ensuite. Firefox lit le magasin Windows par défaut.
+- **Linux** : Firefox, *Paramètres → Vie privée et sécurité → Afficher les certificats → Vos certificats →
+  Importer* ; NetworkManager : sécurité *TLS*, certificat utilisateur = le fichier `.p12` et son mot de passe.
+- **macOS** : double-cliquer le fichier (trousseau *session*).
+- **S/MIME** : les destinataires doivent faire confiance à l'autorité des cartes (déjà le cas sur les postes
+  Windows et Linux joints par l'agent) ; ailleurs la signature apparaît comme non vérifiée.
+
+**Renouveler** depuis Mon espace donne un code pour un nouveau fichier (nouvelle clé) : relancer la commande
+avec `--force` pour remplacer l'ancien, qui cesse aussitôt de fonctionner. Un fichier perdu ou copié se
+**révoque** (Mon espace : **Fichier perdu ou copié**). Il n'y a pas de code PIN à débloquer : un mot de passe
+oublié se règle par un renouvellement.
+
 ## Suspendre, révoquer
 
 Page **Cartes à puce** ou fiche de l'utilisateur :
@@ -318,8 +373,11 @@ l'indique et le mot de passe reste possible.
 `smartcard.resume`, `smartcard.revoke`, `smartcard.kdc_cert` (certificat d'un contrôleur),
 `smartcard.unblock_create` (code de déblocage, `self` s'il vient de Mon espace), `smartcard.unblock_begin` et
 `smartcard.unblock` (PIN débloqué, nouveau PUK confirmé). Jamais le PUK, la clé de gestion ni le code PIN.
+Un fichier `.p12` suit les mêmes événements (`card_kind` `file`) ; son mot de passe ne quitte jamais le poste.
 
 ## Pas encore pris en charge
 
-Prévu dans les versions 0.8.x : fichier `.p12` sur clé USB pour les usages secondaires et S/MIME. Le Wi-Fi, le 802.1X et le
-VPN par la carte (EAP-TLS) sont décrits dans [radius.md](radius.md#eap-tls--carte-à-puce-clé-piv-token-084). FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.
+Le Wi-Fi, le 802.1X et le VPN par la carte ou le fichier `.p12` (EAP-TLS) sont décrits dans
+[radius.md](radius.md#eap-tls--carte-à-puce-clé-piv-token-084). Pas encore : certificats d'ordinateurs pour
+le 802.1X avant l'ouverture de session, chiffrement S/MIME par la carte (clé de chiffrement séparée, conservée
+pour la récupération). FIDO2 et Windows Hello for Business exigent Entra ID : hors périmètre.

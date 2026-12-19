@@ -47,7 +47,7 @@ func TestSSSDSmartCard(t *testing.T) {
 	c := SSSDConf(p, "srv-web1")
 	for _, want := range []string{
 		"certificate_verification = no_ocsp, crl_file=" + scCRLFile, "[pam]\npam_cert_auth = True\npam_cert_db_path = " + scCAFile,
-		"[certmap/example.test/libreds]", "matchrule = &&<ISSUER>^CN=LibreDS Smart Card CA(,|$)<EKU>clientAuth",
+		"[certmap/example.test/libreds]", "matchrule = &&<ISSUER>^CN=LibreDS Smart Card CA(,|$)<EKU>clientAuth,1.3.6.1.4.1.311.20.2.2",
 		"maprule = (|(userPrincipalName={subject_principal})(sAMAccountName={subject_principal.short_name}))",
 	} {
 		if !strings.Contains(c, want) {

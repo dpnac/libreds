@@ -149,6 +149,9 @@ Postes :
   interne, domaine `radius.entreprise.lan`.
 - **VPN** : la passerelle doit proposer EAP-TLS en RADIUS (IKEv2 EAP, par exemple) ; sinon garder PAP ou
   MS-CHAPv2 avec le mot de passe.
+- **Fichier .p12** (0.8.6) : un [fichier de certificat](cartes-a-puce.md#fichier-p12-sur-clé-usb-086) importé
+  sur le poste est accepté de la même façon (Windows : *Utiliser un certificat sur cet ordinateur* ; Linux :
+  le fichier `.p12` et son mot de passe).
 
 Les certificats d'ordinateurs (authentification de la machine avant l'ouverture de session) ne sont pas encore
 pris en charge.

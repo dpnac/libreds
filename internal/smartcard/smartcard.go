@@ -70,8 +70,11 @@ var (
 	ErrSelfEnroll = errors.New("smartcard: self enrollment disabled")
 	// ErrSelfUnblock: users may not unblock their own card.
 	ErrSelfUnblock = errors.New("smartcard: self unblock disabled")
-	// ErrToken: LibreDS keeps no PUK of a token (its middleware unblocks it).
-	ErrToken = errors.New("smartcard: no PUK kept for a token")
+	// ErrToken: LibreDS keeps no PUK of a token (its middleware unblocks
+	// it) nor of a file.
+	ErrToken = errors.New("smartcard: no PUK kept for this card")
+	// ErrFiles: certificate files are not allowed.
+	ErrFiles = errors.New("smartcard: certificate files disabled")
 )
 
 // FieldErrors maps JSON fields to error codes.
@@ -90,6 +93,7 @@ type Settings struct {
 	ValidityDays int        `json:"validity_days"`
 	SelfEnroll   bool       `json:"self_enroll"`
 	SelfUnblock  bool       `json:"self_unblock"`
+	AllowFiles   bool       `json:"allow_files"`
 	CA           string     `json:"ca,omitempty"`        // PEM
 	CASHA256     string     `json:"ca_sha256,omitempty"` // of the DER
 	CANotAfter   *time.Time `json:"ca_not_after,omitempty"`
@@ -101,7 +105,8 @@ type Settings struct {
 
 // AuditView is what the audit records.
 func (s Settings) AuditView() map[string]any {
-	return map[string]any{"enabled": s.Enabled, "validity_days": s.ValidityDays, "self_enroll": s.SelfEnroll, "self_unblock": s.SelfUnblock}
+	return map[string]any{"enabled": s.Enabled, "validity_days": s.ValidityDays, "self_enroll": s.SelfEnroll, "self_unblock": s.SelfUnblock,
+		"allow_files": s.AllowFiles}
 }
 
 // SettingsInput changes the settings; nil fields are kept.
@@ -110,6 +115,7 @@ type SettingsInput struct {
 	ValidityDays *int  `json:"validity_days"`
 	SelfEnroll   *bool `json:"self_enroll"`
 	SelfUnblock  *bool `json:"self_unblock"`
+	AllowFiles   *bool `json:"allow_files"`
 }
 
 // Service implements the smart cards.
@@ -140,8 +146,8 @@ func readSettings(ctx context.Context, q db.Querier) (Settings, *x509.Certificat
 	var st Settings
 	var der []byte
 	if err := q.QueryRow(ctx, `
-SELECT enabled, validity_days, self_enroll, self_unblock, ca_certificate, crl_number, crl_updated_at, updated_at, updated_by
-FROM smartcard_settings`).Scan(&st.Enabled, &st.ValidityDays, &st.SelfEnroll, &st.SelfUnblock, &der, &st.CRLNumber, &st.CRLUpdatedAt,
+SELECT enabled, validity_days, self_enroll, self_unblock, allow_files, ca_certificate, crl_number, crl_updated_at, updated_at, updated_by
+FROM smartcard_settings`).Scan(&st.Enabled, &st.ValidityDays, &st.SelfEnroll, &st.SelfUnblock, &st.AllowFiles, &der, &st.CRLNumber, &st.CRLUpdatedAt,
 		&st.UpdatedAt, &st.UpdatedBy); err != nil {
 		return st, nil, fmt.Errorf("read smart card settings: %w", err)
 	}
@@ -190,14 +196,18 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsInput) (Setting
 		if in.SelfUnblock != nil {
 			after.SelfUnblock = *in.SelfUnblock
 		}
+		if in.AllowFiles != nil {
+			after.AllowFiles = *in.AllowFiles
+		}
 		if after.Enabled && before.CA == "" {
 			if err := s.createCA(ctx, tx); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, `
-UPDATE smartcard_settings SET enabled = $1, validity_days = $2, self_enroll = $3, self_unblock = $4, updated_at = now(), updated_by = $5`,
-			after.Enabled, after.ValidityDays, after.SelfEnroll, after.SelfUnblock, audit.ActorFrom(ctx).Name); err != nil {
+UPDATE smartcard_settings SET enabled = $1, validity_days = $2, self_enroll = $3, self_unblock = $4, allow_files = $5, updated_at = now(),
+    updated_by = $6`,
+			after.Enabled, after.ValidityDays, after.SelfEnroll, after.SelfUnblock, after.AllowFiles, audit.ActorFrom(ctx).Name); err != nil {
 			return fmt.Errorf("update smart card settings: %w", err)
 		}
 		if after, _, err = readSettings(ctx, tx); err != nil {

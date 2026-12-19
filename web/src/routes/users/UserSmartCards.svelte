@@ -1,8 +1,8 @@
 <script lang="ts">
 	// A user's smart cards in the user detail: enrollment code for a new
 	// card or a renewal, suspend, resume, revoke.
-	import { api, ApiError, type DirUser, type Smartcard, type SmartcardEnrollment } from '#lib/api.ts';
-	import { errorMessage, formatDay, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
+	import { api, ApiError, type DirUser, type Smartcard, type SmartcardEnrollment, type SmartcardSettings } from '#lib/api.ts';
+	import { errorMessage, formatDay, smartcardKinds, smartcardReasons, smartcardStatus } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 	import Modal from '#lib/components/Modal.svelte';
@@ -16,6 +16,8 @@
 	let cards = $state<Smartcard[]>([]);
 	let error = $state('');
 	let enrollment = $state<SmartcardEnrollment | null>(null);
+	let renewedKind = $state<Smartcard['card_kind'] | undefined>(undefined);
+	let files = $state(false);
 	let changing = $state<{ card: Smartcard; action: 'suspend' | 'revoke' } | null>(null);
 	let unblocking = $state<Smartcard | null>(null);
 	const canWrite = $derived(can('smartcards.write'));
@@ -25,6 +27,7 @@
 		try {
 			cards = (await api<{ cards: Smartcard[] }>('GET', `/users/${id}/smartcards`)).cards ?? [];
 			enabled = true;
+			files = (await api<SmartcardSettings>('GET', '/smartcards/settings').catch(() => null))?.allow_files ?? false;
 			error = '';
 		} catch (err) {
 			enabled = !(err instanceof ApiError && err.code === 'smartcards_disabled');
@@ -40,6 +43,7 @@
 		error = '';
 		try {
 			enrollment = await api<SmartcardEnrollment>('POST', `/users/${user.id}/smartcards/enrollments`, renew ? { renew_card: renew.id } : {});
+			renewedKind = renew?.card_kind;
 			await load(user.id);
 		} catch (err) {
 			error = errorMessage(err);
@@ -68,7 +72,7 @@
 			{@const [label, cls] = smartcardStatus[c.status] ?? [c.status, '']}
 			<div class="sc">
 				<div class="sc-main">
-					<div><b>{c.card_model || 'Carte'}</b> <span class="mono muted small">{c.card_kind === 'token' ? 'token' : 'PIV'} · n° {c.card_serial}</span> <span class="chip {cls}">{label}</span></div>
+					<div><b>{c.card_model || 'Carte'}</b> <span class="mono muted small">{smartcardKinds[c.card_kind] ?? c.card_kind} · n° {c.card_serial}</span> <span class="chip {cls}">{label}</span></div>
 					<div class="muted small">
 						{#if c.not_after}valable jusqu’au {formatDay(c.not_after)}{:else}enrôlement commencé le {formatDay(c.created_at)}{/if}
 						{#if c.reason} · {smartcardReasons[c.reason] ?? c.reason}{/if}
@@ -79,7 +83,7 @@
 					<div class="row" style="gap: 6px">
 						{#if c.status === 'active'}
 							<button type="button" class="lnk" onclick={() => newCode(c)}>Renouveler</button>
-							{#if c.card_kind !== 'token'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
+							{#if c.card_kind === 'piv'}<button type="button" class="lnk" onclick={() => (unblocking = c)}>Débloquer le PIN</button>{/if}
 							<button type="button" class="lnk" onclick={() => (changing = { card: c, action: 'suspend' })}>Suspendre</button>
 						{/if}
 						{#if c.status === 'suspended'}<button type="button" class="lnk" onclick={() => resume(c)}>Réactiver</button>{/if}
@@ -97,7 +101,7 @@
 {#if enrollment}
 	<Modal title="Code d’enrôlement" onclose={() => (enrollment = null)}>
 		<div class="stack">
-			<SmartcardCode {enrollment} />
+			<SmartcardCode {enrollment} kind={renewedKind} {files} />
 			<p class="muted small" style="margin: 0">
 				À utiliser sur le poste d’enrôlement ou à transmettre à la personne (elle peut aussi l’obtenir elle-même dans Mon espace si
 				l’enrôlement libre-service est activé).

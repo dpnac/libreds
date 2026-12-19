@@ -365,6 +365,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   est scellé dans `smartcards.puk_next` (mêmes données associées `smartcard-puk:`) et réutilisé tant que
   `FinishUnblock` ne l'a pas promu en `puk`. `scenroll.Unblock` : nouveau PIN choisi sur le poste,
   `ResetPIN` avec `puk` puis `new_puk` si refusé, `ChangePUK`, confirmation (`libreds-cli smartcard unblock`).
+  Fichier .p12 (0.8.6, migration `0038`, `smartcard_settings.allow_files`, `card_kind` `file`) : `scenroll.EnrollFile`
+  (clé RSA 3072 sur le poste, mot de passe ≥ 12 demandé avant le code, numéro `p12-` + SHA-256 du SPKI, go-pkcs12
+  `Modern2023` ou `LegacyDES`, fichier temporaire puis renommage, `--force`) ; `fileTemplate` sans UPN, SID ni EKU
+  d'ouverture de session (e-mail si le compte en a un, 365 jours au plus) ; renouvellement = même carte, nouveau
+  numéro ; `VerifyLogin` sans contrôle d'UPN pour un fichier ; vérificateur SSO `(userID, software, err)` → méthode
+  `swk` (un facteur : étape `mfa`/`enroll`) ; règle certmap SSSD `<EKU>clientAuth,1.3.6.1.4.1.311.20.2.2`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

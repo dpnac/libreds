@@ -55,6 +55,12 @@ const (
 	// KindToken is a card driven through its middleware (Windows smart
 	// card key storage provider, PKCS#11): LibreDS keeps no secret of it.
 	KindToken = "token"
+	// KindFile is a certificate file (.p12) libreds-cli writes, for
+	// secondary uses only: its certificate opens no Windows or Linux
+	// session. Allowed by the allow_files setting.
+	KindFile = "file"
+	// FileMaxValidity caps the life of a file's certificate.
+	FileMaxValidity = 365 * 24 * time.Hour
 )
 
 // CardInfo describes the card libreds-cli found.
@@ -242,7 +248,7 @@ func (s *Service) Begin(ctx context.Context, code string, info CardInfo) (Begun,
 	switch info.Kind {
 	case "":
 		info.Kind = KindPIV
-	case KindPIV, KindToken:
+	case KindPIV, KindToken, KindFile:
 	default:
 		return Begun{}, FieldErrors{"kind": "invalid"}
 	}
@@ -268,8 +274,12 @@ WHERE code_hash = $1 AND purpose = 'enroll' AND status = 'new' AND expires_at > 
 		if err != nil {
 			return fmt.Errorf("read smart card enrollment: %w", err)
 		}
-		if _, _, _, err := s.authority(ctx, tx, false); err != nil {
+		_, _, st, err := s.authority(ctx, tx, false)
+		if err != nil {
 			return err
+		}
+		if info.Kind == KindFile && !st.AllowFiles {
+			return ErrFiles
 		}
 		u, err := s.account(ctx, userID)
 		if err != nil {
@@ -302,6 +312,9 @@ WHERE code_hash = $1 AND purpose = 'enroll' AND status = 'new' AND expires_at > 
 					return ErrCardInUse
 				}
 				cardID, out.Renewal = c.ID, true
+			} else if info.Kind == KindFile {
+				// A new key in a new file: nothing to recognize.
+				cardID, out.Renewal = c.ID, true
 			} else if c.CardSerial != info.Serial {
 				return ErrCardInUse
 			}
@@ -318,17 +331,19 @@ WHERE code_hash = $1 AND purpose = 'enroll' AND status = 'new' AND expires_at > 
 			cardID, out.Renewal, out.ManagementKey = *renew, true, string(mk)
 		}
 		if renew != nil {
-			if _, err := tx.Exec(ctx, `UPDATE smartcards SET card_model = $2, card_version = $3, updated_at = now() WHERE id = $1`,
-				cardID, info.Model, info.Version); err != nil {
+			if _, err := tx.Exec(ctx, `
+UPDATE smartcards SET card_model = $2, card_version = $3, card_serial = CASE WHEN card_kind = 'file' THEN $4 ELSE card_serial END,
+    updated_at = now() WHERE id = $1`,
+				cardID, info.Model, info.Version, info.Serial); err != nil {
 				return fmt.Errorf("update smart card: %w", err)
 			}
-		} else if info.Kind == KindToken {
+		} else if info.Kind == KindToken || info.Kind == KindFile {
 			if other != "" {
 				return ErrCardInUse
 			}
 			if err := tx.QueryRow(ctx, `
 INSERT INTO smartcards (user_id, login, upn, card_kind, card_serial, card_model, card_version, enrolled_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, u.GUID, u.Login, u.UPN, KindToken, info.Serial, info.Model, info.Version,
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`, u.GUID, u.Login, u.UPN, info.Kind, info.Serial, info.Model, info.Version,
 				audit.ActorFrom(ctx).Name).Scan(&cardID); err != nil {
 				return fmt.Errorf("create smart card: %w", err)
 			}
@@ -450,7 +465,8 @@ WHERE secret_hash = $1 AND purpose = 'enroll' AND status = 'started' AND expires
 			}
 		}
 		tmpl, err := userTemplate(UserCertRequest{Login: u.Login, UPN: u.UPN, SID: u.SID, DisplayName: u.DisplayName, Domain: domain,
-			PublicKey: csr.PublicKey, Validity: time.Duration(st.ValidityDays) * 24 * time.Hour}, s.now(), ca.NotAfter)
+			Mail: u.Mail, File: before.CardKind == KindFile, PublicKey: csr.PublicKey,
+			Validity: time.Duration(st.ValidityDays) * 24 * time.Hour}, s.now(), ca.NotAfter)
 		if err != nil {
 			return err
 		}

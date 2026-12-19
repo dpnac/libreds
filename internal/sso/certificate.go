@@ -15,8 +15,18 @@ import (
 // The card is something the user has and the PIN something they know:
 // the sign-in is complete, no other factor is asked for.
 
-// MethodCertificate is the amr value of a smart card sign-in (RFC 8176).
-const MethodCertificate = "sc"
+// A certificate file (.p12) is something the user has, but it can be
+// copied and its password guessed without limit: it counts as one factor
+// only, like a password, and the second one is asked for as after a
+// password.
+
+// Methods of a certificate sign-in (amr, RFC 8176).
+const (
+	// MethodCertificate is a smart card or token: a second factor by itself.
+	MethodCertificate = "sc"
+	// MethodSoftwareKey is a certificate file: one factor.
+	MethodSoftwareKey = "swk"
+)
 
 // Errors of the certificate sign-in.
 var (
@@ -31,9 +41,10 @@ var (
 )
 
 // CertificateVerifier names the account behind a sign-in certificate
-// (smartcard.Service.VerifyLogin); it returns ErrCertificateDisabled or
-// ErrCertificateFailed for the expected refusals.
-type CertificateVerifier func(ctx context.Context, cert *x509.Certificate) (userID string, err error)
+// (smartcard.Service.VerifyLogin) and whether its key is a file (software);
+// it returns ErrCertificateDisabled or ErrCertificateFailed for the
+// expected refusals.
+type CertificateVerifier func(ctx context.Context, cert *x509.Certificate) (userID string, software bool, err error)
 
 // SetCertificateVerifier enables the certificate sign-in.
 func (s *Service) SetCertificateVerifier(v CertificateVerifier) { s.certVerify = v }
@@ -53,7 +64,7 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 	if cert == nil {
 		return "", UserSession{}, ErrCertificateFailed
 	}
-	id, err := s.certVerify(ctx, cert)
+	id, software, err := s.certVerify(ctx, cert)
 	if err != nil {
 		if errors.Is(err, ErrCertificateFailed) {
 			s.log.Info("sso: certificate sign-in refused", "reason", err.Error(), "ip", ip)
@@ -75,7 +86,11 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 	if err := s.refuseService(ctx, u); err != nil {
 		return "", UserSession{}, err
 	}
-	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodCertificate}}
+	method := MethodCertificate
+	if software {
+		method = MethodSoftwareKey
+	}
+	tmp := UserSession{UserID: u.GUID, Methods: []string{method}}
 	stage, err := s.nextStage(ctx, u, tmp)
 	if err != nil {
 		return "", UserSession{}, err
@@ -83,7 +98,7 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 	if stage == StagePassword {
 		return "", UserSession{}, ErrCertificatePassword
 	}
-	token, sess, err := s.newSession(ctx, u, stage, ip, ua, MethodCertificate)
+	token, sess, err := s.newSession(ctx, u, stage, ip, ua, method)
 	if err != nil {
 		return "", UserSession{}, err
 	}

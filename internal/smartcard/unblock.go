@@ -50,7 +50,7 @@ type UnblockBegun struct {
 
 // unblockable checks a card can be unblocked by LibreDS.
 func unblockable(c Card) error {
-	if c.CardKind == KindToken {
+	if c.CardKind != KindPIV {
 		return ErrToken
 	}
 	if c.Status != StatusActive {
