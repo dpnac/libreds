@@ -64,6 +64,10 @@ type Options struct {
 	// CAFingerprint is the SHA-256 (hex) of the internal CA that issued
 	// the console certificate (automatic TLS); empty otherwise.
 	CAFingerprint string
+	// ConsoleCovers tells whether the console's own certificate, the one
+	// the clients pinning the internal CA get, is valid for a host name
+	// (nil: assumed).
+	ConsoleCovers func(host string) bool
 	// Replica, when set, makes this console relay the API to the
 	// primary's (replica controller).
 	Replica *replica.Mode
@@ -113,6 +117,7 @@ type Server struct {
 	log       *slog.Logger
 	version   string
 	caSHA256  string
+	covers    func(host string) bool
 	links     *adminlink.Linker
 	started   time.Time
 	updates   *updates.Checker
@@ -147,7 +152,7 @@ type Server struct {
 // New builds a Server.
 func New(o Options) (*Server, error) {
 	s := &Server{
-		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, ep: o.Endpoints, log: o.Log, caSHA256: o.CAFingerprint, links: o.Links,
+		cfg: o.Config, pool: o.Pool, auth: o.Auth, dc: o.DC, dir: o.Dir, queue: o.Queue, ep: o.Endpoints, log: o.Log, caSHA256: o.CAFingerprint, covers: o.ConsoleCovers, links: o.Links,
 		version: o.Version, started: time.Now(), updates: o.Updates,
 		origins:    map[string]bool{},
 		authRate:   newLimiter(20, 10),

@@ -390,6 +390,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   texte UTF-8 quoted-printable, `Auto-Submitted`. Statut `unverified` | `ok` | `failed` (`last_error` = réponse du
   serveur) mis à jour par chaque envoi. Routes `GET /smtp` (`system.read`), `PUT /smtp` et `POST /smtp/test`
   (`settings.write`, limité ; `409 smtp_not_configured`, `502 smtp_<code>`). Page `web/src/routes/smtp`.
+  Commandes d'inscription (0.9.1) : `Server.pinFor` n'ajoute `ca_sha256` que si le nom est couvert par le certificat
+  propre de la console (`selftls.Covers`, `Options.ConsoleCovers`) ou n'a pas de point d'entrée `acme` valide (hors
+  staging) ; `dcproto.FetchCAWith` refuse un nom que le certificat épinglé ne porte pas, avec un message en français.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

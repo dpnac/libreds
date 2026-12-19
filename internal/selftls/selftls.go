@@ -430,6 +430,14 @@ func LeafNames(dir string) ([]string, error) {
 	return leaf.DNSNames, nil
 }
 
+// Covers reports whether the console's own certificate (dir/console.crt,
+// served to the clients pinning the internal CA) is valid for host, a
+// name or an IP address.
+func Covers(dir, host string) bool {
+	leaf, err := loadCert(filepath.Join(dir, LeafCert))
+	return err == nil && leaf.VerifyHostname(host) == nil
+}
+
 // LoadIssued returns the certificate the primary issued for this console
 // (dir/primary.crt and .key), when it is present and valid for at least a
 // day.

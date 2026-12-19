@@ -50,11 +50,24 @@ func FetchCAWith(ctx context.Context, rawURL, sum string, dial DialFunc) ([]byte
 	if err := conn.HandshakeContext(dctx); err != nil {
 		return nil, fmt.Errorf("connexion à la console %s : %w", host, err)
 	}
-	for _, c := range conn.ConnectionState().PeerCertificates {
+	peers := conn.ConnectionState().PeerCertificates
+	for _, c := range peers {
 		got := sha256.Sum256(c.Raw)
-		if hex.EncodeToString(got[:]) == sum {
-			return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}), nil
+		if hex.EncodeToString(got[:]) != sum {
+			continue
 		}
+		// The clients pinning the CA get the console's own certificate:
+		// a name only a public certificate covers cannot be pinned.
+		if err := peers[0].VerifyHostname(u.Hostname()); err != nil {
+			names := append([]string(nil), peers[0].DNSNames...)
+			for _, ip := range peers[0].IPAddresses {
+				names = append(names, ip.String())
+			}
+			return nil, fmt.Errorf("le certificat interne de la console ne porte pas le nom %s (noms : %s) : "+
+				"si ce nom a un certificat public (Let's Encrypt), relancez sans --ca-sha256 ; sinon, utilisez l'un de ces noms dans --url",
+				u.Hostname(), strings.Join(names, ", "))
+		}
+		return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}), nil
 	}
 	return nil, errors.New("aucun certificat présenté par la console ne correspond à l'empreinte --ca-sha256 : vérifiez l'URL et l'empreinte affichées dans la console")
 }

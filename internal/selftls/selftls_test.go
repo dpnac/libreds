@@ -193,3 +193,21 @@ func TestSign(t *testing.T) {
 		t.Fatalf("leaf = %v", leaf)
 	}
 }
+
+func TestCovers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tls")
+	if Covers(dir, "localhost") {
+		t.Fatal("covered without a certificate")
+	}
+	if _, err := Ensure(dir, []string{"dc1.entreprise.lan", "localhost", "192.0.2.10"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"dc1.entreprise.lan": true, "DC1.Entreprise.lan": true, "192.0.2.10": true, "localhost": true,
+		"portail.entreprise.fr": false, "192.0.2.11": false,
+	} {
+		if got := Covers(dir, host); got != want {
+			t.Errorf("Covers(%q) = %v", host, got)
+		}
+	}
+}

@@ -2,15 +2,18 @@ package dcproto
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/tls"
 	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dpnac/libreds/internal/selftls"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -88,30 +91,68 @@ func TestFallbackDial(t *testing.T) {
 	}
 }
 
+// consoleServer serves TLS with a certificate of a fresh internal CA
+// covering names; it returns the server and the CA's SHA-256.
+func consoleServer(t *testing.T, names ...string) (*httptest.Server, string, []byte) {
+	t.Helper()
+	f, err := selftls.Ensure(filepath.Join(t.TempDir(), "tls"), names, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pair, err := tls.LoadX509KeyPair(f.CertFile, f.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, f.Fingerprint, pair.Certificate[len(pair.Certificate)-1]
+}
+
 // TestFetchCAWithDNS pins the console's certificate through the fallback
 // resolver, as join --ca-sha256 --dns does.
 func TestFetchCAWithDNS(t *testing.T) {
-	srv := httptest.NewTLSServer(http.NotFoundHandler())
-	t.Cleanup(srv.Close)
-	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	const name = "libreds.entreprise.invalid"
+	srv, sum, caDER := consoleServer(t, name, "localhost")
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	dial, err := FallbackDial(fakeDNS(t, name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(srv.Certificate().Raw)
 	rawURL := "https://" + name + ":" + port
-	got, err := FetchCAWith(context.Background(), rawURL, hex.EncodeToString(sum[:]), dial)
+	got, err := FetchCAWith(context.Background(), rawURL, sum, dial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := pem.Decode(got); b == nil || string(b.Bytes) != string(srv.Certificate().Raw) {
+	if b, _ := pem.Decode(got); b == nil || string(b.Bytes) != string(caDER) {
 		t.Fatalf("pem = %q", got)
 	}
 	if _, err := FetchCAWith(context.Background(), rawURL, strings.Repeat("0", 64), dial); err == nil {
 		t.Fatal("wrong fingerprint accepted")
 	}
-	if _, err := FetchCA(context.Background(), rawURL, hex.EncodeToString(sum[:])); err == nil || !strings.Contains(err.Error(), "connexion à la console") {
+	if _, err := FetchCA(context.Background(), rawURL, sum); err == nil || !strings.Contains(err.Error(), "connexion à la console") {
 		t.Fatalf("without --dns: %v", err)
+	}
+}
+
+// TestFetchCAOtherName: the console reached at a name its own certificate
+// does not carry (a public name) cannot be pinned; the error says why.
+func TestFetchCAOtherName(t *testing.T) {
+	const name = "portail.entreprise.invalid"
+	srv, sum, _ := consoleServer(t, "dc1.entreprise.lan", "localhost")
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	dial, err := FallbackDial(fakeDNS(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = FetchCAWith(context.Background(), "https://"+name+":"+port, sum, dial)
+	if err == nil || !strings.Contains(err.Error(), "ne porte pas le nom "+name) || !strings.Contains(err.Error(), "dc1.entreprise.lan") ||
+		!strings.Contains(err.Error(), "sans --ca-sha256") {
+		t.Fatalf("err = %v", err)
+	}
+	// The names it carries still work.
+	if _, err := FetchCA(context.Background(), "https://localhost:"+port, sum); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dpnac/libreds/internal/agentproto"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/devices"
+	"github.com/dpnac/libreds/internal/endpoints"
 )
 
 func deviceError(err error) error {
@@ -125,8 +127,8 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 	// The value is returned once and never stored nor logged.
 	base := s.baseURL(r)
 	body := map[string]any{"token": t, "value": value, "url": base}
-	if s.caSHA256 != "" {
-		body["ca_sha256"] = s.caSHA256
+	if pin := s.pinFor(r.Context(), base); pin != "" {
+		body["ca_sha256"] = pin
 	}
 	if addr := s.consoleDNS(r.Context(), base); addr != "" {
 		body["dns"] = addr
@@ -138,6 +140,37 @@ func (s *Server) createDeviceToken(w http.ResponseWriter, r *http.Request) error
 	}
 	writeJSON(w, http.StatusCreated, body)
 	return nil
+}
+
+// pinFor is the internal CA fingerprint for the join commands of the
+// console reached at base (--ca-sha256), or "" when they must not pin it.
+// The clients pinning the CA get the console's own certificate: a name it
+// does not cover, served with a publicly trusted certificate (Let's Encrypt
+// endpoint), is reached through the system's authorities instead.
+func (s *Server) pinFor(ctx context.Context, base string) string {
+	if s.caSHA256 == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "https" || s.covers == nil || s.ep == nil {
+		return s.caSHA256
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if s.covers(host) {
+		return s.caSHA256
+	}
+	eps, err := s.ep.List(ctx)
+	if err != nil {
+		s.log.Warn("endpoints not read for the join command", "err", err)
+		return s.caSHA256
+	}
+	now := time.Now()
+	for _, e := range eps {
+		if e.Hostname == host && e.Issuer == endpoints.IssuerACME && !e.Staging && e.NotAfter != nil && e.NotAfter.After(now) {
+			return ""
+		}
+	}
+	return s.caSHA256
 }
 
 // baseURL is the console's URL for the commands given to computers:

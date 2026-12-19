@@ -90,8 +90,8 @@ func (s *Server) controllerEnrollment(w http.ResponseWriter, r *http.Request) er
 		return dcError(err)
 	}
 	body := map[string]any{"token": tok, "expires_at": exp, "url": s.cfg.HTTP.PublicURL}
-	if s.caSHA256 != "" {
-		body["ca_sha256"] = s.caSHA256
+	if pin := s.pinFor(r.Context(), s.cfg.HTTP.PublicURL); pin != "" {
+		body["ca_sha256"] = pin
 	}
 	writeJSON(w, http.StatusOK, body)
 	return nil

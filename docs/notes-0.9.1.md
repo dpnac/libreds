@@ -1,8 +1,8 @@
 # LibreDS 0.9.1 — notes de version
 
 La page **Envoi d'e-mails** (Infrastructure), jusqu'ici grisée, est disponible : le serveur SMTP par lequel
-LibreDS enverra ses messages. Rien de nouveau pour les contrôleurs, les agents ni `libreds-cli`.
-Migration `0039` (table `smtp_settings`).
+LibreDS enverra ses messages, et un correctif de la commande d'inscription des serveurs ouverte depuis un nom
+public. Migration `0039` (table `smtp_settings`).
 
 ## Envoi d'e-mails
 
@@ -44,6 +44,24 @@ La page demande la permission `system.read` ; modifier les réglages et envoyer 
   `details.message`).
 
 Audit : `smtp.settings` (avant/après, sans le mot de passe) et `smtp.test` (destinataire, code d'erreur).
+
+## Correctif : inscription d'un serveur depuis un nom public
+
+Console ouverte par un point d'entrée Let's Encrypt (par exemple `https://portail.example.test`) : la commande
+`libreds-agent join` proposée par la page Ordinateurs ajoutait `--ca-sha256`. Avec cette option, l'agent demande
+le certificat interne de la console, qui ne porte pas ce nom public : l'inscription échouait avec
+`x509: certificate is valid for …, not portail.example.test`.
+
+- La console n'ajoute plus `--ca-sha256` (commandes Linux et Windows) quand elle est ouverte par un nom que son
+  certificat interne ne couvre pas et qui a un certificat Let's Encrypt valide (hors environnement de test) :
+  l'agent vérifie alors le certificat public avec les autorités du système. Pour un nom couvert par le
+  certificat interne, rien ne change.
+- `libreds-agent join` et `libreds-dc enroll` avec `--ca-sha256` expliquent l'erreur : le nom demandé, les noms
+  du certificat interne, et les deux solutions (sans `--ca-sha256` pour un nom public, ou l'un de ces noms dans
+  `--url`).
+
+Un serveur déjà concerné s'inscrit avec la commande proposée par la console après la mise à jour, ou dès
+maintenant en retirant `--ca-sha256` de la commande.
 
 ## Mise à jour
 

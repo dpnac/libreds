@@ -408,9 +408,16 @@ func runServe(ctx context.Context, args []string) error {
 			Log: log.With("component", "updates"),
 		}
 	}
+	// Join commands pin the internal CA only for the names the console's
+	// own certificate covers (automatic TLS).
+	var consoleCovers func(string) bool
+	if e.cfg.HTTP.TLS.Auto {
+		tlsDir := filepath.Join(e.cfg.DataDir, "tls")
+		consoleCovers = func(host string) bool { return selftls.Covers(tlsDir, host) }
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
-		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, Links: links,
+		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
 		Devices: devSvc, SSH: sshSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mail.New(e.pool, box), SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
