@@ -221,7 +221,9 @@ retrouve sa propre double authentification.
 
 Un compte désactivé ou expiré dans l'annuaire est refusé. Les échecs de mot de passe sont limités par
 compte et par adresse, comme pour la console. Les connexions (réussies ou non) sont dans le journal
-d'audit (`sso.sign_in`).
+d'audit (`sso.sign_in`, avec les méthodes utilisées ; `sso.app_access` pour chaque application donnée ou
+refusée) et dans la page **Journal des connexions** de la console. La page **MFA & jetons** liste les
+utilisateurs sans double authentification.
 
 ## Mon espace
 

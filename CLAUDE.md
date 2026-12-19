@@ -377,6 +377,12 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   seulement après `expires_at` ou `lastApiAnswer() + idle_timeout_seconds` ; repère `libreds:signed-in` pour un
   rechargement ; `forgetSignIn()` avant toute déconnexion volontaire ; `afterSignIn()` / `arrived()` pour le retour.
   Codes TOTP : composant `CodeInput.svelte` (six cases, `recovery` pour le lien vers un code de secours, `autosubmit`).
+- Journal des connexions et vue MFA (0.9.0, sans migration) : `audit.SignIns` / `SummarizeSignIns`
+  (`internal/audit/signins.go`) lisent `auth.login` (console, `details.method`), `sso.sign_in` (`details.methods`,
+  raisons dont `bad_code`) et `sso.app_access` (`client_id`, `app`, écrit par `Consent` et les refus de `allowed`) ;
+  `GET /sign-ins` (`audit.read`, `summary` 24 h sur la première page). `GET /mfa/overview` (`users.read`) :
+  `sso.MFAOverview` (requêtes groupées `user_mfa`, `smartcards`, dernières connexions, `LinkedMFAAll`), `admins`
+  par `auth.AccountsMFA` si `admins.read`. Pages `web/src/routes/sign-ins` et `web/src/routes/mfa`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

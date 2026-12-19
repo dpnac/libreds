@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -291,6 +292,7 @@ func TestSSOAPI(t *testing.T) {
 	if b := u2.must(200, "POST", "/sign-in/mfa", map[string]string{"code": codes[0]}); b["stage"] != sso.StageFull {
 		t.Fatalf("mfa = %v", b)
 	}
+	testSignInLog(t, env, admin, ro, uid, login)
 	sessions := u.must(200, "GET", "/account/sessions", nil)["sessions"].([]any)
 	if len(sessions) != 2 {
 		t.Fatalf("sessions = %v", sessions)
@@ -544,6 +546,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	testClientCredentials(t, env, admin, br, id, secret)
 	testSilentSignIn(t, env, admin, br, id, secret)
 	testReauth(t, br, id, login, password, brTOTP)
+	testAppAccessLog(t, admin, uid)
 	if tok["id_token"] == nil || tok["access_token"] == nil {
 		t.Fatalf("tokens = %v", tok)
 	}
@@ -1055,5 +1058,142 @@ func testServiceOUs(t *testing.T, env *testEnv, admin, ro *client) {
 	}
 	if b := svc.must(200, "POST", "/sign-in", map[string]string{"username": svcLogin, "password": pw}); b["stage"] != sso.StageEnroll {
 		t.Fatalf("after = %v", b)
+	}
+}
+
+// testSignInLog checks the sign-in log and the MFA overview after the
+// sign-ins of TestSSOAPI: a wrong password, a wrong code, the
+// authenticator app set up, a recovery code.
+func testSignInLog(t *testing.T, env *testEnv, admin, ro *client, uid, login string) {
+	t.Helper()
+	b := ro.must(200, "GET", "/sign-ins?source=sso&account_id="+uid, nil)
+	var reasons, methods []string
+	for _, e := range b["sign_ins"].([]any) {
+		m := e.(map[string]any)
+		if m["source"] != "sso" || m["account"] != login || m["account_id"] != uid {
+			t.Errorf("sign-in = %v", m)
+		}
+		if r, ok := m["reason"].(string); ok {
+			reasons = append(reasons, r)
+		}
+		if m["outcome"] == "success" {
+			ms := strs(m["methods"])
+			if len(ms) == 0 || ms[0] != sso.MethodPassword {
+				t.Errorf("success without its methods: %v", m)
+			}
+			methods = append(methods, ms...)
+		}
+	}
+	for _, want := range []string{"invalid_credentials", "bad_code"} {
+		if !slices.Contains(reasons, want) {
+			t.Errorf("reasons = %v, want %s", reasons, want)
+		}
+	}
+	for _, want := range []string{sso.MethodOTP, sso.MethodRecovery} {
+		if !slices.Contains(methods, want) {
+			t.Errorf("methods = %v, want %s", methods, want)
+		}
+	}
+	sum := b["summary"].(map[string]any)
+	if sum["success"].(float64) < 2 || sum["failure"].(float64) < 2 {
+		t.Errorf("summary = %v", sum)
+	}
+
+	// The console's own sign-ins, with the method; filters.
+	cs := admin.must(200, "GET", "/sign-ins?source=console&outcome=success&q="+adminUser, nil)["sign_ins"].([]any)
+	if len(cs) == 0 || cs[0].(map[string]any)["account"] != adminUser || len(strs(cs[0].(map[string]any)["methods"])) != 1 {
+		t.Errorf("console sign-ins = %v", cs)
+	}
+	for _, e := range admin.must(200, "GET", "/sign-ins?outcome=failure&limit=500", nil)["sign_ins"].([]any) {
+		if e.(map[string]any)["outcome"] != "failure" {
+			t.Errorf("outcome filter: %v", e)
+		}
+	}
+	// Repeated failures of one name from one address.
+	for range 3 {
+		env.client().expectErr(401, "invalid_credentials", "POST", "/sign-in", map[string]string{"username": login, "password": "Encore-mauvais-1"})
+	}
+	rep := admin.must(200, "GET", "/sign-ins", nil)["summary"].(map[string]any)["repeated"].([]any)
+	found := false
+	for _, r := range rep {
+		if m := r.(map[string]any); m["account"] == strings.ToLower(login) && m["failures"].(float64) >= 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("repeated failures = %v", rep)
+	}
+	// Pages: the cursor, no summary after the first page.
+	p1 := admin.must(200, "GET", "/sign-ins?limit=1", nil)
+	p2 := admin.must(200, "GET", fmt.Sprintf("/sign-ins?limit=1&before=%v", p1["next_before"]), nil)
+	if p2["summary"] != nil || len(p2["sign_ins"].([]any)) != 1 ||
+		p2["sign_ins"].([]any)[0].(map[string]any)["id"].(float64) >= p1["sign_ins"].([]any)[0].(map[string]any)["id"].(float64) {
+		t.Errorf("second page = %v", p2)
+	}
+	admin.expectErr(422, "validation_failed", "GET", "/sign-ins?source=radius", nil)
+	admin.expectErr(422, "validation_failed", "GET", "/sign-ins?since=hier", nil)
+	admin.expectErr(422, "validation_failed", "GET", "/sign-ins?limit=501", nil)
+
+	// MFA overview: the user's app and recovery codes, the console
+	// accounts for whoever may read them.
+	ov := ro.must(200, "GET", "/mfa/overview", nil)
+	if ov["sso_enabled"] != true || ov["require_mfa"] != true || ov["admins"] == nil {
+		t.Fatalf("overview = %v", ov)
+	}
+	var me map[string]any
+	for _, x := range ov["users"].([]any) {
+		if m := x.(map[string]any); m["id"] == uid {
+			me = m
+		}
+	}
+	if me == nil || me["totp"] != true || me["recovery_codes"].(float64) < 1 || me["service"] != false || me["last_sign_in_at"] == nil {
+		t.Errorf("user in the overview = %v", me)
+	}
+	var adm map[string]any
+	for _, x := range ov["admins"].([]any) {
+		if m := x.(map[string]any); m["username"] == adminUser {
+			adm = m
+		}
+	}
+	if adm == nil || adm["totp"] != true {
+		t.Errorf("admin in the overview = %v", adm)
+	}
+	if strings.Contains(fmt.Sprint(ov), "totp_secret") {
+		t.Error("secret in the overview")
+	}
+	// Without users.read: refused; with users.read but not admins.read:
+	// no console accounts.
+	dns := env.client()
+	pass := admin.must(201, "POST", "/admins", map[string]any{"username": "dns1", "roles": []string{"dns_admin"}})["initial_password"].(string)
+	dns.must(200, "POST", "/auth/login", map[string]string{"username": "dns1", "password": pass})
+	dns.enroll()
+	dns.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Dns-admin-passw0rd"})
+	dns.expectErr(403, "forbidden", "GET", "/mfa/overview", nil)
+	dns.must(200, "GET", "/sign-ins", nil)
+	hd := env.client()
+	pass = admin.must(201, "POST", "/admins", map[string]any{"username": "helpdesk1", "roles": []string{"helpdesk"}})["initial_password"].(string)
+	hd.must(200, "POST", "/auth/login", map[string]string{"username": "helpdesk1", "password": pass})
+	hd.enroll()
+	hd.must(200, "POST", "/me/password", map[string]string{"current_password": pass, "new_password": "Helpdesk-passw0rd"})
+	if ov := hd.must(200, "GET", "/mfa/overview", nil); ov["admins"] != nil || len(ov["users"].([]any)) == 0 {
+		t.Errorf("helpdesk overview = %v", ov)
+	}
+}
+
+// testAppAccessLog checks that the applications answered for a user
+// are in the sign-in log: given, and refused (not in the groups).
+func testAppAccessLog(t *testing.T, admin *client, uid string) {
+	t.Helper()
+	var ok, refused bool
+	for _, e := range admin.must(200, "GET", "/sign-ins?source=app&account_id="+uid+"&limit=500", nil)["sign_ins"].([]any) {
+		m := e.(map[string]any)
+		if m["app_name"] != "Wiki interne" || m["app_id"] == "" {
+			t.Errorf("application sign-in = %v", m)
+		}
+		ok = ok || m["outcome"] == "success"
+		refused = refused || (m["outcome"] == "failure" && m["reason"] == "app_not_allowed")
+	}
+	if !ok || !refused {
+		t.Errorf("application sign-ins in the log: given %v, refused %v", ok, refused)
 	}
 }

@@ -514,7 +514,7 @@ func (s *Service) SignInKerberos(ctx context.Context, header, ip, ua string) (st
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "")
+		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
 	}
 	return token, sess, nil
 }

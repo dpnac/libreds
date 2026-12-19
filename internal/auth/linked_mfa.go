@@ -124,3 +124,78 @@ WHERE account_id = $1 AND code_hash = $2 AND used_at IS NULL`, id, HashRecoveryC
 	}
 	return method, nil
 }
+
+// LinkedMFAAll returns, for every directory account mirrored by an
+// enabled console account with an authenticator app, the number of
+// recovery codes left (see LinkedMFA).
+func (s *Service) LinkedMFAAll(ctx context.Context) (map[string]int, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT DISTINCT ON (lower(a.directory_guid)) lower(a.directory_guid),
+       (SELECT count(*) FROM recovery_codes r WHERE r.account_id = a.id AND r.used_at IS NULL)
+FROM accounts a
+WHERE a.directory_guid <> '' AND a.totp_enabled AND NOT a.disabled
+ORDER BY lower(a.directory_guid), a.created_at`)
+	if err != nil {
+		return nil, fmt.Errorf("load linked accounts mfa: %w", err)
+	}
+	out := map[string]int{}
+	for rows.Next() {
+		var (
+			guid  string
+			codes int
+		)
+		if err := rows.Scan(&guid, &codes); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("load linked accounts mfa: %w", err)
+		}
+		out[guid] = codes
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("load linked accounts mfa: %w", err)
+	}
+	return out, nil
+}
+
+// AccountMFA is the second factor of a console account.
+type AccountMFA struct {
+	ID            string     `json:"id"`
+	Username      string     `json:"username"`
+	DisplayName   string     `json:"display_name"`
+	Disabled      bool       `json:"disabled"`
+	TOTP          bool       `json:"totp"`
+	RecoveryCodes int        `json:"recovery_codes"`
+	LockedUntil   *time.Time `json:"locked_until,omitempty"`
+	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
+	// DirectoryGUID: the directory account it is mirrored by, if any.
+	DirectoryGUID string `json:"directory_id,omitempty"`
+}
+
+// AccountsMFA lists the second factor of every console account.
+func (s *Service) AccountsMFA(ctx context.Context) ([]AccountMFA, error) {
+	return accountsMFA(ctx, s.pool)
+}
+
+func accountsMFA(ctx context.Context, q db.Querier) ([]AccountMFA, error) {
+	rows, err := q.Query(ctx, `
+SELECT a.id::text, a.username, a.display_name, a.disabled, a.totp_enabled,
+       (SELECT count(*) FROM recovery_codes r WHERE r.account_id = a.id AND r.used_at IS NULL),
+       a.locked_until, a.last_login_at, a.directory_guid
+FROM accounts a ORDER BY a.username`)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts mfa: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (AccountMFA, error) {
+		var a AccountMFA
+		err := row.Scan(&a.ID, &a.Username, &a.DisplayName, &a.Disabled, &a.TOTP, &a.RecoveryCodes,
+			&a.LockedUntil, &a.LastLoginAt, &a.DirectoryGUID)
+		return a, err //nolint:wrapcheck // wrapped by the caller below.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list accounts mfa: %w", err)
+	}
+	return out, nil
+}
+
+// RequireTOTP reports whether console accounts must set up an
+// authenticator app.
+func (s *Service) RequireTOTP() bool { return s.cfg.RequireTOTP }

@@ -254,6 +254,8 @@ func (s *Server) routes() []route {
 
 		{method: "GET", path: "/system", access: full, perm: rbac.SystemRead, handler: s.system},
 		{method: "GET", path: "/audit", access: full, perm: rbac.AuditRead, handler: s.listAudit},
+		{method: "GET", path: "/sign-ins", access: full, perm: rbac.AuditRead, handler: s.listSignIns},
+		{method: "GET", path: "/mfa/overview", access: full, perm: rbac.UsersRead, handler: s.mfaOverview},
 		{method: "GET", path: "/tasks", access: full, perm: rbac.TasksRead, handler: s.listTasks},
 		{method: "POST", path: "/tasks/acknowledge", access: full, perm: rbac.TasksWrite, handler: s.acknowledgeTasks},
 		{method: "GET", path: "/roles", access: full, perm: rbac.RolesRead, handler: s.listRoles},

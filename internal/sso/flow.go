@@ -86,7 +86,7 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "")
+		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
 	}
 	return token, sess, nil
 }
@@ -105,11 +105,54 @@ func (s *Service) refuseService(ctx context.Context, u directory.User) error {
 	return nil
 }
 
-func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome audit.Outcome, reason string) {
+// recordSignIn writes a sign-in to the single sign-on in the audit (the
+// sign-in log reads it): a failure with its reason, a success with the
+// methods used.
+func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome audit.Outcome, reason string, methods ...string) {
 	e := audit.Entry{Action: "sso.sign_in", TargetType: "user", TargetID: u.GUID, TargetName: u.Login, Outcome: outcome}
+	d := map[string]any{}
 	if reason != "" {
-		e.Details = map[string]string{"reason": reason}
+		d["reason"] = reason
 	}
+	if len(methods) > 0 {
+		d["methods"] = methods
+	}
+	if len(d) > 0 {
+		e.Details = d
+	}
+	s.recordUserEvent(ctx, u, e)
+}
+
+// recordAppAccess writes an application's sign-in request answered for
+// a user: given (success) or refused, with the reason.
+func (s *Service) recordAppAccess(ctx context.Context, u directory.User, app AppInfo, outcome audit.Outcome, reason string) {
+	d := map[string]any{"client_id": app.ID, "app": app.Name}
+	if reason != "" {
+		d["reason"] = reason
+	}
+	s.recordUserEvent(ctx, u, audit.Entry{
+		Action: "sso.app_access", TargetType: "user", TargetID: u.GUID, TargetName: u.Login, Outcome: outcome, Details: d,
+	})
+}
+
+// recordAppRefusal records a refused application access, loading the
+// user (only refusals need it: a success has it at hand).
+func (s *Service) recordAppRefusal(ctx context.Context, userID string, app AppInfo, err error) {
+	if !errors.Is(err, ErrAppNotAllowed) {
+		return
+	}
+	u, uerr := s.dir.User(ctx, userID)
+	if uerr != nil {
+		return
+	}
+	reason := "app_not_allowed"
+	if errors.Is(err, ErrServiceAccount) {
+		reason = "service_account"
+	}
+	s.recordAppAccess(ctx, u, app, audit.Failure, reason)
+}
+
+func (s *Service) recordUserEvent(ctx context.Context, u directory.User, e audit.Entry) {
 	a := audit.ActorFrom(ctx)
 	a.Name = u.Login
 	if err := audit.Record(audit.WithActor(ctx, a), s.pool, e); err != nil {
@@ -169,7 +212,7 @@ func (s *Service) advance(ctx context.Context, sess *UserSession, method string)
 		return err
 	}
 	if stage == StageFull && !wasFull {
-		s.recordSignIn(ctx, u, audit.Success, "")
+		s.recordSignIn(ctx, u, audit.Success, "", sess.Methods...)
 	}
 	return nil
 }
@@ -187,6 +230,11 @@ func (s *Service) VerifyMFA(ctx context.Context, sess *UserSession, code string)
 			s.recordSignIn(ctx, u, audit.Failure, "too_many_codes")
 		}
 		return err
+	}
+	if errors.Is(err, ErrInvalidCode) {
+		if u, uerr := s.dir.User(ctx, sess.UserID); uerr == nil {
+			s.recordSignIn(ctx, u, audit.Failure, "bad_code")
+		}
 	}
 	if err != nil {
 		return err
@@ -394,6 +442,7 @@ func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserS
 		return "", ErrChallenge
 	}
 	if _, err := s.allowed(ctx, lr.Client.ClientID, sess.UserID); err != nil {
+		s.recordAppRefusal(ctx, sess.UserID, s.appInfo(ctx, lr.Client.ClientID), err)
 		if errors.Is(err, ErrAppNotAllowed) && silent(lr.RequestURL) {
 			return refuseSilent(ctx, h.RejectLogin, challenge)
 		}
@@ -513,6 +562,9 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 	}
 	app := s.appInfo(ctx, cr.Client.ClientID)
 	client, err := s.allowed(ctx, cr.Client.ClientID, cr.Subject)
+	if err != nil {
+		s.recordAppRefusal(ctx, cr.Subject, app, err)
+	}
 	if errors.Is(err, ErrAppNotAllowed) && silent(cr.RequestURL) {
 		to, err := refuseSilent(ctx, h.RejectConsent, challenge)
 		return to, app, err
@@ -553,6 +605,7 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 		return "", app, challengeErr(err)
 	}
 	s.TouchClient(ctx, cr.Client.ClientID)
+	s.recordAppAccess(ctx, u, app, audit.Success, "")
 	return to, app, nil
 }
 

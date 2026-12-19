@@ -103,7 +103,7 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "")
+		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
 	}
 	return token, sess, nil
 }

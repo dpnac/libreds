@@ -104,6 +104,67 @@ export interface AuditEvent {
 	details?: Record<string, unknown>;
 }
 
+export type SignInSource = 'console' | 'sso' | 'app';
+
+export interface SignIn {
+	id: number;
+	occurred_at: string;
+	source: SignInSource;
+	account: string;
+	account_id?: string;
+	ip?: string;
+	user_agent?: string;
+	outcome: 'success' | 'failure';
+	reason?: string;
+	methods?: string[];
+	app_id?: string;
+	app_name?: string;
+	session_ended?: boolean;
+}
+
+export interface SignInSummary {
+	since: string;
+	success: number;
+	failure: number;
+	repeated: { account: string; ip: string; failures: number; last_at: string }[];
+}
+
+export interface UserMFA {
+	id: string;
+	login: string;
+	display_name: string;
+	enabled: boolean;
+	builtin: boolean;
+	service: boolean;
+	totp: boolean;
+	console?: boolean;
+	recovery_codes: number;
+	enabled_at?: string;
+	locked_until?: string;
+	cards: Record<string, number>;
+	last_sign_in_at?: string;
+}
+
+export interface AccountMFA {
+	id: string;
+	username: string;
+	display_name: string;
+	disabled: boolean;
+	totp: boolean;
+	recovery_codes: number;
+	locked_until?: string;
+	last_login_at?: string;
+	directory_id?: string;
+}
+
+export interface MFAOverview {
+	sso_enabled: boolean;
+	require_mfa: boolean;
+	console_require_totp: boolean;
+	users: UserMFA[];
+	admins?: AccountMFA[];
+}
+
 export interface Task {
 	id: number;
 	kind: string;

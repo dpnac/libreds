@@ -210,6 +210,7 @@ export const actionLabels: Record<string, string> = {
 	'sso.client.delete': 'Application SSO supprimée',
 	'sso.client.secret': 'Secret client régénéré',
 	'sso.sign_in': 'Connexion SSO',
+	'sso.app_access': 'Accès à une application SSO',
 	'sso.session.revoke': 'Session SSO révoquée',
 	'sso.session.revoke_all': 'Sessions SSO d’un utilisateur révoquées',
 	'sso.session.revoke_others': 'Autres sessions SSO fermées',
@@ -271,8 +272,52 @@ export const failureReasons: Record<string, string> = {
 	bad_totp: 'code TOTP incorrect',
 	bad_recovery_code: 'code de secours incorrect',
 	invalid_token: 'jeton incorrect',
-	hostname_mismatch: 'nom d’hôte différent'
+	hostname_mismatch: 'nom d’hôte différent',
+	throttled: 'trop d’essais, nouvel essai retardé',
+	invalid_credentials: 'identifiant ou mot de passe incorrect',
+	account_disabled: 'compte désactivé ou expiré',
+	service_account: 'compte de service (pas de connexion SSO)',
+	bad_code: 'code de double authentification incorrect',
+	too_many_codes: 'trop de codes incorrects',
+	app_not_allowed: 'application non autorisée pour ce compte'
 };
+
+/** Where a sign-in took place (sign-in log). */
+export const signInSources: Record<string, string> = {
+	console: 'Console LibreDS',
+	sso: 'SSO · Mon espace',
+	app: 'Application'
+};
+
+/** Sign-in methods: console (password, totp, recovery_code) and single sign-on (RFC 8176 amr). */
+export const signInMethods: Record<string, string> = {
+	password: 'Mot de passe',
+	totp: 'Application TOTP',
+	recovery_code: 'Code de secours',
+	pwd: 'Mot de passe',
+	otp: 'Application TOTP',
+	recovery: 'Code de secours',
+	wia: 'Kerberos (session Windows/Linux)',
+	sc: 'Carte à puce',
+	swk: 'Fichier .p12'
+};
+
+/** Browser and system of a user agent, in short ("Firefox · Windows"). */
+export function describeAgent(ua?: string): string {
+	if (!ua) return '';
+	const browsers: [RegExp, string][] = [
+		[/Edg\//, 'Edge'], [/OPR\/|Opera/, 'Opera'], [/Firefox\//, 'Firefox'], [/Chrome\//, 'Chrome'], [/Safari\//, 'Safari'],
+		[/^curl\//, 'curl'], [/libreds-cli/, 'libreds-cli'], [/Go-http-client/, 'Client Go']
+	];
+	const systems: [RegExp, string][] = [
+		[/Windows/, 'Windows'], [/Android/, 'Android'], [/iPhone|iPad/, 'iOS'], [/Mac OS X|Macintosh/, 'macOS'],
+		[/Ubuntu/, 'Ubuntu'], [/Fedora/, 'Fedora'], [/CrOS/, 'ChromeOS'], [/Linux/, 'Linux']
+	];
+	const b = browsers.find(([re]) => re.test(ua))?.[1];
+	const o = systems.find(([re]) => re.test(ua))?.[1];
+	const parts = [b, o].filter(Boolean);
+	return parts.length ? parts.join(' · ') : ua.slice(0, 40);
+}
 
 // Same order and wording as the reference mock-up.
 export const passwordRules = [

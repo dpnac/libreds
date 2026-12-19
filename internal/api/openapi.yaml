@@ -549,6 +549,70 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
+  /sign-ins:
+    get:
+      tags: [audit]
+      operationId: listSignIns
+      summary: Sign-in log, newest first
+      description: |
+        Sign-ins to the console (auth.login), to the single sign-on (sso.sign_in) and
+        to the applications answered by the single sign-on (sso.app_access), read from
+        the audit. The first page (no before) also has the counters of the last 24 hours
+        and the names with at least 3 failures from one address.
+      x-permission: audit.read
+      parameters:
+        - { name: source, in: query, schema: { type: string, enum: [console, sso, app] } }
+        - { name: outcome, in: query, schema: { type: string, enum: [success, failure] } }
+        - { name: account_id, in: query, schema: { type: string }, description: Console account (UUID) or directory user (GUID) }
+        - { name: q, in: query, schema: { type: string, maxLength: 256 }, description: Substring of the account name, the address or the application }
+        - { name: since, in: query, schema: { type: string, format: date-time } }
+        - { name: until, in: query, schema: { type: string, format: date-time } }
+        - { name: before, in: query, schema: { type: integer, minimum: 1 }, description: Cursor from next_before }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 50 } }
+      responses:
+        "200":
+          description: Sign-ins
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sign_ins]
+                properties:
+                  sign_ins: { type: array, items: { $ref: "#/components/schemas/SignIn" } }
+                  next_before: { type: integer }
+                  summary: { $ref: "#/components/schemas/SignInSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /mfa/overview:
+    get:
+      tags: [audit]
+      operationId: mfaOverview
+      summary: Second factor of every account
+      description: |
+        Directory users (when the single sign-on is installed): authenticator app, recovery
+        codes left, active smart cards by kind, lockout, last sign-in, service accounts.
+        Console accounts are listed for callers with admins.read.
+      x-permission: users.read
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sso_enabled, require_mfa, console_require_totp, users]
+                properties:
+                  sso_enabled: { type: boolean }
+                  require_mfa: { type: boolean }
+                  console_require_totp: { type: boolean }
+                  users: { type: array, items: { $ref: "#/components/schemas/UserMFA" } }
+                  admins: { type: array, items: { $ref: "#/components/schemas/AccountMFA" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /tasks:
     get:
       tags: [system]
@@ -6223,6 +6287,74 @@ components:
         before: {}
         after: {}
         details: {}
+
+    SignIn:
+      type: object
+      required: [id, occurred_at, source, account, outcome]
+      properties:
+        id: { type: integer }
+        occurred_at: { type: string, format: date-time }
+        source: { type: string, enum: [console, sso, app] }
+        account: { type: string, description: Name typed or login of the account }
+        account_id: { type: string }
+        ip: { type: string }
+        user_agent: { type: string }
+        outcome: { type: string, enum: [success, failure] }
+        reason: { type: string, description: "Failure reason (bad_password, unknown_account, throttled, locked, disabled, bad_totp, bad_recovery_code, invalid_credentials, account_disabled, service_account, bad_code, too_many_codes, app_not_allowed…)" }
+        methods: { type: array, items: { type: string }, description: "Console: password, totp, recovery_code. Single sign-on: pwd, otp, recovery, wia, sc, swk." }
+        app_id: { type: string }
+        app_name: { type: string }
+        session_ended: { type: boolean }
+
+    SignInSummary:
+      type: object
+      required: [since, success, failure, repeated]
+      properties:
+        since: { type: string, format: date-time }
+        success: { type: integer }
+        failure: { type: integer }
+        repeated:
+          type: array
+          items:
+            type: object
+            required: [account, ip, failures, last_at]
+            properties:
+              account: { type: string }
+              ip: { type: string }
+              failures: { type: integer }
+              last_at: { type: string, format: date-time }
+
+    UserMFA:
+      type: object
+      required: [id, login, display_name, enabled, builtin, service, totp, recovery_codes, cards]
+      properties:
+        id: { type: string }
+        login: { type: string }
+        display_name: { type: string }
+        enabled: { type: boolean }
+        builtin: { type: boolean }
+        service: { type: boolean, description: Service account (never signs in to the single sign-on) }
+        totp: { type: boolean }
+        console: { type: boolean, description: Uses the authenticator app of its console account }
+        recovery_codes: { type: integer }
+        enabled_at: { type: string, format: date-time }
+        locked_until: { type: string, format: date-time }
+        cards: { type: object, additionalProperties: { type: integer }, description: Active smart cards by kind (piv, token, file) }
+        last_sign_in_at: { type: string, format: date-time }
+
+    AccountMFA:
+      type: object
+      required: [id, username, display_name, disabled, totp, recovery_codes]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        display_name: { type: string }
+        disabled: { type: boolean }
+        totp: { type: boolean }
+        recovery_codes: { type: integer }
+        locked_until: { type: string, format: date-time }
+        last_login_at: { type: string, format: date-time }
+        directory_id: { type: string }
 
     Task:
       type: object

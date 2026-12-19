@@ -61,7 +61,7 @@ export const nav: NavGroup[] = [
 			{ path: '/ssh', label: 'Autorité SSH', phase: 1, perm: 'devices.read' },
 			{ path: '/smartcards', label: 'Cartes à puce', phase: 1, perm: 'smartcards.read' },
 			{ path: '/radius', label: 'Wi-Fi, VPN & réseau (RADIUS, TACACS+)', phase: 1, perm: 'devices.read' },
-			{ path: '/mfa', label: 'MFA & jetons', phase: 5 },
+			{ path: '/mfa', label: 'MFA & jetons', phase: 1, perm: 'users.read' },
 			{ path: '/certificates', label: 'Certificats', phase: 4 }
 		]
 	},
@@ -80,7 +80,7 @@ export const nav: NavGroup[] = [
 		label: 'Administration',
 		items: [
 			{ path: '/roles', label: 'Rôles d’administration', phase: 1, perm: 'admins.read' },
-			{ path: '/sign-ins', label: 'Journal des connexions', phase: 5 },
+			{ path: '/sign-ins', label: 'Journal des connexions', phase: 1, perm: 'audit.read' },
 			{ path: '/monitoring', label: 'Supervision', phase: 1, perm: 'system.read' },
 			{ path: '/backups', label: 'Sauvegardes', phase: 6 },
 			{ path: '/api-webhooks', label: 'API & webhooks', phase: 6 },
