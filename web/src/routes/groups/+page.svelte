@@ -13,6 +13,7 @@
 	let error = $state('');
 	let query = $state('');
 	let showBuiltin = $state(false);
+	let filter = $state<'all' | 'security' | 'distribution' | 'empty'>('all');
 
 	const org = $derived(auth.session?.organization);
 	const base = $derived(org ? org.ad_domain.split('.').map((p) => 'DC=' + p).join(',') : '');
@@ -38,13 +39,66 @@
 	}
 	onMount(load);
 
+	// Groups matching the search and the built-in checkbox, before the type filter.
+	const matching = $derived(
+		groups
+			.filter((g) => {
+				if (!showBuiltin && isSystem(g)) return false;
+				const q = query.trim().toLowerCase();
+				return !q || [g.name, g.description, g.mail].some((v) => v?.toLowerCase().includes(q));
+			})
+			.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+	);
+	const isEmpty = (g: DirGroup) => effectiveMembers(g, groupMap).size === 0;
+	const counts = $derived({
+		all: matching.length,
+		security: matching.filter((g) => g.type !== 'distribution').length,
+		distribution: matching.filter((g) => g.type === 'distribution').length,
+		empty: matching.filter(isEmpty).length
+	});
+	const pills: [typeof filter, string][] = [
+		['all', 'Tous'],
+		['security', 'Sécurité'],
+		['distribution', 'Diffusion'],
+		['empty', 'Sans membre']
+	];
 	const shown = $derived(
-		groups.filter((g) => {
-			if (!showBuiltin && isSystem(g)) return false;
-			const q = query.trim().toLowerCase();
-			return !q || [g.name, g.description, g.mail].some((v) => v?.toLowerCase().includes(q));
+		matching.filter((g) => {
+			if (filter === 'security') return g.type !== 'distribution';
+			if (filter === 'distribution') return g.type === 'distribution';
+			if (filter === 'empty') return isEmpty(g);
+			return true;
 		})
 	);
+	type Section = { key: string; title: string; hint: string; mail: boolean; items: DirGroup[] };
+	// One card per kind: the directory's own groups after the organization's.
+	const sections = $derived.by(() => {
+		const own = shown.filter((g) => !isSystem(g));
+		const list: Section[] = [
+			{
+				key: 'security',
+				title: 'Groupes de sécurité',
+				hint: 'Droits et accès : applications SSO, règles d’accès, sudo, RADIUS, rôles.',
+				mail: false,
+				items: own.filter((g) => g.type !== 'distribution')
+			},
+			{
+				key: 'distribution',
+				title: 'Groupes de diffusion',
+				hint: `Listes de messagerie : un message à l’adresse du groupe (@${org?.mail_domain ?? '…'}) est relayé à ses membres.`,
+				mail: true,
+				items: own.filter((g) => g.type === 'distribution')
+			},
+			{
+				key: 'builtin',
+				title: 'Groupes intégrés',
+				hint: 'Créés par Active Directory.',
+				mail: false,
+				items: shown.filter((g) => isSystem(g))
+			}
+		];
+		return list.filter((x) => x.items.length > 0);
+	});
 
 	function effective(g: DirGroup) {
 		const all = [...effectiveMembers(g, groupMap)];
@@ -130,7 +184,7 @@
 	<div>
 		<h1>Groupes</h1>
 		<p>
-			{shown.length} groupes · les groupes de diffusion reçoivent une adresse @{org?.mail_domain ?? ''} relayée par la messagerie.
+			{shown.length} {shown.length > 1 ? 'groupes' : 'groupe'} de l’annuaire, classés par type.
 		</p>
 	</div>
 	{#if canWrite && loaded && !notReady}
@@ -147,34 +201,64 @@
 
 {#if loaded && !notReady}
 	<div class="row tools">
-		<input class="inp search" type="search" placeholder="Rechercher un groupe…" bind:value={query} aria-label="Rechercher" />
+		<div class="pills" role="tablist" aria-label="Type de groupe">
+			{#each pills as [k, label] (k)}
+				<button type="button" role="tab" aria-selected={filter === k} class="pill" class:on={filter === k} onclick={() => (filter = k)}>{label} · {counts[k]}</button>
+			{/each}
+		</div>
+		<input class="inp search" type="search" placeholder="Rechercher un groupe, une adresse…" bind:value={query} aria-label="Rechercher" />
 		<label class="row small muted"><input type="checkbox" bind:checked={showBuiltin} /> Groupes intégrés</label>
 	</div>
-	<section class="card" style="overflow-x: auto">
-		<table class="t">
-			<thead><tr><th>Groupe</th><th>Type</th><th class="hide-m">Adresse e-mail</th><th class="hide-m">Membres effectifs</th><th></th></tr></thead>
-			<tbody>
-				{#each shown as g (g.id)}
-					{@const eff = effective(g)}
+	{#each sections as sec (sec.key)}
+		<section class="card group-card" style="overflow-x: auto">
+			<div class="sec-head">
+				<h2>{sec.title} <span class="muted count">· {sec.items.length}</span></h2>
+				<p class="muted small">{sec.hint}</p>
+			</div>
+			<table class="t">
+				<thead>
 					<tr>
-						<td>
-							<b>{g.name}</b>{#if g.builtin}<span class="chip" style="margin-left: 6px">Intégré</span>{/if}
-							{#if g.description}<div class="muted small">{g.description}</div>{/if}
-						</td>
-						<td>{#if g.type === 'distribution'}<span class="chip accent">Diffusion</span>{:else}<span class="chip">Sécurité</span>{/if}</td>
-						<td class="hide-m">{g.mail || '—'}</td>
-						<td class="hide-m small">
-							<b>{eff.all.length}</b>
-							{#if eff.all.length}<span class="muted">· {eff.all.slice(0, 4).map(memberLabel).join(', ')}{eff.all.length > 4 ? '…' : ''}{eff.nested ? ' (dont imbriqués)' : ''}</span>{/if}
-						</td>
-						<td style="text-align: right"><button type="button" class="btn sm" onclick={() => openManage(g)}>Gérer</button></td>
+						<th class="c-name">Groupe</th>
+						{#if sec.key === 'builtin'}<th class="hide-m">Type</th>{/if}
+						{#if sec.mail}<th class="hide-m">Adresse e-mail</th>{/if}
+						<th class="hide-m">Membres effectifs</th>
+						<th></th>
 					</tr>
-				{:else}
-					<tr><td colspan="5" class="muted">Aucun groupe ne correspond.</td></tr>
-				{/each}
-			</tbody>
-		</table>
-	</section>
+				</thead>
+				<tbody>
+					{#each sec.items as g (g.id)}
+						{@const eff = effective(g)}
+						<tr>
+							<td class="c-name">
+								<b>{g.name}</b>
+								{#if g.description}<div class="muted small">{g.description}</div>{/if}
+								<div class="only-m muted small">
+									{#if sec.mail && g.mail}{g.mail + ' · '}{/if}{eff.all.length
+										? `${eff.all.length} ${eff.all.length > 1 ? 'membres' : 'membre'}`
+										: 'aucun membre'}
+								</div>
+							</td>
+							{#if sec.key === 'builtin'}
+								<td class="hide-m">{#if g.type === 'distribution'}<span class="chip accent">Diffusion</span>{:else}<span class="chip">Sécurité</span>{/if}</td>
+							{/if}
+							{#if sec.mail}<td class="hide-m">{g.mail || '—'}</td>{/if}
+							<td class="hide-m small">
+								{#if eff.all.length}
+									<b>{eff.all.length}</b>
+									<span class="muted">· {eff.all.slice(0, 4).map(memberLabel).join(', ')}{eff.all.length > 4 ? '…' : ''}{eff.nested ? ' (dont imbriqués)' : ''}</span>
+								{:else}
+									<span class="chip warn">Aucun membre</span>
+								{/if}
+							</td>
+							<td style="text-align: right"><button type="button" class="btn sm" onclick={() => openManage(g)}>Gérer</button></td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</section>
+	{:else}
+		<section class="card empty-card"><p class="muted">Aucun groupe ne correspond.</p></section>
+	{/each}
 {/if}
 
 {#if creating}
@@ -275,8 +359,23 @@
 {/if}
 
 <style>
-	.tools { margin: 18px 0 14px; justify-content: space-between; }
+	.tools { margin: 18px 0 14px; flex-wrap: wrap; gap: 12px; }
 	.search { flex: 1 1 240px; max-width: 360px; }
+	.tools label { margin-left: auto; }
+	.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+	.pill { font: inherit; font-size: 13px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 12px; cursor: pointer; color: var(--text); }
+	.pill.on { background: var(--accent-bg); border-color: #c7d2fe; color: var(--link); font-weight: 600; }
+	.group-card { margin-bottom: 16px; }
+	.sec-head { padding: 16px 20px 6px; }
+	.sec-head h2 { font-size: 15px; margin: 0; }
+	.sec-head p { margin: 2px 0 0; }
+	.count { font-weight: 400; }
+	.c-name { width: 40%; }
+	.empty-card { padding: 18px 20px; }
+	.only-m { display: none; }
+	@media (max-width: 760px) {
+		.only-m { display: block; }
+	}
 	.dn { font-size: 11px; word-break: break-all; }
 	.gchip { display: inline-flex; align-items: center; gap: 4px; }
 	.x { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 0 0 2px; font-size: 11px; }
