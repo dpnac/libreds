@@ -211,7 +211,19 @@
 	let editing = $state<DirUser | null>(null);
 	let ed = $state({ given_name: '', family_name: '', display_name: '', mail: '', title: '', department: '', phone: '', mobile: '', description: '' });
 	let edError = $state('');
+	// Expiry: a password that never expires, and the account's last day.
+	let edNever = $state(false);
+	let edLastDay = $state('');
+	// The directory stores when the account stops working: the start of the
+	// day after its last day.
+	function lastDay(expires?: string): string {
+		if (!expires) return '';
+		const d = new Date(new Date(expires).getTime() - 1);
+		return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+	}
 	function openEdit(u: DirUser) {
+		edNever = u.password_never_expires;
+		edLastDay = lastDay(u.expires);
 		ed = {
 			given_name: u.given_name,
 			family_name: u.family_name,
@@ -229,7 +241,12 @@
 	async function saveEdit(e: SubmitEvent) {
 		e.preventDefault();
 		try {
-			await api('PATCH', `/users/${editing!.id}`, ed);
+			const body: Record<string, unknown> = { ...ed };
+			// Only sent when changed: on an administrator's account they need
+			// the right to manage administrators.
+			if (edNever !== editing!.password_never_expires) body.password_never_expires = edNever;
+			if (edLastDay !== lastDay(editing!.expires)) body.account_expires = edLastDay;
+			await api('PATCH', `/users/${editing!.id}`, body);
 			toast(`${editing!.login} modifié`);
 			editing = null;
 			await load();
@@ -566,7 +583,8 @@
 					<dt>OU</dt><dd>{ouPath(u.ou, base)}</dd>
 					<dt>DN</dt><dd class="mono dn">{u.dn}</dd>
 					{#if u.phone || u.mobile}<dt>Téléphone</dt><dd>{[u.phone, u.mobile].filter(Boolean).join(' · ')}</dd>{/if}
-					<dt>Mot de passe</dt><dd>{u.must_change_password ? 'à changer à la prochaine connexion' : u.password_last_set ? 'changé ' + relative(u.password_last_set) : '—'}</dd>
+					<dt>Mot de passe</dt><dd>{u.must_change_password ? 'à changer à la prochaine connexion' : u.password_last_set ? 'changé ' + relative(u.password_last_set) : '—'}{#if u.password_never_expires}<br /><span class="chip">n’expire jamais</span>{:else if u.password_expires && !u.must_change_password}<br /><span class="muted">expire le {day(u.password_expires)}</span>{/if}</dd>
+					{#if u.expires}<dt>Compte</dt><dd>{#if new Date(u.expires).getTime() <= Date.now()}<span class="chip bad">expiré</span>{:else}actif jusqu’au {day(lastDay(u.expires) + 'T12:00:00')} inclus{/if}</dd>{/if}
 					<dt>Connexion</dt><dd>{u.last_logon ? relative(u.last_logon) : 'jamais'}</dd>
 					<dt>Créé le</dt><dd>{formatDate(u.created)}</dd>
 				</dl>
@@ -777,6 +795,19 @@
 				<label class="field">Mobile<input class="inp" type="tel" bind:value={ed.mobile} /></label>
 			</div>
 			<label class="field">Description<input class="inp" bind:value={ed.description} /></label>
+			<fieldset class="box">
+				<legend>Expiration</legend>
+				<label class="row"><input type="checkbox" bind:checked={edNever} /> Le mot de passe n’expire jamais</label>
+				{#if edNever}<span class="muted small">Pour un compte de service : la durée maximale de la <a href="/password-policy">politique de mots de passe</a> ne s’applique plus à ce compte.</span>{/if}
+				<label class="field">
+					Dernier jour d’activité du compte
+					<span class="row" style="flex-wrap: nowrap">
+						<input class="inp" type="date" bind:value={edLastDay} />
+						{#if edLastDay}<button type="button" class="btn sm" onclick={() => (edLastDay = '')}>Jamais</button>{/if}
+					</span>
+					<span class="muted small">{edLastDay ? 'Le compte ne permet plus de se connecter à partir du lendemain.' : 'Vide : le compte n’expire jamais.'}</span>
+				</label>
+			</fieldset>
 			{#if edError}<div class="alert error">{edError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (editing = null)}>Annuler</button>
@@ -928,6 +959,8 @@
 {/if}
 
 <style>
+	.box { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0; display: grid; gap: 8px; font-size: 13px; }
+	.box legend { padding: 0 4px; font-weight: 500; }
 	.tools { margin: 18px 0 14px; justify-content: space-between; }
 	.apw { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
 	.apw-main { min-width: 0; overflow-wrap: anywhere; }

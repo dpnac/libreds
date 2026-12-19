@@ -295,3 +295,27 @@ INSERT INTO domain_controllers (role, hostname, address) VALUES ($1, $2, $3)`, d
 	}
 	return nil
 }
+
+// Update changes what can change after the setup: the name and the login
+// format of new accounts. It returns the organisation before and after.
+func Update(ctx context.Context, q db.Querier, name, loginFormat string) (before, after Organization, err error) {
+	name, loginFormat = strings.TrimSpace(name), strings.TrimSpace(loginFormat)
+	fe := FieldErrors{}
+	if name == "" || len([]rune(name)) > 128 || strings.ContainsFunc(name, unicode.IsControl) {
+		fe["name"] = "invalid"
+	}
+	if !ValidLoginFormat(loginFormat) {
+		fe["login_format"] = "invalid"
+	}
+	if len(fe) > 0 {
+		return Organization{}, Organization{}, fe
+	}
+	if before, err = Get(ctx, q); err != nil {
+		return Organization{}, Organization{}, err
+	}
+	if _, err := q.Exec(ctx, `UPDATE organization SET name = $1, login_format = $2, updated_at = now()`, name, loginFormat); err != nil {
+		return Organization{}, Organization{}, fmt.Errorf("update organization: %w", err)
+	}
+	after, err = Get(ctx, q)
+	return before, after, err
+}

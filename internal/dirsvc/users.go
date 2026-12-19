@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/directory"
@@ -115,14 +116,17 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 		Description: &in.Description, OU: &in.OU, MustChangePassword: &mustChange,
 	}
 	var u directory.User
+	minLength := 0
 	for attempt := 0; ; attempt++ {
 		input.Password = in.Password
 		if generated {
-			input.Password = TemporaryPassword()
+			input.Password = temporaryPassword(minLength)
 		}
 		u, err = d.CreateUser(ctx, input)
-		// A generated password can, rarely, contain part of the name.
+		// A generated password can, rarely, contain part of the name, or
+		// be shorter than a policy asks.
 		if generated && attempt < 3 && errors.Is(err, directory.ErrPasswordPolicy) {
+			minLength = requiredLength(ctx, d)
 			continue
 		}
 		break
@@ -184,6 +188,26 @@ type UserUpdate struct {
 	Description *string `json:"description"`
 	Manager     *string `json:"manager"`
 	Enabled     *bool   `json:"enabled"`
+	// PasswordNeverExpires exempts the account from the maximum password
+	// age (service accounts).
+	PasswordNeverExpires *bool `json:"password_never_expires"`
+	// AccountExpires is the last day the account works (YYYY-MM-DD, in the
+	// server's time zone); empty: never expires.
+	AccountExpires *string `json:"account_expires"`
+}
+
+// accountExpiry turns the last working day into the time the account
+// expires: the start of the next day. The zero time means never.
+func accountExpiry(day string) (time.Time, bool) {
+	day = strings.TrimSpace(day)
+	if day == "" {
+		return time.Time{}, true
+	}
+	d, err := time.ParseInLocation(time.DateOnly, day, time.Local)
+	if err != nil || d.Year() < 2000 || d.Year() > 9999 {
+		return time.Time{}, false
+	}
+	return d.AddDate(0, 0, 1), true
 }
 
 // UpdateUser changes an account.
@@ -205,6 +229,14 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 			fe["mail"] = "invalid"
 		}
 	}
+	var expires *time.Time
+	if in.AccountExpires != nil {
+		t, ok := accountExpiry(*in.AccountExpires)
+		if !ok {
+			fe["account_expires"] = "invalid"
+		}
+		expires = &t
+	}
 	if err := fe.err(); err != nil {
 		return directory.User{}, err
 	}
@@ -223,6 +255,7 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 		GivenName: in.GivenName, FamilyName: in.FamilyName, DisplayName: in.DisplayName, Mail: in.Mail,
 		Title: in.Title, Department: in.Department, Phone: in.Phone, Mobile: in.Mobile,
 		Description: in.Description, Manager: in.Manager, Enabled: in.Enabled,
+		PasswordNeverExpires: in.PasswordNeverExpires, Expires: expires,
 	})
 	if err != nil {
 		return directory.User{}, fmt.Errorf("update user: %w", err)
@@ -252,13 +285,15 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 		return "", err
 	}
 	generated := password == ""
+	minLength := 0
 	for attempt := 0; ; attempt++ {
 		pw := password
 		if generated {
-			pw = TemporaryPassword()
+			pw = temporaryPassword(minLength)
 		}
 		err = d.SetPassword(ctx, id, pw, mustChange)
 		if generated && attempt < 3 && errors.Is(err, directory.ErrPasswordPolicy) {
+			minLength = requiredLength(ctx, d)
 			continue
 		}
 		if err != nil {

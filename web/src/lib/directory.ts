@@ -34,6 +34,7 @@ export const sameDN = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() 
 export function userStatus(u: DirUser): [string, string] {
 	if (!u.enabled) return ['Désactivé', ''];
 	if (u.locked) return ['Verrouillé', 'bad'];
+	if (u.expires && new Date(u.expires).getTime() <= Date.now()) return ['Compte expiré', 'bad'];
 	if (u.must_change_password) return ['Mot de passe à changer', 'warn'];
 	return ['Actif', 'ok'];
 }

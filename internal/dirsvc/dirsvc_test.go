@@ -24,6 +24,14 @@ func TestTemporaryPassword(t *testing.T) {
 	}
 }
 
+func TestTemporaryPasswordLength(t *testing.T) {
+	for minLength, want := range map[int]int{0: 14, 14: 14, 15: 19, 16: 19, 20: 24, 24: 24, 64: 64} {
+		if p := temporaryPassword(minLength); len(p) != want {
+			t.Errorf("temporaryPassword(%d) = %q, length %d, want %d", minLength, p, len(p), want)
+		}
+	}
+}
+
 func TestMailLocal(t *testing.T) {
 	for in, want := range map[string]string{
 		"Équipe Paris":        "equipe-paris",

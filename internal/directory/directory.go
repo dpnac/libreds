@@ -56,8 +56,14 @@ type User struct {
 	PasswordLastSet    *time.Time `json:"password_last_set,omitempty"`
 	LastLogon          *time.Time `json:"last_logon,omitempty"`
 	Expires            *time.Time `json:"expires,omitempty"`
-	Created            time.Time  `json:"created"`
-	Changed            time.Time  `json:"changed"`
+	// PasswordNeverExpires exempts the account from the maximum password
+	// age (DONT_EXPIRE_PASSWORD), as for service accounts.
+	PasswordNeverExpires bool `json:"password_never_expires"`
+	// PasswordExpires is when the password expires under the policy that
+	// applies to the account; nil when it never does.
+	PasswordExpires *time.Time `json:"password_expires,omitempty"`
+	Created         time.Time  `json:"created"`
+	Changed         time.Time  `json:"changed"`
 	// Builtin marks critical system accounts (Administrator, krbtgt…).
 	Builtin bool `json:"builtin"`
 }
@@ -78,8 +84,10 @@ type UserInput struct {
 	Description *string `json:"description"`
 	Manager     *string `json:"manager"`
 	// OU is where a new account is created; on update, use MoveUser.
-	OU      *string    `json:"ou"`
-	Enabled *bool      `json:"enabled"`
+	OU      *string `json:"ou"`
+	Enabled *bool   `json:"enabled"`
+	// Expires is when the account stops working; the zero time means
+	// never.
 	Expires *time.Time `json:"expires"`
 	// Password is only read on creation; use SetPassword afterwards.
 	Password           string `json:"-"`
@@ -246,4 +254,37 @@ type DNSProvider interface {
 	DNSRecords(ctx context.Context, zone string) ([]DNSRecord, error)
 	AddDNSRecord(ctx context.Context, zone string, r DNSRecord) error
 	DeleteDNSRecord(ctx context.Context, zone string, r DNSRecord) error
+}
+
+// PasswordPolicy is a password and lockout policy: the domain's, or a
+// fine-grained one (password settings object, PSO) applied to groups.
+// Durations are whole days or minutes; 0 means never (expiry), none
+// (minimum age) or until an administrator unlocks (lockout).
+type PasswordPolicy struct {
+	// ID is the GUID of a fine-grained policy; empty for the domain's.
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Precedence orders fine-grained policies: the lowest wins.
+	Precedence int `json:"precedence,omitempty"`
+	// AppliesTo lists the DNs of the groups a fine-grained policy is for.
+	AppliesTo          []string `json:"applies_to,omitempty"`
+	MinLength          int      `json:"min_length"`
+	Complexity         bool     `json:"complexity"`
+	History            int      `json:"history"`
+	MaxAgeDays         int      `json:"max_age_days"`
+	MinAgeDays         int      `json:"min_age_days"`
+	LockoutThreshold   int      `json:"lockout_threshold"`
+	LockoutMinutes     int      `json:"lockout_minutes"`
+	ObservationMinutes int      `json:"observation_minutes"`
+}
+
+// PasswordPolicyProvider reads and changes the password policies.
+type PasswordPolicyProvider interface {
+	DomainPasswordPolicy(ctx context.Context) (PasswordPolicy, error)
+	SetDomainPasswordPolicy(ctx context.Context, p PasswordPolicy) error
+	FineGrainedPolicies(ctx context.Context) ([]PasswordPolicy, error)
+	FineGrainedPolicy(ctx context.Context, id string) (PasswordPolicy, error)
+	CreateFineGrainedPolicy(ctx context.Context, p PasswordPolicy) (PasswordPolicy, error)
+	UpdateFineGrainedPolicy(ctx context.Context, id string, p PasswordPolicy) (PasswordPolicy, error)
+	DeleteFineGrainedPolicy(ctx context.Context, id string) error
 }

@@ -271,6 +271,8 @@ export interface DirUser {
 	password_last_set?: string;
 	last_logon?: string;
 	expires?: string;
+	password_never_expires: boolean;
+	password_expires?: string;
 	created: string;
 	changed: string;
 	builtin: boolean;
@@ -963,4 +965,43 @@ export interface AccountSmartcards {
 	allow_files?: boolean;
 	mfa?: boolean;
 	cards?: Smartcard[];
+}
+
+export interface PasswordPolicy {
+	id?: string;
+	name?: string;
+	precedence?: number;
+	applies_to?: string[];
+	min_length: number;
+	complexity: boolean;
+	history: number;
+	max_age_days: number;
+	min_age_days: number;
+	lockout_threshold: number;
+	lockout_minutes: number;
+	observation_minutes: number;
+}
+
+export interface FineGrainedPolicy extends PasswordPolicy {
+	id: string;
+	name: string;
+	precedence: number;
+	groups: { id: string; name: string; dn: string }[];
+	others?: number;
+}
+
+export interface PasswordPolicies {
+	domain: PasswordPolicy;
+	fine_grained: FineGrainedPolicy[];
+	limits: { min_length: number; max_length: number };
+}
+
+export interface InstanceSettings {
+	organization: Organization;
+	login_formats: string[];
+	public_url: string;
+	session_ttl_minutes: number;
+	idle_timeout_minutes: number;
+	require_totp: boolean;
+	version: string;
 }

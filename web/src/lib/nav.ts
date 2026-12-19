@@ -51,7 +51,7 @@ export const nav: NavGroup[] = [
 			{ path: '/elevation', label: 'Élévation temporaire', phase: 5 },
 			{ path: '/command-groups', label: 'Groupes de commandes', phase: 4 },
 			{ path: '/auto-membership', label: 'Adhésion automatique', phase: 2 },
-			{ path: '/password-policy', label: 'Mots de passe', phase: 2 }
+			{ path: '/password-policy', label: 'Mots de passe', phase: 1, perm: 'users.read' }
 		]
 	},
 	{
@@ -86,7 +86,7 @@ export const nav: NavGroup[] = [
 			{ path: '/api-webhooks', label: 'API & webhooks', phase: 6 },
 			{ path: '/branding', label: 'Personnalisation', phase: 1, perm: 'system.read' },
 			{ path: '/audit', label: 'Journal d’audit', phase: 1, perm: 'audit.read' },
-			{ path: '/settings', label: 'Paramètres', phase: 2 }
+			{ path: '/settings', label: 'Paramètres', phase: 1, perm: 'system.read' }
 		]
 	},
 	{

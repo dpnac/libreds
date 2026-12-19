@@ -60,9 +60,9 @@ func fileTime(s string) *time.Time {
 	return &t
 }
 
-// toFileTime is the inverse of fileTime; nil means "never".
+// toFileTime is the inverse of fileTime; nil or zero means "never".
 func toFileTime(t *time.Time) string {
-	if t == nil {
+	if t == nil || t.IsZero() {
 		return "0"
 	}
 	return strconv.FormatInt(t.UnixNano()/100+116444736000000000, 10)

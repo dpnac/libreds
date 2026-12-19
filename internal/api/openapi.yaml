@@ -502,6 +502,52 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
+  /settings:
+    get:
+      tags: [system]
+      operationId: getSettings
+      summary: General settings of the instance
+      description: >
+        The organisation (the domain, realm, NetBIOS name and mail domain are
+        fixed at the installation) and what the configuration file sets
+        (public address, console sessions).
+      x-permission: system.read
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [system]
+      operationId: updateSettings
+      summary: Change the name of the organisation and the login format
+      description: >
+        The login format applies to the accounts created afterwards; existing
+        logins do not change. Field error codes: invalid. Audit:
+        settings.update (before and after), only when something changes.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, login_format]
+              properties:
+                name: { type: string, maxLength: 128 }
+                login_format: { type: string, description: One of login_formats }
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Settings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /system:
     get:
       tags: [system]
@@ -1470,6 +1516,122 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /password-policy:
+    get:
+      tags: [policies]
+      operationId: getPasswordPolicies
+      summary: Password policy of the domain and fine-grained policies (PSO) for groups
+      description: >
+        Read from the directory: Samba applies them to every password set or
+        changed afterwards and to the lockout of the accounts. limits gives
+        the password lengths the console accepts.
+      x-permission: users.read
+      responses:
+        "200":
+          description: Policies
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasswordPolicies" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [policies]
+      operationId: updateDomainPasswordPolicy
+      summary: Change the password policy of the domain
+      description: >
+        Every value is replaced (name, precedence and groups are ignored).
+        max_age_days 0: passwords never expire; lockout_threshold 0: no
+        lockout; lockout_minutes 0: locked until an administrator unlocks.
+        Field error codes: out_of_range, not_below_max_age (min_age_days),
+        above_lockout (observation_minutes). Audit: password_policy.domain
+        (before and after).
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordPolicyInput" }
+      responses:
+        "200":
+          description: Policy of the domain
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasswordPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /password-policy/fine-grained:
+    post:
+      tags: [policies]
+      operationId: createFineGrainedPolicy
+      summary: Create a fine-grained password policy for groups
+      description: >
+        Applies to the members of global security groups (at least one);
+        when several policies apply to an account, the lowest precedence
+        wins. Field error codes: those of the domain policy, and name
+        invalid or taken, precedence out_of_range, groups required,
+        not_found or not_global_security. Audit: password_policy.create.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordPolicyInput" }
+      responses:
+        "201":
+          description: Policy created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FineGrainedPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /password-policy/fine-grained/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: GUID of the policy }
+    put:
+      tags: [policies]
+      operationId: updateFineGrainedPolicy
+      summary: Change a fine-grained password policy
+      description: >
+        Replaces its values and groups; its name stays, and what it applies
+        to besides groups (set outside LibreDS) is kept. Field error codes as
+        for the creation. Audit: password_policy.update (before and after).
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordPolicyInput" }
+      responses:
+        "200":
+          description: Policy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FineGrainedPolicy" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteFineGrainedPolicy
+      summary: Delete a fine-grained password policy
+      description: "Its accounts follow the domain policy again. Audit: password_policy.delete."
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /policies/hbac:
     get:
       tags: [policies]
@@ -1843,6 +2005,9 @@ paths:
       summary: Update a user
       description: >
         Setting enabled to false disables the account (refused for built-in accounts).
+        password_never_expires and account_expires on a built-in or
+        privileged account need admins.write (403 privilege_escalation).
+        Field error codes: invalid.
       x-permission: users.write
       requestBody:
         required: true
@@ -5296,6 +5461,78 @@ components:
       properties:
         label: { type: string, maxLength: 40 }
         url: { type: string, description: "https:// or mailto: address" }
+    PasswordPolicy:
+      type: object
+      properties:
+        id: { type: string, description: GUID of a fine-grained policy (absent for the domain's) }
+        name: { type: string }
+        precedence: { type: integer, description: The lowest wins }
+        applies_to: { type: array, items: { type: string }, description: DNs it applies to }
+        min_length: { type: integer }
+        complexity: { type: boolean, description: Three kinds of characters among upper case, lower case, digits and symbols, and not the account name }
+        history: { type: integer, description: Previous passwords that cannot be reused }
+        max_age_days: { type: integer, description: 0 never expires }
+        min_age_days: { type: integer }
+        lockout_threshold: { type: integer, description: Failures before lockout (0 never) }
+        lockout_minutes: { type: integer, description: 0 until an administrator unlocks }
+        observation_minutes: { type: integer, description: Window over which failures are counted }
+    FineGrainedPolicy:
+      allOf:
+        - { $ref: "#/components/schemas/PasswordPolicy" }
+        - type: object
+          properties:
+            groups:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  dn: { type: string }
+            others: { type: integer, description: Entries it applies to that are not groups }
+    PasswordPolicies:
+      type: object
+      properties:
+        domain: { $ref: "#/components/schemas/PasswordPolicy" }
+        fine_grained: { type: array, items: { $ref: "#/components/schemas/FineGrainedPolicy" } }
+        limits:
+          type: object
+          properties:
+            min_length: { type: integer }
+            max_length: { type: integer }
+    PasswordPolicyInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 64, description: Fine-grained policy, at the creation }
+        precedence: { type: integer, minimum: 1, maximum: 9999, description: Fine-grained policy }
+        groups: { type: array, items: { type: string }, description: GUIDs of global security groups (fine-grained policy) }
+        min_length: { type: integer, minimum: 7, maximum: 64 }
+        complexity: { type: boolean }
+        history: { type: integer, minimum: 0, maximum: 24 }
+        max_age_days: { type: integer, minimum: 0, maximum: 999 }
+        min_age_days: { type: integer, minimum: 0, maximum: 998 }
+        lockout_threshold: { type: integer, minimum: 0, maximum: 999 }
+        lockout_minutes: { type: integer, minimum: 0, maximum: 99999 }
+        observation_minutes: { type: integer, minimum: 1, maximum: 99999 }
+    Settings:
+      type: object
+      properties:
+        organization:
+          type: object
+          properties:
+            name: { type: string }
+            ad_domain: { type: string }
+            mail_domain: { type: string }
+            netbios_name: { type: string }
+            realm: { type: string }
+            login_format: { type: string }
+            updated_at: { type: string, format: date-time }
+        login_formats: { type: array, items: { type: string } }
+        public_url: { type: string, description: http.public_url of the configuration (empty if not set) }
+        session_ttl_minutes: { type: integer }
+        idle_timeout_minutes: { type: integer }
+        require_totp: { type: boolean }
+        version: { type: string }
     SMTPSettings:
       type: object
       properties:
@@ -6020,7 +6257,9 @@ components:
         must_change_password: { type: boolean }
         password_last_set: { type: string, format: date-time }
         last_logon: { type: string, format: date-time }
-        expires: { type: string, format: date-time }
+        expires: { type: string, format: date-time, description: When the account stops working (absent never) }
+        password_never_expires: { type: boolean, description: Exempt from the maximum password age }
+        password_expires: { type: string, format: date-time, description: When the password expires (absent never) }
         created: { type: string, format: date-time }
         changed: { type: string, format: date-time }
         builtin: { type: boolean }
@@ -6062,6 +6301,8 @@ components:
         description: { type: string }
         manager: { type: string }
         enabled: { type: boolean }
+        password_never_expires: { type: boolean }
+        account_expires: { type: string, description: "Last working day (YYYY-MM-DD, server time zone); empty: never" }
     Identity:
       type: object
       properties:

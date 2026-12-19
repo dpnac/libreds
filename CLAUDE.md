@@ -393,6 +393,15 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Commandes d'inscription (0.9.1) : `Server.pinFor` n'ajoute `ca_sha256` que si le nom est couvert par le certificat
   propre de la console (`selftls.Covers`, `Options.ConsoleCovers`) ou n'a pas de point d'entrée `acme` valide (hors
   staging) ; `dcproto.FetchCAWith` refuse un nom que le certificat épinglé ne porte pas, avec un message en français.
+- Mots de passe et paramètres (0.9.2, sans migration) : `directory.PasswordPolicyProvider` (`samba/pwpolicy.go` :
+  attributs de l'objet domaine, PSO `msDS-PasswordSettings` dans `CN=Password Settings Container,CN=System`, durées
+  en ticks négatifs, `MinInt64` = jamais) ; `dirsvc/pwpolicy.go` (validation, groupes de sécurité globaux seulement,
+  entrées hors groupes gardées, audit `password_policy.*`) ; routes `/password-policy` (`users.read` /
+  `settings.write`). Mots de passe temporaires : `temporaryPassword(minLength)`, longueur portée à `requiredLength`
+  (plus grande longueur minimale du domaine et des PSO) après un refus `ErrPasswordPolicy`. Utilisateurs :
+  `password_never_expires` (`DONT_EXPIRE_PASSWORD`), `password_expires` (`msDS-UserPasswordExpiryTimeComputed`),
+  `account_expires` (dernier jour, fuseau du serveur ; `Expires` à l'heure zéro = jamais), soumis à
+  `guardPrivileged`. `GET/PUT /settings` : `org.Update` (nom, format des identifiants), audit `settings.update`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

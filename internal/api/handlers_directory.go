@@ -109,6 +109,13 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
+	// A password that never expires, or an account that expires, on an
+	// administrator is for whoever manages administrators.
+	if in.PasswordNeverExpires != nil || in.AccountExpires != nil {
+		if err := s.guardPrivileged(r, r.PathValue("id")); err != nil {
+			return err
+		}
+	}
 	u, err := s.dir.UpdateUser(r.Context(), r.PathValue("id"), in)
 	if err != nil {
 		return dirError(err)

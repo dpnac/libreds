@@ -27,6 +27,7 @@ import (
 type Connector interface {
 	directory.Directory
 	directory.DNSProvider
+	directory.PasswordPolicyProvider
 	LoginTaken(ctx context.Context, login string) (bool, error)
 	FindUser(ctx context.Context, name string) (directory.User, error)
 	CheckPassword(ctx context.Context, u directory.User, password string) (bool, error)
@@ -143,11 +144,16 @@ const (
 // TemporaryPassword returns a password meant to be typed once and changed
 // at the next logon: three dash-separated groups of four characters
 // without look-alikes (about 70 bits), with every character class.
-func TemporaryPassword() string {
+func TemporaryPassword() string { return temporaryPassword(0) }
+
+// temporaryPassword is TemporaryPassword with as many groups as needed
+// for at least minLength characters.
+func temporaryPassword(minLength int) string {
+	groups := max(3, (minLength+5)/5)
 	all := upper + lower + digits
 	for {
 		var b strings.Builder
-		for i := range 12 {
+		for i := range 4 * groups {
 			if i > 0 && i%4 == 0 {
 				b.WriteByte('-')
 			}
@@ -162,6 +168,22 @@ func TemporaryPassword() string {
 			return p
 		}
 	}
+}
+
+// requiredLength is the longest minimum length of the password policies
+// (the domain's and the fine-grained ones): a generated password that
+// long passes whichever applies.
+func requiredLength(ctx context.Context, d Connector) int {
+	n := 0
+	if p, err := d.DomainPasswordPolicy(ctx); err == nil {
+		n = p.MinLength
+	}
+	if ps, err := d.FineGrainedPolicies(ctx); err == nil {
+		for _, p := range ps {
+			n = max(n, p.MinLength)
+		}
+	}
+	return n
 }
 
 // --------------------------------------------------------------- addresses
