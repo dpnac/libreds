@@ -65,7 +65,8 @@ Commands:
   setup-token    print the one-time token for the first-administrator setup
   admin          administrator recovery: create, reset-password, reset-mfa
   backup         check (verify) or restore (restore) an encrypted backup
-  auth-check      check a password with LibreDS for Dovecot (checkpassword) or PAM (pam_exec)
+  auth-check     check a password with LibreDS for Dovecot (checkpassword) or PAM (pam_exec)
+  mail-sync      apply the shared mailboxes to Dovecot (IMAP rights) and Postfix (senders map)
   version        print the version
 
 Run "libreds <command> -h" for the flags of a command.
@@ -98,6 +99,8 @@ func main() {
 		err = runBackup(ctx, args)
 	case "auth-check":
 		authCheckMain(ctx, args)
+	case "mail-sync":
+		mailSyncMain(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":

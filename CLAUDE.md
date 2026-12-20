@@ -474,6 +474,17 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   calculés, `secretAttrs` écartés, `directory.Attribute` `kind` `text|guid|sid|time|flags|binary`, binaire en base64 et
   taille dans `decoded`) via `dirsvc.UserAttributes` (comptes cachés refusés) ; `GET /users/{id}/attributes` (`users.read`,
   non audité comme les autres lectures) ; console `web/src/routes/users/UserAttributes.svelte` (`Modal` `wide`).
+- Boîtes partagées (0.11.4, migration `0045`, tables `shared_mailbox_settings` à une ligne (GUID de l'OU) et
+  `shared_mailbox_access`) : `dirsvc/shared.go` ; une boîte = compte désactivé directement dans l'OU « Boîtes partagées »
+  (`ensureSharedOU` au premier usage), mot de passe aléatoire jamais gardé, `DONT_EXPIRE_PASSWORD` ; `User.SharedMailbox`
+  posé par `markShared` ; garde-fous `ErrSharedMailbox` (réinitialisation, réactivation → `409 shared_mailbox`) et
+  `ErrSharedOU` (création ou déplacement dans l'OU → `409 shared_mailbox_ou`) ; `forgetAccess` à la suppression d'un
+  utilisateur ou d'un groupe et à la sortie de l'OU. Accès `none|read|full` + `send_as` par utilisateur ou groupe
+  (développé en membres actifs, imbriqués, « Domain Users » = tous ; droit le plus large gardé). `GET /mail/sync`
+  (`authClient` avec l'usage IMAP) → `libreds mail-sync` (`cmd/libreds/mailsync.go`, clés `doveadm`, `senders_map`,
+  `postmap`, `state_file` dans `auth-check.conf`) : `doveadm acl set|delete` des entrées `user=` sur tous les dossiers,
+  table `smtpd_sender_login_maps` + `postmap`. Test réel : `LIBREDS_TEST_DOVEADM` (commande doveadm d'un Dovecot avec
+  `acl` et espace de noms partagé ; `postmap` utilisé s'il est installé). Console `web/src/routes/shared-mailboxes`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

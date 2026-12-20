@@ -32,6 +32,7 @@ export const isSystem = (o: { builtin: boolean; ou: string }) => o.builtin || /^
 export const sameDN = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 export function userStatus(u: DirUser): [string, string] {
+	if (u.shared_mailbox) return ['Boîte partagée', ''];
 	if (!u.enabled) return ['Désactivé', ''];
 	if (u.locked) return ['Verrouillé', 'bad'];
 	if (u.expires && new Date(u.expires).getTime() <= Date.now()) return ['Compte expiré', 'bad'];
@@ -167,7 +168,8 @@ const fieldLabels: Record<string, string> = {
 	hours: 'Durée',
 	max_hours: 'Durée maximale',
 	note: 'Commentaire',
-	rule_id: 'Règle'
+	rule_id: 'Règle',
+	grants: 'Accès'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',
@@ -203,6 +205,8 @@ const fieldCodes: Record<string, string> = {
 	too_short: 'clé RSA trop courte (2048 bits au moins ; préférez ed25519)',
 	negations_only: 'il faut au moins une adresse autorisée (une exclusion « ! » seule n’autorise rien)',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
+	shared_mailbox: 'une boîte partagée ne peut pas en ouvrir une autre',
+	duplicate: 'en double',
 	exists:
 		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'
 };

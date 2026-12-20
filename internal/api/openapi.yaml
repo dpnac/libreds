@@ -2310,6 +2310,168 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /shared-mailboxes:
+    get:
+      tags: [directory]
+      operationId: listSharedMailboxes
+      summary: Shared mailboxes
+      description: >
+        A shared mailbox is a disabled account in the OU "Boîtes partagées"
+        (created with the first one). Nobody signs in with it: its members
+        open it in their own mail client (Dovecot shared namespace) and may
+        send as its address, as applied on the mail server by
+        `libreds mail-sync`.
+      x-permission: users.read
+      responses:
+        "200":
+          description: Shared mailboxes, by name
+          content:
+            application/json:
+              schema: { type: object, properties: { shared_mailboxes: { type: array, items: { $ref: "#/components/schemas/SharedMailbox" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createSharedMailbox
+      summary: Create a shared mailbox
+      description: >
+        Creates a disabled account (random password, never shown nor kept)
+        with the address and aliases, in the shared mailbox OU. The login
+        is derived from the address when empty. Audited as
+        shared_mailbox.create.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mail]
+              properties:
+                name: { type: string, example: Contact }
+                mail: { type: string, format: email, example: contact@entreprise.fr }
+                aliases: { type: array, items: { type: string, format: email } }
+                login: { type: string, description: sAMAccountName; derived from the address when empty }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedMailbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /shared-mailboxes/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [directory]
+      operationId: getSharedMailbox
+      summary: Get a shared mailbox
+      x-permission: users.read
+      responses:
+        "200":
+          description: Shared mailbox
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedMailbox" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [directory]
+      operationId: updateSharedMailbox
+      summary: Rename a shared mailbox or change its addresses
+      description: Audited as shared_mailbox.update.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                mail: { type: string, format: email }
+                aliases: { type: array, items: { type: string, format: email } }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedMailbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteSharedMailbox
+      summary: Delete a shared mailbox
+      description: >
+        Deletes the account and its access. The messages stay on the mail
+        server; mail-sync removes the members' rights. Audited as
+        shared_mailbox.delete.
+      x-permission: users.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /shared-mailboxes/{id}/access:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    put:
+      tags: [directory]
+      operationId: setSharedMailboxAccess
+      summary: Replace who may use a shared mailbox
+      description: >
+        Users and groups (nested groups and Domain Users expanded to their
+        enabled members). access: read (read and mark as read), full (also
+        file, delete, create folders) or none (send_as only). An entry with
+        access none and no send_as is dropped. Audited as
+        shared_mailbox.access.
+      x-permission: users.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grants]
+              properties:
+                grants:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [principal_id, access]
+                    properties:
+                      principal_id: { type: string, description: GUID of a user or a group }
+                      access: { type: string, enum: [none, read, full] }
+                      send_as: { type: boolean }
+      responses:
+        "200":
+          description: The mailbox with its access
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SharedMailbox" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /users/{id}/attributes:
     parameters:
       - { $ref: "#/components/parameters/ObjectID" }
@@ -2721,6 +2883,28 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /mail/sync:
+    get:
+      tags: [app-passwords]
+      operationId: mailSync
+      summary: Shared mailboxes and addresses for a mail server
+      description: >
+        Read by `libreds mail-sync` on the mail server, with the token of an
+        auth client that checks IMAP logins: the shared mailboxes with
+        their members (groups expanded, highest access kept), and every
+        enabled account with an address and its aliases (sender login map).
+        Not audited (read).
+      security: [{ authClient: [] }]
+      responses:
+        "200":
+          description: What the mail server applies
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MailSync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /auth/check:
     post:
       tags: [app-passwords]
@@ -7190,6 +7374,63 @@ components:
         ttl: { type: integer }
         dynamic: { type: boolean }
         origin: { type: string, enum: [manual, samba, dynamic] }
+    SharedMailbox:
+      type: object
+      required: [id, dn, login, name, mail, aliases, grants, members]
+      properties:
+        id: { type: string }
+        dn: { type: string }
+        login: { type: string }
+        upn: { type: string }
+        name: { type: string }
+        mail: { type: string, format: email }
+        aliases: { type: array, items: { type: string } }
+        created: { type: string, format: date-time }
+        members: { type: integer, description: Accounts with some access, groups expanded }
+        grants:
+          type: array
+          items:
+            type: object
+            required: [principal_id, kind, name, access, send_as]
+            properties:
+              principal_id: { type: string }
+              kind: { type: string, enum: [user, group] }
+              name: { type: string }
+              display_name: { type: string }
+              access: { type: string, enum: [none, read, full] }
+              send_as: { type: boolean }
+              missing: { type: boolean, description: The user or group is no longer in the directory }
+    MailAccount:
+      type: object
+      required: [login, upn, mail]
+      properties:
+        login: { type: string }
+        upn: { type: string }
+        mail: { type: string }
+        aliases: { type: array, items: { type: string } }
+    MailSync:
+      type: object
+      required: [mailboxes, accounts]
+      properties:
+        mailboxes:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/MailAccount" }
+              - type: object
+                required: [members]
+                properties:
+                  members:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: "#/components/schemas/MailAccount" }
+                        - type: object
+                          required: [access, send_as]
+                          properties:
+                            access: { type: string, enum: [none, read, full] }
+                            send_as: { type: boolean }
+        accounts: { type: array, items: { $ref: "#/components/schemas/MailAccount" } }
     DirectoryAttribute:
       type: object
       required: [name, kind, values]
@@ -7237,6 +7478,7 @@ components:
         changed: { type: string, format: date-time }
         builtin: { type: boolean }
         service_account: { type: boolean, description: In a service OU (no single sign-on, no second factor) }
+        shared_mailbox: { type: boolean, description: A shared mailbox (disabled account in the shared mailbox OU) }
     UserWithPassword:
       type: object
       required: [user, password]

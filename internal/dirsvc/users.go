@@ -23,7 +23,8 @@ func (s *Service) Users(ctx context.Context) ([]directory.User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list users: %w", err)
 	}
-	return s.markService(ctx, slices.DeleteFunc(us, func(u directory.User) bool { return s.isHidden(u.Login) })), nil
+	us = slices.DeleteFunc(us, func(u directory.User) bool { return s.isHidden(u.Login) })
+	return s.markShared(ctx, d, s.markService(ctx, us)), nil
 }
 
 // User returns one account.
@@ -43,7 +44,7 @@ func (s *Service) user(ctx context.Context, d Connector, id string) (directory.U
 	if s.isHidden(u.Login) {
 		return directory.User{}, fmt.Errorf("get user: %w", directory.ErrNotFound)
 	}
-	return s.markService(ctx, []directory.User{u})[0], nil
+	return s.markShared(ctx, d, s.markService(ctx, []directory.User{u}))[0], nil
 }
 
 // UserAttributes returns every attribute of a visible user, as stored in
@@ -123,6 +124,9 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 	}
 	if in.OU == "" {
 		in.OU = d.UsersOU()
+	}
+	if err := s.guardSharedOU(ctx, d, in.OU); err != nil {
+		return directory.User{}, "", err
 	}
 	// A service account (created in a service OU) gets a password that
 	// works at once and never expires: nobody signs in to change it.
@@ -280,6 +284,9 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 	if before.Builtin && in.Enabled != nil && !*in.Enabled {
 		return directory.User{}, fmt.Errorf("disable %s: %w", before.Login, directory.ErrProtected)
 	}
+	if before.SharedMailbox && in.Enabled != nil && *in.Enabled {
+		return directory.User{}, fmt.Errorf("enable %s: %w", before.Login, ErrSharedMailbox)
+	}
 	if err := (addressChange{self: before.GUID, oldMail: before.Mail, oldAlias: before.Aliases, mail: in.Mail, aliases: in.Aliases}).check(ctx, d, fe); err != nil {
 		return directory.User{}, err
 	}
@@ -327,6 +334,9 @@ func (s *Service) ResetPassword(ctx context.Context, id, password string, mustCh
 	u, err := s.user(ctx, d, id)
 	if err != nil {
 		return "", err
+	}
+	if u.SharedMailbox {
+		return "", fmt.Errorf("reset %s: %w", u.Login, ErrSharedMailbox)
 	}
 	generated := password == ""
 	minLength := 0
@@ -405,9 +415,19 @@ func (s *Service) MoveUser(ctx context.Context, id, ou string) (directory.User, 
 	if err != nil {
 		return directory.User{}, err
 	}
+	if err := s.guardSharedOU(ctx, d, ou); err != nil {
+		return directory.User{}, err
+	}
 	after, err := d.MoveUser(ctx, id, ou)
 	if err != nil {
 		return directory.User{}, fmt.Errorf("move user: %w", err)
+	}
+	// A shared mailbox moved out is an ordinary disabled account: nobody
+	// keeps access to its mail.
+	if before.SharedMailbox {
+		if err := s.forgetAccess(ctx, before.GUID); err != nil {
+			return directory.User{}, err
+		}
 	}
 	// Moved into an OU of service accounts: signed out of the single
 	// sign-on, which it may no longer use.
@@ -444,6 +464,9 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	}
 	if err := d.DeleteUser(ctx, id); err != nil {
 		return fmt.Errorf("delete user: %w", err)
+	}
+	if err := s.forgetAccess(ctx, u.GUID); err != nil {
+		return err
 	}
 	return s.record(ctx, audit.Entry{Action: "users.delete", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, Before: u})
 }

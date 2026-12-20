@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -72,10 +73,17 @@ type authCheckConfig struct {
 	// Services maps a service name (lower case, without the "libreds-"
 	// prefix of the PAM files) to the LibreDS usage it checks.
 	Services map[string]string
+
+	// mail-sync only (see mailsync.go).
+	Doveadm    []string // doveadm command and its first arguments
+	SendersMap string   // Postfix smtpd_sender_login_maps source file; "" = not written
+	Postmap    string   // postmap command
+	StateFile  string   // shared mailboxes handled by the last run
 }
 
 func loadAuthCheckConfig(path string) (authCheckConfig, error) {
-	cfg := authCheckConfig{Timeout: 5 * time.Second, Username: "mail", Services: defaultServices}
+	cfg := authCheckConfig{Timeout: 5 * time.Second, Username: "mail", Services: defaultServices,
+		Doveadm: []string{"doveadm"}, Postmap: "postmap", StateFile: defaultMailSyncState}
 	if err := checkPrivate(path, false); err != nil {
 		return cfg, err
 	}
@@ -119,6 +127,25 @@ func loadAuthCheckConfig(path string) (authCheckConfig, error) {
 				return cfg, fmt.Errorf("%s:%d: timeout: duration between 1s and 1m expected", path, n)
 			}
 			cfg.Timeout = d
+		case "doveadm":
+			cfg.Doveadm = strings.Fields(value)
+			if len(cfg.Doveadm) == 0 {
+				return cfg, fmt.Errorf("%s:%d: doveadm: command expected", path, n)
+			}
+		case "senders_map", "state_file":
+			if !filepath.IsAbs(value) {
+				return cfg, fmt.Errorf("%s:%d: %s: absolute path expected", path, n, key)
+			}
+			if key == "senders_map" {
+				cfg.SendersMap = value
+			} else {
+				cfg.StateFile = value
+			}
+		case "postmap":
+			if value == "" {
+				return cfg, fmt.Errorf("%s:%d: postmap: command expected", path, n)
+			}
+			cfg.Postmap = value
 		default:
 			return cfg, fmt.Errorf("%s:%d: unknown key %q", path, n, key)
 		}

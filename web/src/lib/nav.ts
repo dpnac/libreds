@@ -29,6 +29,7 @@ export const nav: NavGroup[] = [
 		items: [
 			{ path: '/users', label: 'Utilisateurs', phase: 1, perm: 'users.read' },
 			{ path: '/groups', label: 'Groupes', phase: 1, perm: 'users.read' },
+			{ path: '/shared-mailboxes', label: 'Boîtes partagées', phase: 1, perm: 'users.read' },
 			{ path: '/ous', label: 'Unités d’organisation', phase: 1, perm: 'users.read' }
 		]
 	},

@@ -30,6 +30,10 @@ func dirError(err error) error {
 		return errorf(http.StatusConflict, "not_empty", "the organisational unit is not empty")
 	case errors.Is(err, directory.ErrProtected):
 		return errorf(http.StatusConflict, "protected", "built-in directory object")
+	case errors.Is(err, dirsvc.ErrSharedMailbox):
+		return errorf(http.StatusConflict, "shared_mailbox", "a shared mailbox has no password and stays disabled")
+	case errors.Is(err, dirsvc.ErrSharedOU):
+		return errorf(http.StatusConflict, "shared_mailbox_ou", "only shared mailboxes go in their organisational unit")
 	case errors.Is(err, directory.ErrUnavailable):
 		return errorf(http.StatusServiceUnavailable, "directory_unavailable", "no domain controller reachable")
 	}

@@ -590,7 +590,7 @@
 						<button type="button" class="lnk" onclick={() => (selectedId = null)}>Fermer</button>
 					</div>
 				</div>
-				<div class="row"><span class="chip {cls}">{label}</span>{#if u.builtin}<span class="chip">Compte intégré</span>{/if}{#if u.service_account}<span class="chip" title="OU des comptes de service : pas de connexion SSO, pas de MFA, mot de passe actif dès sa création">Compte de service</span>{/if}</div>
+				<div class="row"><span class="chip {cls}">{label}</span>{#if u.builtin}<span class="chip">Compte intégré</span>{/if}{#if u.service_account}<span class="chip" title="OU des comptes de service : pas de connexion SSO, pas de MFA, mot de passe actif dès sa création">Compte de service</span>{/if}{#if u.shared_mailbox}<a class="small" href="/shared-mailboxes">Gérer les accès de la boîte</a>{/if}</div>
 				<dl class="kv small">
 					<dt>Identifiant</dt><dd class="mono">{u.login}</dd>
 					<dt>E-mail</dt><dd>{u.mail || '—'}</dd>
@@ -620,6 +620,7 @@
 					{/if}
 				</div>
 
+				{#if !u.shared_mailbox}
 				<div class="stack" style="gap: 8px">
 					<div class="row" style="justify-content: space-between">
 						<b class="small">Mots de passe d’application</b>
@@ -669,15 +670,22 @@
 					</div>
 				{/if}
 
+				{/if}
+
 				<div class="row">
 					{#if can('users.write')}<button type="button" class="btn sm" onclick={() => openEdit(u)}>Modifier</button>{/if}
-					{#if can('users.password')}<button type="button" class="btn sm" onclick={() => resetPassword(u)}>Réinitialiser le MDP</button>{/if}
-					{#if can('users.password') && u.locked}<button type="button" class="btn sm" onclick={() => unlock(u)}>Déverrouiller</button>{/if}
-					{#if can('users.write') && !u.builtin}
-						<button type="button" class="btn sm" class:danger={u.enabled} onclick={() => toggleEnabled(u)}>{u.enabled ? 'Désactiver' : 'Réactiver'}</button>
-						<button type="button" class="btn sm" onclick={() => ((moving = u), (moveTo = u.ou), (moveError = ''))}>Déplacer</button>
-						<button type="button" class="btn sm" onclick={() => openOffboard(u)}>Départ…</button>
-						<button type="button" class="btn sm danger" onclick={() => remove(u)}>Supprimer</button>
+					{#if u.shared_mailbox}
+						<!-- A shared mailbox has no usable password and stays disabled. -->
+						{#if can('users.write')}<button type="button" class="btn sm danger" onclick={() => remove(u)}>Supprimer</button>{/if}
+					{:else}
+						{#if can('users.password')}<button type="button" class="btn sm" onclick={() => resetPassword(u)}>Réinitialiser le MDP</button>{/if}
+						{#if can('users.password') && u.locked}<button type="button" class="btn sm" onclick={() => unlock(u)}>Déverrouiller</button>{/if}
+						{#if can('users.write') && !u.builtin}
+							<button type="button" class="btn sm" class:danger={u.enabled} onclick={() => toggleEnabled(u)}>{u.enabled ? 'Désactiver' : 'Réactiver'}</button>
+							<button type="button" class="btn sm" onclick={() => ((moving = u), (moveTo = u.ou), (moveError = ''))}>Déplacer</button>
+							<button type="button" class="btn sm" onclick={() => openOffboard(u)}>Départ…</button>
+							<button type="button" class="btn sm danger" onclick={() => remove(u)}>Supprimer</button>
+						{/if}
 					{/if}
 				</div>
 				{#if actionError}<div class="alert error">{actionError}</div>{/if}

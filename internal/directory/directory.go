@@ -84,6 +84,9 @@ type User struct {
 	// single sign-on, no second factor, a password that stays valid.
 	// Set by LibreDS, not read from the directory.
 	ServiceAccount bool `json:"service_account,omitempty"`
+	// SharedMailbox marks a shared mailbox: a disabled account in the OU
+	// of the shared mailboxes. Set by LibreDS.
+	SharedMailbox bool `json:"shared_mailbox,omitempty"`
 }
 
 // UserInput creates or updates a user. On update, nil fields are left

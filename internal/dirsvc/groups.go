@@ -213,6 +213,9 @@ func (s *Service) DeleteGroup(ctx context.Context, id string) error {
 	if err := d.DeleteGroup(ctx, id); err != nil {
 		return fmt.Errorf("delete group: %w", err)
 	}
+	if err := s.forgetAccess(ctx, g.GUID); err != nil {
+		return err
+	}
 	return s.record(ctx, audit.Entry{Action: "groups.delete", TargetType: targetGroup, TargetID: g.GUID, TargetName: g.Name, Before: g})
 }
 

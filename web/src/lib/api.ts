@@ -308,6 +308,32 @@ export interface DirUser {
 	changed: string;
 	builtin: boolean;
 	service_account?: boolean;
+	shared_mailbox?: boolean;
+}
+
+export type MailboxAccess = 'none' | 'read' | 'full';
+
+export interface MailboxGrant {
+	principal_id: string;
+	kind: 'user' | 'group';
+	name: string;
+	display_name?: string;
+	access: MailboxAccess;
+	send_as: boolean;
+	missing?: boolean;
+}
+
+export interface SharedMailbox {
+	id: string;
+	dn: string;
+	login: string;
+	upn: string;
+	name: string;
+	mail: string;
+	aliases: string[];
+	created: string;
+	grants: MailboxGrant[];
+	members: number;
 }
 
 export interface DirGroup {

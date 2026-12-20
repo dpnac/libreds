@@ -290,6 +290,220 @@ retrouve elle-même (`SMTP:`) : Postfix la garde. Rendez les fichiers lisibles p
 postmap -q factures@entreprise.fr ldap:/etc/postfix/ldap-alias.cf
 ```
 
+## Boîtes partagées
+
+Une boîte partagée est une adresse commune (`contact@`, `compta@`…) que plusieurs personnes lisent
+dans leur propre client de messagerie, connectées avec **leur** compte. Rien à configurer sur les
+postes : la boîte apparaît dans le dossier `shared` de chaque membre (Thunderbird, Outlook en IMAP,
+webmail).
+
+### Côté LibreDS
+
+Console → **Boîtes partagées** → *Nouvelle boîte* : nom affiché, adresse, alias. LibreDS crée un compte
+**désactivé** dans l'OU « Boîtes partagées » (créée au premier usage, sous la racine du domaine), avec un
+mot de passe aléatoire que personne ne connaît : on ne s'y connecte jamais. La console refuse de
+réinitialiser son mot de passe, de le réactiver, d'y déplacer ou d'y créer un utilisateur ordinaire.
+
+*Accès* donne, à des utilisateurs ou à des groupes (imbriqués compris, « Domain Users » = tout le
+monde) :
+
+| Droit | IMAP (Dovecot) |
+|---|---|
+| Lecture | `lookup read write-seen` : lire, marquer comme lu |
+| Accès complet | en plus `write write-deleted insert post expunge create delete` : classer, supprimer, créer des dossiers |
+| Envoyer en tant que | adresse et alias de la boîte autorisés comme expéditeur (Postfix) |
+
+Les comptes désactivés n'ont aucun droit ; une personne présente plusieurs fois (directement et par un
+groupe) garde le droit le plus large. Chaque changement est tracé dans l'audit
+(`shared_mailbox.create`, `.update`, `.delete`, `.access`).
+
+### Sur le serveur de messagerie : `libreds mail-sync`
+
+La commande lit les boîtes et leurs membres (`GET /api/v1/mail/sync`) avec le jeton et la
+configuration d'`auth-check` (le client d'authentification doit avoir l'usage **IMAP**), puis :
+
+- pose les droits IMAP de chaque membre sur **tous les dossiers** de chaque boîte avec `doveadm acl`
+  (les entrées `user=` des boîtes partagées appartiennent à LibreDS : celles des anciens membres sont
+  retirées ; `owner`, `group=`, `anyone` ne sont pas touchées) ;
+- écrit la table des expéditeurs autorisés de Postfix (chaque adresse et alias → les comptes qui peuvent
+  l'utiliser) et lance `postmap` quand elle change ;
+- retire les droits d'une boîte supprimée de LibreDS (liste gardée dans `state_file`).
+
+Clés ajoutées à `/etc/libreds/auth-check.conf` (ignorées par `auth-check`) :
+
+```ini
+# Commande doveadm (et ses premiers arguments) ; défaut : doveadm
+doveadm = /usr/bin/doveadm
+# Table des expéditeurs pour Postfix ; absente = pas de table écrite
+senders_map = /etc/postfix/libreds-senders
+# Commande postmap ; défaut : postmap
+postmap = /usr/sbin/postmap
+# Boîtes traitées au dernier passage ; défaut : /var/lib/libreds-mail-sync/state.json
+state_file = /var/lib/libreds-mail-sync/state.json
+```
+
+Les noms donnés à Dovecot et à Postfix suivent `username` (adresse e-mail par défaut), comme pour
+`auth-check`. Lancement chaque minute par un minuteur systemd :
+
+```ini
+# /etc/systemd/system/libreds-mail-sync.service
+[Unit]
+Description=LibreDS : boîtes partagées vers Dovecot et Postfix
+After=network-online.target dovecot.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/libreds mail-sync -quiet
+```
+
+```ini
+# /etc/systemd/system/libreds-mail-sync.timer
+[Unit]
+Description=LibreDS : synchronisation des boîtes partagées
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now libreds-mail-sync.timer
+sudo libreds mail-sync      # premier passage à la main : affiche ce qui a changé
+journalctl -u libreds-mail-sync
+```
+
+La commande tourne en root (elle lit le jeton et lance `doveadm`). Un changement dans la console est
+appliqué en une minute au plus. Les dossiers créés entre deux passages par un membre reçoivent les
+droits au passage suivant.
+
+### Dovecot 2.4 : extension acl et espace de noms partagé
+
+```
+# /etc/dovecot/conf.d/90-libreds-partage.conf
+mail_plugins {
+  acl = yes
+}
+
+acl_driver = vfile
+acl_sharing_map {
+  dict file {
+    path = /var/lib/dovecot/db/shared-mailboxes.db
+  }
+}
+
+namespace shared {
+  type = shared
+  separator = /
+  prefix = shared/$user/
+  mail_driver = maildir
+  mail_path = %{owner_home}/Maildir
+  mail_index_private_path = ~/Maildir/shared/%{owner_user}
+  subscriptions = no
+  list = children
+}
+```
+
+Le séparateur de l'espace de noms `inbox` doit être le même (`separator = /`). Adaptez `mail_driver` et
+`mail_path` à votre stockage (ceux du `userdb`) ; `mail_index_private_path` garde l'état « lu » propre à
+chaque membre. Le dossier du fichier `shared-mailboxes.db` doit être accessible en écriture à
+l'utilisateur des boîtes (`vmail`) :
+
+```sh
+sudo install -d -o vmail -g vmail -m 750 /var/lib/dovecot/db
+sudo doveconf -n | grep -A3 acl_sharing_map
+sudo systemctl reload dovecot
+```
+
+### Dovecot 2.3
+
+```
+# /etc/dovecot/conf.d/90-libreds-partage.conf
+mail_plugins = $mail_plugins acl
+
+plugin {
+  acl = vfile
+  acl_shared_dict = file:/var/lib/dovecot/db/shared-mailboxes.db
+}
+
+namespace {
+  type = shared
+  separator = /
+  prefix = shared/%%u/
+  location = maildir:%%h/Maildir:INDEXPVT=~/Maildir/shared/%%u
+  subscriptions = no
+  list = children
+}
+```
+
+Dans les deux versions, ajoutez l'extension `imap_acl` au protocole IMAP pour que les clients
+connaissent leurs droits (dossiers en lecture seule grisés) :
+
+```
+# Dovecot 2.4
+protocol imap {
+  mail_plugins {
+    imap_acl = yes
+  }
+}
+
+# Dovecot 2.3
+protocol imap {
+  mail_plugins = $mail_plugins imap_acl
+}
+```
+
+### Postfix : livrer à la boîte
+
+Le compte d'une boîte est désactivé : la recherche de `ldap-alias.cf` (plus haut) l'écarte. Ajoutez une
+table limitée à l'OU des boîtes partagées, qui envoie l'adresse et les alias de la boîte vers son adresse
+principale :
+
+```
+# /etc/postfix/ldap-boites.cf
+server_host = ldaps://dc1.entreprise.lan
+version = 3
+tls_ca_cert_file = /etc/postfix/libreds-ca.crt
+bind = yes
+bind_dn = CN=postfix,OU=Services,DC=entreprise,DC=lan
+bind_pw = …
+search_base = OU=Boîtes partagées,DC=entreprise,DC=lan
+scope = one
+query_filter = (&(objectClass=user)(|(mail=%s)(proxyAddresses=smtp:%s)))
+result_attribute = mail
+```
+
+```
+# /etc/postfix/main.cf
+virtual_alias_maps = ldap:/etc/postfix/ldap-alias.cf, ldap:/etc/postfix/ldap-groupes.cf, ldap:/etc/postfix/ldap-boites.cf
+```
+
+Si votre configuration vérifie les destinataires par une autre table (`virtual_mailbox_maps`,
+`local_recipient_maps`), ajoutez-y aussi `ldap:/etc/postfix/ldap-boites.cf`. Dovecot (LMTP) livre ensuite
+dans la boîte comme pour une personne : le `userdb` doit connaître son adresse (un `userdb static`
+l'accepte d'office).
+
+### Postfix : envoyer en tant que la boîte
+
+```
+# /etc/postfix/main.cf
+smtpd_sender_login_maps = hash:/etc/postfix/libreds-senders
+smtpd_sender_restrictions = reject_authenticated_sender_login_mismatch
+```
+
+Le type de table est celui que `postmap` fabrique : `postconf -h default_database_type` (`hash`, ou
+`lmdb` sur les installations qui l'ont pris par défaut). Une personne connectée
+ne peut alors envoyer qu'avec ses propres adresses et celles des boîtes où elle a « Envoyer en tant
+que » ; mettez la restriction aussi dans `submission` et `smtps` de `master.cf` s'ils ont leurs propres
+`smtpd_sender_restrictions`. Vérifier :
+
+```sh
+postmap -q contact@entreprise.fr hash:/etc/postfix/libreds-senders
+```
+
 ## Autres services (PAM)
 
 `auth-check` n'est pas propre à la messagerie : tout logiciel qui authentifie par PAM (serveur FTP,
