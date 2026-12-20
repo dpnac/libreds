@@ -189,7 +189,8 @@ l'autorisent. Voir [ssh.md](ssh.md#clés-publiques-des-comptes).
 
 Depuis l'agent 0.11.0, une élévation approuvée ajoute à `/etc/sudoers.d/libreds` une ligne pour le compte
 avec `NOTAFTER` : `sudo` la refuse lui-même après l'heure de fin, même si l'agent est arrêté, et l'agent
-retire la ligne ensuite, sans attendre la console. Voir [elevation.md](elevation.md).
+retire la ligne ensuite, sans attendre la console (avec sudo-rs, qui ignore `NOTAFTER`, c'est l'agent seul qui
+la retire). Voir [elevation.md](elevation.md).
 
 ## Mettre à jour l'agent
 

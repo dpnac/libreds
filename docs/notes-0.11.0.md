@@ -31,6 +31,7 @@ Documentation : [docs/elevation.md](elevation.md).
 
 - **Linux** : ligne `sudo` du compte avec `NOTAFTER` dans `/etc/sudoers.d/libreds` (vérifiée par `visudo`) ;
   `sudo` refuse lui-même après l'heure de fin.
+  Avec sudo-rs (sans `NOTAFTER`), l'agent écrit la ligne sans heure de fin et la retire lui-même.
 - **Windows** : le compte entre dans le groupe local **Administrateurs** ; fermer puis rouvrir la session.
 - À l'heure de fin, l'agent retire les droits même si la console ne répond pas.
 - L'agent annonce la fonction `elevation` : un agent plus ancien ne reçoit pas les élévations et sa politique

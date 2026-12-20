@@ -434,9 +434,10 @@ func sudoUser(login string, p agentproto.Policy) (string, bool) {
 }
 
 // Sudoers returns /etc/sudoers.d/libreds for a policy at now ("" when no
-// group nor account may use sudo). Temporary elevations end at their time
-// by sudo's own check (NOTAFTER), whatever the agent does.
-func Sudoers(p agentproto.Policy, now time.Time) string {
+// group nor account may use sudo). With notAfter, temporary elevations end
+// at their time by sudo's own check (NOTAFTER), whatever the agent does;
+// sudo-rs knows no NOTAFTER, and there the agent removes them.
+func Sudoers(p agentproto.Policy, now time.Time, notAfter bool) string {
 	elev := agent.ActiveElevations(p, now)
 	if len(p.Sudo) == 0 && len(elev) == 0 {
 		return ""
@@ -462,13 +463,18 @@ func Sudoers(p agentproto.Policy, now time.Time) string {
 		if e.NoPassword {
 			cmd = "NOPASSWD: ALL"
 		}
-		fmt.Fprintf(&b, "%s ALL=(ALL:ALL) NOTAFTER=%s %s\n", user, e.Until.Format("20060102150405Z"), cmd)
+		if notAfter {
+			fmt.Fprintf(&b, "%s ALL=(ALL:ALL) NOTAFTER=%s %s\n", user, e.Until.Format("20060102150405Z"), cmd)
+		} else {
+			fmt.Fprintf(&b, "# until %s, removed by libreds-agent\n%s ALL=(ALL:ALL) %s\n", e.Until.Format(time.RFC3339), user, cmd)
+		}
 	}
 	return b.String()
 }
 
 func (a *Linux) applySudo(ctx context.Context, p agentproto.Policy) error {
-	conf := Sudoers(p, a.now())
+	now := a.now()
+	conf := Sudoers(p, now, !a.plainSudo)
 	path := a.path(sudoersFile)
 	if conf == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -479,8 +485,30 @@ func (a *Linux) applySudo(ctx context.Context, p agentproto.Policy) error {
 	if old, err := os.ReadFile(path); err == nil && string(old) == conf {
 		return nil
 	}
-	// Check the file before sudo reads it: a broken sudoers file locks
-	// everyone out of sudo. Files with a dot are not read by sudo.
+	err := a.checkSudoers(ctx, conf)
+	if plain := Sudoers(p, now, false); err != nil && !a.plainSudo && plain != conf {
+		// sudo-rs refuses NOTAFTER: the agent ends the elevations itself.
+		if a.checkSudoers(ctx, plain) == nil {
+			a.plainSudo = true
+			if a.Log != nil {
+				a.Log.Info("sudo without NOTAFTER (sudo-rs): the agent removes ended elevations itself")
+			}
+			conf, err = plain, nil
+			if old, rerr := os.ReadFile(path); rerr == nil && string(old) == conf {
+				return nil
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return agent.WriteAtomic(path, []byte(conf), 0o440)
+}
+
+// checkSudoers runs visudo on conf before sudo reads it: a broken sudoers
+// file locks everyone out of sudo. Files with a dot are not read by sudo.
+func (a *Linux) checkSudoers(ctx context.Context, conf string) error {
+	path := a.path(sudoersFile)
 	if err := mkdirPublic(filepath.Dir(path)); err != nil {
 		return err
 	}
@@ -492,7 +520,7 @@ func (a *Linux) applySudo(ctx context.Context, p agentproto.Policy) error {
 	if _, err := a.Run(ctx, "visudo", "-cf", tmp); err != nil {
 		return fmt.Errorf("règles sudo refusées par visudo : %w", err)
 	}
-	return agent.WriteAtomic(path, []byte(conf), 0o440)
+	return nil
 }
 
 // ------------------------------------------------------------ PAM

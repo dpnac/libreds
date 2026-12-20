@@ -450,7 +450,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `device_admin`). E-mails asynchrones (`mail.go`, rien si `mail.ErrNotConfigured`, audit `elevation.notify`).
   `devices.Service.Elevations` (`ElevationSource.ActiveGrants`) → `Policy.Elevations` seulement si l'agent annonce
   `agentproto.FeatureElevation` ; agents : `agent.ElevationSystem` (`ExpireElevations` appelé quand la synchro échoue),
-  `linuxagent.Sudoers(p, now)` (`user[@domaine] ALL=(ALL:ALL) NOTAFTER=…Z`, `sudoUser`), `winagent` (SID dans
+  `linuxagent.Sudoers(p, now, notAfter)` (`user[@domaine] ALL=(ALL:ALL) NOTAFTER=…Z`, `sudoUser` ; sudo-rs refuse
+  `NOTAFTER` : `applySudo` réessaie sans, `Linux.plainSudo`, retrait par l'agent), `winagent` (SID dans
   Administrateurs, `State.Managed["elevations"]` = `"<SID> <fin RFC 3339>"`, retrait hors ligne). API
   `/policies/elevation`, `/elevations/{id}/approve|deny|revoke`, `/account/elevations`. Console
   `web/src/routes/elevation`, `web/src/routes/compte/Elevation.svelte` (`/compte#elevation`). Doc `docs/elevation.md`.

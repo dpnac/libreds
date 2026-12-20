@@ -82,6 +82,11 @@ c.martin ALL=(ALL:ALL) NOTAFTER=20261220143000Z ALL
 vérifiée par `sudo` lui-même : l'élévation cesse à l'heure dite même si l'agent est arrêté. L'agent
 retire ensuite la ligne, à la synchronisation suivante ou, si la console ne répond pas, de lui-même.
 
+Avec **sudo-rs** (le `sudo` par défaut des Ubuntu récentes), qui ne connaît pas `NOTAFTER`, l'agent écrit la
+ligne sans elle, précédée d'un commentaire `# until <heure de fin>`, et la retire lui-même à l'heure de fin
+(dans la minute, même si la console ne répond pas). Si l'agent est arrêté, la ligne reste jusqu'à son
+redémarrage.
+
 **Windows** : le compte entre dans le groupe local Administrateurs. Le demandeur doit **fermer puis
 rouvrir sa session** pour en profiter (les groupes sont lus à l'ouverture). À la fin, l'agent retire le
 compte, même sans joindre la console ni le contrôleur ; il ne retire que ce qu'il a ajouté.

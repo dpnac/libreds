@@ -80,16 +80,16 @@ func TestSSSDConf(t *testing.T) {
 
 func TestSudoers(t *testing.T) {
 	want := header + "%domain\\ admins ALL=(ALL:ALL) ALL\n%equipe\\ web ALL=(ALL:ALL) NOPASSWD: ALL\n"
-	if got := Sudoers(testPolicy, time.Now()); got != want {
+	if got := Sudoers(testPolicy, time.Now(), true); got != want {
 		t.Errorf("sudoers:\n%s\nwant:\n%s", got, want)
 	}
 	p := testPolicy
 	p.ShortNames = false
-	if got := Sudoers(p, time.Now()); !strings.Contains(got, "%domain\\ admins@example.test ALL=(ALL:ALL) ALL\n") {
+	if got := Sudoers(p, time.Now(), true); !strings.Contains(got, "%domain\\ admins@example.test ALL=(ALL:ALL) ALL\n") {
 		t.Errorf("sudoers:\n%s", got)
 	}
 	p.Sudo = nil
-	if Sudoers(p, time.Now()) != "" {
+	if Sudoers(p, time.Now(), true) != "" {
 		t.Error("sudoers without grants")
 	}
 	// Temporary elevations: per account, until their end.
@@ -101,29 +101,84 @@ func TestSudoers(t *testing.T) {
 		{User: "bad user", Until: "2026-12-20T10:30:00Z"},
 		{User: "x", Until: "demain"},
 	}
-	elev := Sudoers(p, now)
+	elev := Sudoers(p, now, true)
 	if !strings.Contains(elev, "c.martin@example.test ALL=(ALL:ALL) NOTAFTER=20261220103000Z ALL\n") ||
 		!strings.Contains(elev, "l.bernard@example.test ALL=(ALL:ALL) NOTAFTER=20261220110000Z NOPASSWD: ALL\n") ||
 		strings.Contains(elev, "a.durand") || strings.Contains(elev, "bad") || strings.Contains(elev, "x@") {
 		t.Errorf("elevations:\n%s", elev)
 	}
-	if Sudoers(p, now.Add(3*time.Hour)) != "" {
+	if Sudoers(p, now.Add(3*time.Hour), true) != "" {
 		t.Error("ended elevations still written")
 	}
 	short := p
 	short.ShortNames = true
-	if !strings.Contains(Sudoers(short, now), "\nc.martin ALL=(ALL:ALL) NOTAFTER=") {
-		t.Errorf("short names:\n%s", Sudoers(short, now))
+	if !strings.Contains(Sudoers(short, now, true), "\nc.martin ALL=(ALL:ALL) NOTAFTER=") {
+		t.Errorf("short names:\n%s", Sudoers(short, now, true))
 	}
-	// The real visudo accepts the file.
+	// Without NOTAFTER (sudo-rs): the end time in a comment line.
+	plain := Sudoers(p, now, false)
+	if strings.Contains(plain, "NOTAFTER") || !strings.Contains(plain, "# until 2026-12-20T10:30:00Z, removed by libreds-agent\nc.martin@example.test ALL=(ALL:ALL) ALL\n") {
+		t.Errorf("plain elevations:\n%s", plain)
+	}
+	// The real visudo accepts the files; sudo-rs refuses NOTAFTER.
 	if _, err := exec.LookPath("visudo"); err == nil {
-		f := filepath.Join(t.TempDir(), "s")
-		if err := os.WriteFile(f, []byte(Sudoers(testPolicy, time.Now())+Sudoers(func() agentproto.Policy { q := testPolicy; q.ShortNames = false; return q }(), time.Now())+elev+Sudoers(short, now)), 0o440); err != nil {
-			t.Fatal(err)
+		check := func(conf string) ([]byte, error) {
+			f := filepath.Join(t.TempDir(), "s")
+			if err := os.WriteFile(f, []byte(conf), 0o440); err != nil {
+				t.Fatal(err)
+			}
+			return exec.Command("visudo", "-cf", f).CombinedOutput()
 		}
-		if out, err := exec.Command("visudo", "-cf", f).CombinedOutput(); err != nil {
+		groups := Sudoers(testPolicy, time.Now(), true) + Sudoers(func() agentproto.Policy { q := testPolicy; q.ShortNames = false; return q }(), time.Now(), true)
+		if out, err := check(groups + plain + Sudoers(short, now, false)); err != nil {
 			t.Errorf("visudo: %v %s", err, out)
 		}
+		if out, err := check(groups + elev + Sudoers(short, now, true)); err != nil {
+			if strings.Contains(string(out), "NOTAFTER is not supported") {
+				t.Logf("sudo-rs: %s", out)
+			} else {
+				t.Errorf("visudo: %v %s", err, out)
+			}
+		}
+	}
+}
+
+// TestApplySudoRS: visudo refuses NOTAFTER, the agent writes elevations
+// without it and removes them at their end.
+func TestApplySudoRS(t *testing.T) {
+	r := &fakeRunner{fail: func(name string, args []string) bool {
+		if name != "visudo" {
+			return false
+		}
+		b, _ := os.ReadFile(args[len(args)-1])
+		return strings.Contains(string(b), "NOTAFTER")
+	}}
+	a := newTestAgent(t, r)
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	a.Now = func() time.Time { return now }
+	p := testPolicy
+	p.Elevations = []agentproto.Elevation{{User: "c.martin", Until: "2026-12-20T10:30:00Z"}}
+	ctx := context.Background()
+	if err := a.applySudo(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(a.path(sudoersFile))
+	if !a.plainSudo || strings.Contains(string(b), "NOTAFTER") || !strings.Contains(string(b), "\nc.martin ALL=(ALL:ALL) ALL\n") {
+		t.Fatalf("plain=%v sudoers:\n%s", a.plainSudo, b)
+	}
+	// Unchanged: visudo is not run again.
+	r.calls = nil
+	if err := a.applySudo(ctx, p); err != nil || len(r.calls) != 0 {
+		t.Errorf("err=%v calls=%v", err, r.calls)
+	}
+	// Ended, console unreachable: the agent removes the line.
+	now = now.Add(2 * time.Hour)
+	st := &agent.State{Policy: p}
+	if _, err := a.ExpireElevations(ctx, st, now); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(a.path(sudoersFile)); strings.Contains(string(b), "c.martin") {
+		t.Errorf("ended elevation kept:\n%s", b)
 	}
 }
 

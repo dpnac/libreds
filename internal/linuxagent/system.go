@@ -68,6 +68,9 @@ type Linux struct {
 	RunInput InputRunner
 	// Hostname returns the short host name (os.Hostname by default).
 	Hostname func() (string, error)
+	// plainSudo is set once visudo refused NOTAFTER (sudo-rs): the
+	// agent then removes ended elevations itself.
+	plainSudo bool
 }
 
 // StateDir is where the agent keeps its state on Linux.
