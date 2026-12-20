@@ -467,6 +467,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   d'onglet alterné 15 min avant la fin (inactivité : min(15 min, délai / 2), fin comptée 1 min plus tôt car le
   serveur ne note l'activité qu'une fois par minute) ; activité partagée entre onglets (`localStorage`
   `libreds:activity`, hors appels `/account` et `/sign-in`), prolongation diffusée par `libreds:session-end`.
+- Mot de passe SSH des serveurs (0.11.2, sans migration) : `agentproto.Facts.SSHPassword` (`allowed` | `refused`, vide si
+  inconnu), lu par `linuxagent.sshPassword` (`sshd -T`, 10 s) et `SSHPasswordFrom` (`passwordauthentication`, ou
+  `kbdinteractiveauthentication`/`challengeresponseauthentication` avec `usepam`) ; affiché dans Ordinateurs, jamais modifié.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

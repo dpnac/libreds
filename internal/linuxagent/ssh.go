@@ -90,6 +90,49 @@ func (a *Linux) sshInstalled() bool {
 	return err == nil
 }
 
+// sshdTestTimeout bounds sshd -T, run at every sync.
+const sshdTestTimeout = 10 * time.Second
+
+// sshPassword reads the effective configuration of sshd (sshd -T) and
+// tells whether it accepts passwords: agentproto.SSHPasswordAllowed or
+// SSHPasswordRefused, empty without sshd or when it cannot be read.
+func (a *Linux) sshPassword() string {
+	if !a.sshInstalled() {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sshdTestTimeout)
+	defer cancel()
+	out, err := a.Run(ctx, "sshd", "-T")
+	if err != nil {
+		return ""
+	}
+	return SSHPasswordFrom(out)
+}
+
+// SSHPasswordFrom reads the output of sshd -T: passwords are accepted by
+// PasswordAuthentication, or by keyboard-interactive when sshd asks PAM.
+func SSHPasswordFrom(out []byte) string {
+	v := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		k, val, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok {
+			v[strings.ToLower(k)] = strings.ToLower(strings.TrimSpace(val))
+		}
+	}
+	pw, ok := v["passwordauthentication"]
+	if !ok {
+		return ""
+	}
+	kbd := v["kbdinteractiveauthentication"]
+	if kbd == "" {
+		kbd = v["challengeresponseauthentication"] // OpenSSH before 8.7
+	}
+	if pw == "yes" || (kbd == "yes" && v["usepam"] == "yes") {
+		return agentproto.SSHPasswordAllowed
+	}
+	return agentproto.SSHPasswordRefused
+}
+
 // SSHHostKey implements agent.SSHHostSystem: the ed25519 host key and the
 // certificate the agent installed for it.
 func (a *Linux) SSHHostKey() (agentproto.SSHHost, bool) {

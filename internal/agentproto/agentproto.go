@@ -36,7 +36,18 @@ type Facts struct {
 	Addresses    []string `json:"addresses"`
 	// Features the agent supports (FeatureLAPS).
 	Features []string `json:"features,omitempty"`
+	// SSHPassword tells whether the OpenSSH server accepts passwords
+	// (password or keyboard-interactive through PAM, outside Match
+	// blocks): SSHPasswordAllowed, SSHPasswordRefused, empty when unknown
+	// (no sshd, an agent older than 0.11.2, Windows).
+	SSHPassword string `json:"ssh_password,omitempty"`
 }
+
+// Values of Facts.SSHPassword.
+const (
+	SSHPasswordAllowed = "allowed"
+	SSHPasswordRefused = "refused"
+)
 
 // FeatureLAPS means the agent changes the local administrator password.
 const FeatureLAPS = "laps"

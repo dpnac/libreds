@@ -96,6 +96,11 @@ Chaque e-mail part une seule fois par ordinateur. L'envoi passe par **Envoi d'e-
 d'abord) et figure dans l'audit (`device.notify`, réussi ou non, avec l'adresse). Le lien vers la console
 utilise `http.public_url` ; sans ce réglage, l'e-mail n'en contient pas.
 
+Aucun e-mail et aucune entrée `device.notify` dans l'audit : l'envoi n'a pas été tenté. Soit le jeton
+n'avait pas d'adresse (la liste des jetons affiche « Prévient … » ; l'adresse ne s'ajoute pas après coup),
+soit l'ordinateur n'a pas encore appliqué sa politique sans erreur (état « À jour » dans Ordinateurs ; un
+ordinateur Windows doit d'abord redémarrer).
+
 ## Règles
 
 Après l'installation, deux règles existent :
@@ -184,6 +189,26 @@ Depuis l'agent 0.10.2, les clés publiques enregistrées sur la fiche des compte
 écrites dans `/etc/ssh/libreds_authorized_keys/<compte>` et ajoutées à `AuthorizedKeysFile` : un compte,
 y compris un compte de service pour un agent ou un automate, se connecte par clé là où les règles d'accès
 l'autorisent. Voir [ssh.md](ssh.md#clés-publiques-des-comptes).
+
+## Mot de passe SSH
+
+Depuis l'agent 0.11.2, la page Ordinateurs indique sous le système si le serveur SSH accepte les mots de
+passe (« Mot de passe SSH : autorisé » ou « refusé »). L'agent le lit à chaque synchronisation dans la
+configuration effective de sshd (`sshd -T`, hors blocs `Match`) : `PasswordAuthentication`, ou
+`KbdInteractiveAuthentication` avec `UsePAM`. LibreDS ne change pas ce réglage.
+
+Les images cloud de Debian (cloud-init) refusent les mots de passe : les comptes de l'annuaire se connectent
+alors par [certificat](ssh.md) ou par [clé](#clés-ssh-des-comptes). Pour accepter les mots de passe, ajouter un
+fichier lu avant les autres (sshd garde la première valeur lue) :
+
+```sh
+echo 'PasswordAuthentication yes' | sudo tee /etc/ssh/sshd_config.d/10-password.conf
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+ou `ssh_pwauth: true` dans la configuration cloud-init des nouveaux serveurs. Tout compte qui a un mot de
+passe peut alors se connecter ainsi, comptes locaux compris (les règles d'accès s'appliquent aux comptes de
+l'annuaire).
 
 ## Élévation temporaire
 

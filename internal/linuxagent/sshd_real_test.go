@@ -113,6 +113,26 @@ func TestRealSSHD(t *testing.T) {
 	if out, err := exec.Command("/usr/sbin/sshd", "-t", "-f", confFile).CombinedOutput(); err != nil {
 		t.Fatalf("sshd -t: %v %s", err, out)
 	}
+	// The effective configuration as the agent reads it (Facts.SSHPassword).
+	for _, c := range []struct{ from, to, want string }{
+		{"", "", agentproto.SSHPasswordRefused},
+		{"PasswordAuthentication no", "PasswordAuthentication yes", agentproto.SSHPasswordAllowed},
+	} {
+		f := confFile
+		if c.from != "" {
+			f = filepath.Join(dir, "sshd_config.pw")
+			if err := os.WriteFile(f, []byte(strings.Replace(conf, c.from, c.to, 1)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		out, err := exec.Command("/usr/sbin/sshd", "-T", "-f", f).CombinedOutput()
+		if err != nil {
+			t.Fatalf("sshd -T: %v %s", err, out)
+		}
+		if got := SSHPasswordFrom(out); got != c.want {
+			t.Errorf("SSHPasswordFrom(%q) = %q, want %q", c.to, got, c.want)
+		}
+	}
 	var log bytes.Buffer
 	sshd := exec.Command("/usr/sbin/sshd", "-D", "-e", "-f", confFile)
 	sshd.Stderr = &log

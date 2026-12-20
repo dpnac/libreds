@@ -6587,7 +6587,14 @@ components:
         arch: { type: string }
         agent_version: { type: string }
         addresses: { type: array, items: { type: string } }
-        features: { type: array, items: { type: string, enum: [laps] }, description: What the agent supports }
+        features: { type: array, items: { type: string, enum: [laps, ssh_keys, elevation] }, description: What the agent supports }
+        ssh_password:
+          type: string
+          enum: [allowed, refused]
+          description: >-
+            Whether the server's OpenSSH accepts passwords (PasswordAuthentication, or keyboard-interactive
+            through PAM), read from sshd -T outside Match blocks. Absent when unknown: no sshd, Windows,
+            Linux agent before 0.11.2.
     DeviceToken:
       type: object
       properties:

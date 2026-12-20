@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,5 +267,47 @@ func TestKeysFiles(t *testing.T) {
 		if got, err := a.keysFiles(main); err != nil || got != want {
 			t.Errorf("keysFiles(%q) = %q, %v; want %q", main, got, err, want)
 		}
+	}
+}
+
+func TestSSHPassword(t *testing.T) {
+	for _, c := range []struct{ out, want string }{
+		{"port 22\nusepam yes\npasswordauthentication yes\nkbdinteractiveauthentication no\n", agentproto.SSHPasswordAllowed},
+		{"usepam yes\npasswordauthentication no\nkbdinteractiveauthentication no\n", agentproto.SSHPasswordRefused},
+		// Keyboard-interactive asks PAM for the password.
+		{"usepam yes\npasswordauthentication no\nkbdinteractiveauthentication yes\n", agentproto.SSHPasswordAllowed},
+		{"usepam no\npasswordauthentication no\nkbdinteractiveauthentication yes\n", agentproto.SSHPasswordRefused},
+		// OpenSSH before 8.7.
+		{"usepam yes\npasswordauthentication no\nchallengeresponseauthentication yes\n", agentproto.SSHPasswordAllowed},
+		{"", ""},
+	} {
+		if got := SSHPasswordFrom([]byte(c.out)); got != c.want {
+			t.Errorf("SSHPasswordFrom(%q) = %q, want %q", c.out, got, c.want)
+		}
+	}
+
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	if f := a.Facts(&agent.State{}); f.SSHPassword != "" || r.ran("sshd -T") {
+		t.Errorf("without sshd: %q, calls %v", f.SSHPassword, r.calls)
+	}
+	if err := os.MkdirAll(filepath.Dir(a.path(sshdConfig)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(sshdConfig), []byte("Include /etc/ssh/sshd_config.d/*.conf\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if name == "sshd" && len(args) == 1 && args[0] == "-T" {
+			return []byte("passwordauthentication no\nkbdinteractiveauthentication no\nusepam yes\n"), nil
+		}
+		return nil, nil
+	}
+	if f := a.Facts(&agent.State{}); f.SSHPassword != agentproto.SSHPasswordRefused {
+		t.Errorf("Facts().SSHPassword = %q", f.SSHPassword)
+	}
+	a.Run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no host keys") }
+	if f := a.Facts(&agent.State{}); f.SSHPassword != "" {
+		t.Errorf("sshd -T failed: %q", f.SSHPassword)
 	}
 }

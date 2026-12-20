@@ -460,6 +460,8 @@ export interface DeviceFacts {
 	agent_version: string;
 	addresses: string[] | null;
 	features?: string[];
+	// The server's OpenSSH accepts passwords (absent: unknown).
+	ssh_password?: 'allowed' | 'refused';
 }
 
 /** Local administrator password of a computer (never the password). */

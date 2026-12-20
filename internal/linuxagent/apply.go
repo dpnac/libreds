@@ -578,6 +578,7 @@ func (a *Linux) Facts(st *agent.State) agentproto.Facts {
 	if data, err := os.ReadFile(a.path("/proc/sys/kernel/osrelease")); err == nil {
 		f.Kernel = strings.TrimSpace(string(data))
 	}
+	f.SSHPassword = a.sshPassword()
 	if addrs, err := net.InterfaceAddrs(); err == nil {
 		for _, ad := range addrs {
 			if ipn, ok := ad.(*net.IPNet); ok && ipn.IP.IsGlobalUnicast() {

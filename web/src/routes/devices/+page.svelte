@@ -278,6 +278,11 @@ Restart-Computer -Confirm
 							<td class="small">
 								<span class="chip">{isWindows(d) ? 'Windows' : 'Linux'}</span>
 								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}</div>
+								{#if d.facts.ssh_password}
+									<div class="muted" title="Réglage effectif de sshd (PasswordAuthentication), lu par l’agent">
+										Mot de passe SSH : {d.facts.ssh_password === 'allowed' ? 'autorisé' : 'refusé'}
+									</div>
+								{/if}
 							</td>
 							<td class="mono small">{d.facts.addresses?.length ? d.facts.addresses.join(', ') : d.last_seen_ip || '—'}</td>
 							<td class="small">{relative(d.last_seen_at)}</td>
