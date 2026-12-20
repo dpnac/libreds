@@ -6,6 +6,7 @@
 	import { afterSignIn, arrived, auth, refresh, requiredPath, watchSession } from '#lib/session.svelte.ts';
 	import { errorMessage } from '#lib/i18n.ts';
 	import Shell from '#lib/components/Shell.svelte';
+	import SessionWarning from '#lib/components/SessionWarning.svelte';
 	import { loadBranding } from '#lib/branding.svelte.ts';
 	import type { Snippet } from 'svelte';
 
@@ -67,4 +68,5 @@
 	{@render children()}
 {:else}
 	<Shell>{@render children()}</Shell>
+	<SessionWarning />
 {/if}

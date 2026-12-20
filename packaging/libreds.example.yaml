@@ -67,6 +67,8 @@ log:
   format: text  # text (journald) or json
 
 auth:
+  # Console sessions: defaults, used while Settings > Sessions de la console
+  # is left on « Fichier de configuration ».
   session_ttl: 8h
   idle_timeout: 30m
   require_totp: true

@@ -20,10 +20,30 @@ export function setUnauthorizedHandler(fn: (() => void) | null): void {
 	onUnauthorized = fn;
 }
 
-// Time of the last answer of the API (it keeps the session alive).
+// Time of the last answer of the API (it keeps the session alive). The
+// administrator's calls are shared with the other tabs of the console
+// (activityKey), whose session is the same; those of directory users
+// (/account, /sign-in) are not.
+const activityKey = 'libreds:activity';
 let lastAnswer = Date.now();
 export function lastApiAnswer(): number {
-	return lastAnswer;
+	let shared = 0;
+	try {
+		shared = Number(localStorage.getItem(activityKey)) || 0;
+	} catch {
+		// Storage unavailable: this tab only.
+	}
+	return Math.max(lastAnswer, shared);
+}
+
+function noteAnswer(path: string): void {
+	lastAnswer = Date.now();
+	if (path.startsWith('/account') || path.startsWith('/sign-in')) return;
+	try {
+		localStorage.setItem(activityKey, String(lastAnswer));
+	} catch {
+		// Storage unavailable: this tab only.
+	}
 }
 
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
@@ -38,7 +58,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 	} catch {
 		throw new ApiError(0, 'network', 'network error');
 	}
-	if (res.status !== 401) lastAnswer = Date.now();
+	if (res.status !== 401) noteAnswer(path);
 	if (res.status === 204) return undefined as T;
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) {
@@ -72,6 +92,7 @@ export interface Session {
 	stage: Stage;
 	expires_at: string;
 	idle_timeout_seconds: number;
+	session_ttl_seconds: number;
 	account: Account;
 	permissions: string[];
 	recovery_codes_remaining?: number;
@@ -1148,6 +1169,9 @@ export interface InstanceSettings {
 	public_url: string;
 	session_ttl_minutes: number;
 	idle_timeout_minutes: number;
+	// The value is the configuration file's (no setting saved).
+	session_ttl_default: boolean;
+	idle_timeout_default: boolean;
 	require_totp: boolean;
 	version: string;
 }

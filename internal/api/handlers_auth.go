@@ -219,6 +219,7 @@ type sessionResponse struct {
 	Stage                  auth.Stage        `json:"stage"`
 	ExpiresAt              time.Time         `json:"expires_at"`
 	IdleTimeoutSeconds     int               `json:"idle_timeout_seconds"`
+	SessionTTLSeconds      int               `json:"session_ttl_seconds"`
 	Account                auth.Account      `json:"account"`
 	Permissions            []rbac.Permission `json:"permissions"`
 	RecoveryCodesRemaining *int              `json:"recovery_codes_remaining,omitempty"`
@@ -227,10 +228,11 @@ type sessionResponse struct {
 
 func (s *Server) session(w http.ResponseWriter, r *http.Request) error {
 	p := principalFrom(r.Context())
+	lim := s.auth.Limits(r.Context())
 	resp := sessionResponse{
 		Stage: p.session.Stage, ExpiresAt: p.session.ExpiresAt,
-		IdleTimeoutSeconds: int(s.auth.Config().IdleTimeout.Seconds()),
-		Account:            p.account, Permissions: []rbac.Permission{},
+		IdleTimeoutSeconds: int(lim.IdleTimeout.Seconds()), SessionTTLSeconds: int(lim.SessionTTL.Seconds()),
+		Account: p.account, Permissions: []rbac.Permission{},
 	}
 	switch o, err := org.Get(r.Context(), s.pool); {
 	case err == nil:
@@ -260,6 +262,37 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) error {
 	clearSessionCookie(w, s.cfg.SecureCookies())
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+type extendRequest struct {
+	// Proof: the TOTP code, a recovery code, or the password of an account
+	// without TOTP. Empty: the idle time only.
+	Proof string `json:"proof"`
+}
+
+// extendSession keeps the console session going: the idle time only, or a
+// full lifetime with a proof. A wrong proof answers 422 (the session goes
+// on); the 5th in a row ends it (401 too_many_codes).
+func (s *Server) extendSession(w http.ResponseWriter, r *http.Request) error {
+	var req extendRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	p := principalFrom(r.Context())
+	sess, err := s.auth.ExtendSession(r.Context(), p.session, strings.TrimSpace(req.Proof))
+	switch {
+	case errors.Is(err, auth.ErrInvalidCode):
+		return errorf(http.StatusUnprocessableEntity, "invalid_code", "invalid verification code")
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		return errorf(http.StatusUnprocessableEntity, "invalid_password", "invalid password")
+	case errors.Is(err, auth.ErrTooManyCodes):
+		clearSessionCookie(w, s.cfg.SecureCookies())
+		return errorf(http.StatusUnauthorized, "too_many_codes", "too many wrong codes: signed out")
+	case err != nil:
+		return err //nolint:wrapcheck // already wrapped.
+	}
+	p.session = sess
+	return s.session(w, r)
 }
 
 type codeRequest struct {

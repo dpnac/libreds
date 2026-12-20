@@ -362,6 +362,37 @@ paths:
         "204": { description: Signed out }
         "401": { $ref: "#/components/responses/Error" }
 
+  /auth/session/extend:
+    post:
+      tags: [auth]
+      operationId: extendSession
+      summary: Keep the console session going
+      description: |
+        Without proof, resets the idle time. With proof (the TOTP code or a
+        recovery code; the password of an account without TOTP), the session
+        gets a full lifetime (session_ttl_seconds) again from now. A wrong
+        proof answers 422 invalid_code or invalid_password and counts like a
+        wrong code at sign-in: the 5th in a row ends the session (401
+        too_many_codes). Audit: auth.session_extend (with a proof only).
+      x-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                proof: { type: string, description: "TOTP code, recovery code or password; empty: the idle time only" }
+      responses:
+        "200":
+          description: Session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
   /auth/mfa:
     post:
       tags: [auth]
@@ -513,8 +544,8 @@ paths:
       summary: General settings of the instance
       description: >
         The organisation (the domain, realm, NetBIOS name and mail domain are
-        fixed at the installation) and what the configuration file sets
-        (public address, console sessions).
+        fixed at the installation), the console sessions and what the
+        configuration file sets (public address, TOTP requirement).
       x-permission: system.read
       responses:
         "200":
@@ -527,11 +558,14 @@ paths:
     put:
       tags: [system]
       operationId: updateSettings
-      summary: Change the name of the organisation and the login format
+      summary: Change the organisation, the login format and the console sessions
       description: >
         The login format applies to the accounts created afterwards; existing
-        logins do not change. Field error codes: invalid. Audit:
-        settings.update (before and after), only when something changes.
+        logins do not change. Console sessions: a new lifetime applies to the
+        sessions opened or extended afterwards, a new idle timeout to every
+        session within 30 seconds. Field error codes: invalid, range,
+        idle_over_ttl. Audit: settings.update and settings.sessions (before
+        and after), only when something changes.
       x-permission: settings.write
       requestBody:
         required: true
@@ -543,6 +577,8 @@ paths:
               properties:
                 name: { type: string, maxLength: 128 }
                 login_format: { type: string, description: One of login_formats }
+                session_ttl_minutes: { type: integer, nullable: true, minimum: 60, maximum: 1440, description: "Left out: unchanged; null: the configuration file's auth.session_ttl" }
+                idle_timeout_minutes: { type: integer, nullable: true, minimum: 5, maximum: 480, description: "At most session_ttl_minutes. Left out: unchanged; null: the configuration file's auth.idle_timeout" }
       responses:
         "200":
           description: Settings
@@ -6185,6 +6221,8 @@ components:
         public_url: { type: string, description: http.public_url of the configuration (empty if not set) }
         session_ttl_minutes: { type: integer }
         idle_timeout_minutes: { type: integer }
+        session_ttl_default: { type: boolean, description: session_ttl_minutes is the configuration file's }
+        idle_timeout_default: { type: boolean, description: idle_timeout_minutes is the configuration file's }
         require_totp: { type: boolean }
         version: { type: string }
     BackupSettings:
@@ -7493,6 +7531,7 @@ components:
         stage: { $ref: "#/components/schemas/Stage" }
         expires_at: { type: string, format: date-time }
         idle_timeout_seconds: { type: integer }
+        session_ttl_seconds: { type: integer, description: Lifetime a session gets at sign-in or when extended with a proof }
         account: { $ref: "#/components/schemas/Account" }
         permissions: { type: array, items: { type: string } }
         recovery_codes_remaining: { type: integer }

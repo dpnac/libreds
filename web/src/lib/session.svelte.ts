@@ -29,7 +29,7 @@ function markExpired(user: string): void {
 }
 
 // sessionEnded drops a full session the API no longer knows.
-function sessionEnded(): void {
+export function sessionEnded(): void {
 	if (auth.session?.stage !== 'full' || leaving) return;
 	markExpired(auth.session.account.username);
 	auth.session = null;

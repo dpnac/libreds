@@ -68,6 +68,8 @@ type Service struct {
 	box  *secretbox.Box
 	cfg  config.Auth
 	now  func() time.Time
+	// limits caches the console session settings (see Limits).
+	limits limitsCache
 }
 
 // NewService returns an auth service.
@@ -259,7 +261,7 @@ func (s *Service) createSession(ctx context.Context, q db.Querier, accountID str
 	}
 	ttl := pendingTTL
 	if stage == StageFull {
-		ttl = s.cfg.SessionTTL
+		ttl = s.Limits(ctx).SessionTTL
 	}
 	a := audit.ActorFrom(ctx)
 	sess := Session{AccountID: accountID, Stage: stage, IP: a.IP}
@@ -303,7 +305,7 @@ WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT a.disabled`, hashToken(
 	}
 	sess.Stage = Stage(stage)
 	now := s.now()
-	if sess.Stage == StageFull && now.Sub(lastSeen) > s.cfg.IdleTimeout {
+	if sess.Stage == StageFull && now.Sub(lastSeen) > s.Limits(ctx).IdleTimeout {
 		_, _ = s.pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1`, sess.ID)
 		return Session{}, Account{}, ErrSessionInvalid
 	}
@@ -350,7 +352,7 @@ func (s *Service) promote(ctx context.Context, tx pgx.Tx, sess Session, stage St
 	}
 	ttl := pendingTTL
 	if stage == StageFull {
-		ttl = s.cfg.SessionTTL
+		ttl = s.Limits(ctx).SessionTTL
 	}
 	err = tx.QueryRow(ctx, `
 UPDATE sessions SET token_hash = $2, stage = $3, last_seen_at = now(),
@@ -709,7 +711,7 @@ func (s *Service) PurgeExpiredSessions(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 DELETE FROM sessions
 WHERE expires_at < now()
-   OR (stage = 'full' AND last_seen_at < now() - make_interval(secs => $1))`, s.cfg.IdleTimeout.Seconds())
+   OR (stage = 'full' AND last_seen_at < now() - make_interval(secs => $1))`, s.Limits(ctx).IdleTimeout.Seconds())
 	if err != nil {
 		return 0, fmt.Errorf("purge sessions: %w", err)
 	}

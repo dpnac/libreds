@@ -10,6 +10,7 @@ const errors: Record<string, string> = {
 	stage_required: 'Terminez d’abord la connexion.',
 	invalid_credentials: 'Identifiant ou mot de passe incorrect.',
 	invalid_code: 'Code incorrect ou expiré.',
+	invalid_password: 'Mot de passe incorrect.',
 	reauth_required: 'Cette application demande de saisir à nouveau votre mot de passe.',
 	service_account: 'Ce compte de service ne peut pas se connecter au SSO.',
 	too_many_codes: 'Trop de codes incorrects : reconnectez-vous avec votre mot de passe.',

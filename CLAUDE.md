@@ -455,6 +455,18 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Administrateurs, `State.Managed["elevations"]` = `"<SID> <fin RFC 3339>"`, retrait hors ligne). API
   `/policies/elevation`, `/elevations/{id}/approve|deny|revoke`, `/account/elevations`. Console
   `web/src/routes/elevation`, `web/src/routes/compte/Elevation.svelte` (`/compte#elevation`). Doc `docs/elevation.md`.
+- Durée des sessions de la console (0.11.1, migration `0044`, table `console_session_settings` à une ligne) :
+  `auth.Service.Limits` (cache 30 s, `NULL` = valeur du fichier `auth.session_ttl` / `auth.idle_timeout`),
+  `SetLimits` (1–24 h, 5 min–8 h, inactivité ≤ durée ; `LimitErrors` `range` | `idle_over_ttl` ; audit
+  `settings.sessions`), via `PUT /settings` (`optionalInt` : `null` = fichier, absent = inchangé).
+  `auth.ExtendSession` / `POST /auth/session/extend` (étape `full`) : sans preuve, activité ; avec TOTP, code de
+  secours ou mot de passe (compte sans TOTP), `expires_at = GREATEST(expires_at, now() + durée)`, audit
+  `auth.session_extend` ; codes faux comptés par `countMFAFailure` (`422 invalid_code` | `invalid_password`, pas
+  401 que la console prend pour une session finie ; 5ᵉ → session supprimée, `401 too_many_codes`).
+  Console : `#lib/components/SessionWarning.svelte` (monté dans `+layout.svelte` sous le shell) : fenêtre et titre
+  d'onglet alterné 15 min avant la fin (inactivité : min(15 min, délai / 2), fin comptée 1 min plus tôt car le
+  serveur ne note l'activité qu'une fois par minute) ; activité partagée entre onglets (`localStorage`
+  `libreds:activity`, hors appels `/account` et `/sign-in`), prolongation diffusée par `libreds:session-end`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

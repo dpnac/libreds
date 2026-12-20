@@ -272,6 +272,7 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/auth/login", access: public, limited: true, handler: s.login},
 		{method: "GET", path: "/auth/session", access: partial, stages: allStages, handler: s.session},
 		{method: "POST", path: "/auth/logout", access: partial, stages: allStages, handler: s.logout},
+		{method: "POST", path: "/auth/session/extend", access: partial, stages: []auth.Stage{auth.StageFull}, limited: true, handler: s.extendSession},
 		{method: "POST", path: "/auth/mfa", access: partial, stages: []auth.Stage{auth.StageMFA}, limited: true, handler: s.mfa},
 
 		{method: "POST", path: "/me/totp", access: partial, stages: enroll, handler: s.beginTOTP},
