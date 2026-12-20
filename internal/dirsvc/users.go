@@ -46,6 +46,23 @@ func (s *Service) user(ctx context.Context, d Connector, id string) (directory.U
 	return s.markService(ctx, []directory.User{u})[0], nil
 }
 
+// UserAttributes returns every attribute of a visible user, as stored in
+// the directory (secrets left out).
+func (s *Service) UserAttributes(ctx context.Context, id string) ([]directory.Attribute, error) {
+	d, err := s.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.user(ctx, d, id); err != nil {
+		return nil, err
+	}
+	attrs, err := d.UserAttributes(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("user attributes: %w", err)
+	}
+	return attrs, nil
+}
+
 // NewUser creates an account. Only the names are required: the login, the
 // addresses, the OU and the password follow the organisation's
 // conventions and the template, if any.

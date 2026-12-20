@@ -269,6 +269,15 @@ export interface Controller {
 	jobs: ControllerJob[];
 }
 
+/** One stored attribute of a directory object (GET /users/{id}/attributes). */
+export interface DirAttribute {
+	name: string;
+	kind: 'text' | 'guid' | 'sid' | 'time' | 'flags' | 'binary';
+	values: string[];
+	/** Readable form per value; time: RFC 3339 or "" for never; binary: size in bytes. */
+	decoded?: string[];
+}
+
 export interface DirUser {
 	id: string;
 	dn: string;

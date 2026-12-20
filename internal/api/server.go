@@ -308,6 +308,7 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/users/proposal", access: full, perm: rbac.UsersWrite, handler: s.proposeUser},
 		{method: "POST", path: "/users/import", access: full, perm: rbac.UsersWrite, handler: s.importUsers},
 		{method: "GET", path: "/users/{id}", access: full, perm: rbac.UsersRead, handler: s.getUser},
+		{method: "GET", path: "/users/{id}/attributes", access: full, perm: rbac.UsersRead, handler: s.getUserAttributes},
 		{method: "PATCH", path: "/users/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateUser},
 		{method: "DELETE", path: "/users/{id}", access: full, perm: rbac.UsersWrite, handler: s.deleteUser},
 		{method: "POST", path: "/users/{id}/password", access: full, perm: rbac.UsersPassword, handler: s.resetUserPassword},

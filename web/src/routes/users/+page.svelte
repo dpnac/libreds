@@ -7,6 +7,7 @@
 	import { byDN, aliasesDiffer, dirErrorText, parseAliases, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import UserSmartCards from './UserSmartCards.svelte';
+	import UserAttributes from './UserAttributes.svelte';
 	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
 	let users = $state<DirUser[]>([]);
@@ -21,6 +22,7 @@
 	let query = $state('');
 	let showBuiltin = $state(false);
 	let selectedId = $state<string | null>(null);
+	let detailsOf = $state<DirUser | null>(null);
 
 	const org = $derived(auth.session?.organization);
 	const base = $derived(org ? org.ad_domain.split('.').map((p) => 'DC=' + p).join(',') : '');
@@ -583,7 +585,10 @@
 							<div class="muted small">{[u.title, u.department].filter(Boolean).join(' · ') || u.upn}</div>
 						</div>
 					</div>
-					<button type="button" class="lnk" onclick={() => (selectedId = null)}>Fermer</button>
+					<div class="row" style="flex-wrap: nowrap; gap: 12px">
+						<button type="button" class="btn sm" onclick={() => (detailsOf = u)} title="Tous les attributs de l’annuaire">Détails</button>
+						<button type="button" class="lnk" onclick={() => (selectedId = null)}>Fermer</button>
+					</div>
 				</div>
 				<div class="row"><span class="chip {cls}">{label}</span>{#if u.builtin}<span class="chip">Compte intégré</span>{/if}{#if u.service_account}<span class="chip" title="OU des comptes de service : pas de connexion SSO, pas de MFA, mot de passe actif dès sa création">Compte de service</span>{/if}</div>
 				<dl class="kv small">
@@ -679,6 +684,10 @@
 			</section>
 		{/if}
 	</div>
+{/if}
+
+{#if detailsOf}
+	<UserAttributes user={detailsOf} onclose={() => (detailsOf = null)} />
 {/if}
 
 {#if creating}

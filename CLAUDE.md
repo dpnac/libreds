@@ -470,6 +470,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
 - Mot de passe SSH des serveurs (0.11.2, sans migration) : `agentproto.Facts.SSHPassword` (`allowed` | `refused`, vide si
   inconnu), lu par `linuxagent.sshPassword` (`sshd -T`, 10 s) et `SSHPasswordFrom` (`passwordauthentication`, ou
   `kbdinteractiveauthentication`/`challengeresponseauthentication` avec `usepam`) ; affiché dans Ordinateurs, jamais modifié.
+- Détails d'un utilisateur (0.11.3, sans migration) : `samba.UserAttributes` (`samba/userattrs.go` : LDAP `*` + attributs
+  calculés, `secretAttrs` écartés, `directory.Attribute` `kind` `text|guid|sid|time|flags|binary`, binaire en base64 et
+  taille dans `decoded`) via `dirsvc.UserAttributes` (comptes cachés refusés) ; `GET /users/{id}/attributes` (`users.read`,
+  non audité comme les autres lectures) ; console `web/src/routes/users/UserAttributes.svelte` (`Modal` `wide`).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

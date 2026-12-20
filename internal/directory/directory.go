@@ -26,6 +26,17 @@ var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 )
 
+// Attribute is one attribute of a directory object, as stored. Kind says
+// how Decoded reads the values: "text" (none), "guid", "sid", "time"
+// (RFC 3339, "" for never), "flags" (names joined by ", ") or "binary"
+// (Values are base64, Decoded gives the size in bytes).
+type Attribute struct {
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Values  []string `json:"values"`
+	Decoded []string `json:"decoded,omitempty"`
+}
+
 // User is a directory user account.
 type User struct {
 	GUID  string `json:"id"`

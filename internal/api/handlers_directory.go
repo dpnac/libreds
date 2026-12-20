@@ -106,6 +106,15 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *Server) getUserAttributes(w http.ResponseWriter, r *http.Request) error {
+	attrs, err := s.dir.UserAttributes(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return dirError(err)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"attributes": attrs})
+	return nil
+}
+
 func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) error {
 	var in dirsvc.UserUpdate
 	if err := decodeJSON(r, &in); err != nil {

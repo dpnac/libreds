@@ -2310,6 +2310,35 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /users/{id}/attributes:
+    parameters:
+      - { $ref: "#/components/parameters/ObjectID" }
+    get:
+      tags: [directory]
+      operationId: getUserAttributes
+      summary: Every directory attribute of a user
+      description: >
+        All the attributes the directory stores for the account (LDAP "*"
+        plus the computed userAccountControl and password expiry), sorted
+        by name. Identifiers, dates and flags come with a readable form;
+        binary values are base64. Password hashes and other secrets are
+        never returned. Reading is not audited, like GET /users/{id}.
+      x-permission: users.read
+      responses:
+        "200":
+          description: Attributes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [attributes]
+                properties:
+                  attributes: { type: array, items: { $ref: "#/components/schemas/DirectoryAttribute" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /users/{id}/password:
     parameters:
       - { $ref: "#/components/parameters/ObjectID" }
@@ -7161,6 +7190,20 @@ components:
         ttl: { type: integer }
         dynamic: { type: boolean }
         origin: { type: string, enum: [manual, samba, dynamic] }
+    DirectoryAttribute:
+      type: object
+      required: [name, kind, values]
+      properties:
+        name: { type: string, example: sAMAccountName }
+        kind:
+          type: string
+          enum: [text, guid, sid, time, flags, binary]
+          description: >
+            How decoded reads the values: guid and sid are the usual string
+            forms, time is RFC 3339 ("" = never), flags the names of the set
+            bits, binary the size in bytes (values are then base64).
+        values: { type: array, items: { type: string } }
+        decoded: { type: array, items: { type: string }, description: One entry per value, absent for text }
     User:
       type: object
       properties:

@@ -38,6 +38,7 @@ type Connector interface {
 	AddressOwners(ctx context.Context, addr string) ([]string, error)
 	UsersOU() string
 	GroupsOU() string
+	UserAttributes(ctx context.Context, id string) ([]directory.Attribute, error)
 }
 
 // ConnectFunc opens the directory; it fails while no domain is installed.
