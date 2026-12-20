@@ -515,6 +515,45 @@ export interface AccessRule {
 	updated_at: string;
 }
 
+export interface ElevationRule extends AccessRule {
+	max_hours: number;
+}
+
+export type ElevationStatus = 'pending' | 'active' | 'denied' | 'expired' | 'revoked' | 'cancelled';
+
+export interface Elevation {
+	id: string;
+	rule_id: string;
+	rule_name: string;
+	all_hosts: boolean;
+	hosts: string[];
+	no_password: boolean;
+	user_id: string;
+	user_login: string;
+	user_name: string;
+	reason: string;
+	hours: number;
+	status: ElevationStatus;
+	created_at: string;
+	answer_by?: string;
+	decided_by: string;
+	decided_at?: string;
+	note: string;
+	expires_at?: string;
+	ended_at?: string;
+	ended_by: string;
+}
+
+// An elevation rule as Mon espace sees it.
+export interface EligibleRule {
+	id: string;
+	name: string;
+	description: string;
+	all_hosts: boolean;
+	hosts: number;
+	max_hours: number;
+}
+
 // ------------------------------------------------------------ single sign-on
 
 export type ClientKind = 'web' | 'spa' | 'service';

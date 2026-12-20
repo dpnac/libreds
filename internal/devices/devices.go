@@ -117,6 +117,9 @@ type Service struct {
 	// SSHKeys gives the public keys of directory accounts
 	// (agentproto.Policy.SSHKeys); nil: none.
 	SSHKeys SSHKeySource
+	// Elevations gives the temporary elevations in force
+	// (agentproto.Policy.Elevations); nil: none.
+	Elevations ElevationSource
 	// Mail sends the e-mails asked for at enrollment (NewToken.NotifyEmail);
 	// nil: none.
 	Mail Mailer
@@ -136,6 +139,20 @@ type SmartCardPolicy interface {
 // (sshkeys.Store).
 type SSHKeySource interface {
 	AuthorizedKeys(ctx context.Context) ([]agentproto.SSHUserKeys, error)
+}
+
+// ElevationGrant is an approved elevation (elevation.Store).
+type ElevationGrant struct {
+	User       string // login, lower case
+	NoPassword bool
+	AllHosts   bool
+	Hosts      []string // device ids
+	Until      time.Time
+}
+
+// ElevationSource gives the elevations in force (elevation.Store).
+type ElevationSource interface {
+	ActiveGrants(ctx context.Context) ([]ElevationGrant, error)
 }
 
 // SSHAuthority is what the devices need of the SSH certificate authority.
@@ -482,7 +499,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM devices WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("delete device: %w", err)
 		}
-		for _, table := range []string{"hbac_rules", "sudo_rules"} {
+		for _, table := range []string{"hbac_rules", "sudo_rules", "elevation_rules"} {
 			if _, err := tx.Exec(ctx, `UPDATE `+table+` SET hosts = array_remove(hosts, $1) WHERE $1 = ANY(hosts)`, id); err != nil {
 				return fmt.Errorf("update rules: %w", err)
 			}
@@ -815,6 +832,7 @@ type policyInputs struct {
 	auth     []string
 	sc       *agentproto.SmartCardPolicy
 	keys     []agentproto.SSHUserKeys
+	elev     []ElevationGrant
 	domain   agentproto.Domain
 	settings Settings
 	hbac     []ruleRow
@@ -850,6 +868,11 @@ func (s *Service) policyInputsWith(ctx context.Context, q db.Querier, dom agentp
 	if s.SSHKeys != nil {
 		if in.keys, err = s.SSHKeys.AuthorizedKeys(ctx); err != nil {
 			return in, fmt.Errorf("SSH keys: %w", err)
+		}
+	}
+	if s.Elevations != nil {
+		if in.elev, err = s.Elevations.ActiveGrants(ctx); err != nil {
+			return in, fmt.Errorf("elevations: %w", err)
 		}
 	}
 	if s.SmartCard != nil {
@@ -943,6 +966,18 @@ func (in policyInputs) policy(deviceID string, facts agentproto.Facts) agentprot
 	// revision, stay the same.
 	if len(in.keys) > 0 && slices.Contains(facts.Features, agentproto.FeatureSSHKeys) {
 		p.SSHKeys = in.keys
+	}
+	if slices.Contains(facts.Features, agentproto.FeatureElevation) {
+		for _, g := range in.elev {
+			if g.AllHosts || slices.Contains(g.Hosts, deviceID) {
+				p.Elevations = append(p.Elevations, agentproto.Elevation{User: g.User, NoPassword: g.NoPassword,
+					Until: g.Until.UTC().Truncate(time.Second).Format(time.RFC3339)})
+			}
+		}
+		slices.SortFunc(p.Elevations, func(a, b agentproto.Elevation) int {
+			return strings.Compare(a.User+" "+a.Until, b.User+" "+b.Until)
+		})
+		p.Elevations = slices.Compact(p.Elevations)
 	}
 	b, _ := json.Marshal(p) //nolint:errchkjson // plain struct.
 	sum := sha256.Sum256(b)

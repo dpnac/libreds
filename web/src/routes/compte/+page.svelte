@@ -13,6 +13,7 @@
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 	import SmartCards from './SmartCards.svelte';
+	import Elevation from './Elevation.svelte';
 	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
 	let status = $state<SSOStatus>({ enabled: false });
@@ -467,6 +468,8 @@
 						</div>
 					</section>
 				{/if}
+
+				<Elevation />
 
 				<SmartCards />
 

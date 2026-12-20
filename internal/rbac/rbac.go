@@ -42,6 +42,9 @@ const (
 	// passwords (LAPS).
 	DevicesSecrets Permission = "devices.secrets"
 	PoliciesWrite  Permission = "policies.write"
+	// ElevationApprove accepts, refuses and ends the temporary elevations
+	// asked for from Mon espace (the rules: PoliciesWrite).
+	ElevationApprove Permission = "elevation.approve"
 	// ControllersSecrets shows and changes the root password of the
 	// controllers' hosts: the whole domain (and the master key on the
 	// primary). Only "*" grants it: no built-in role but the global
@@ -70,7 +73,7 @@ func Known() []Permission {
 	return []Permission{
 		SystemRead, AuditRead, TasksRead, TasksWrite, AdminsRead, RolesRead,
 		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
-		DevicesRead, DevicesWrite, DevicesSecrets, PoliciesWrite, SSORead,
+		DevicesRead, DevicesWrite, DevicesSecrets, PoliciesWrite, ElevationApprove, SSORead,
 		SmartcardsRead, SmartcardsWrite,
 	}
 }
@@ -100,8 +103,8 @@ func Builtin() []Role {
 			Permissions: []Permission{UsersRead, UsersPassword, UsersMFA, SmartcardsRead, SmartcardsWrite, AuditRead}},
 		{ID: "dns_admin", Name: "Administrateur DNS", Description: "Gestion des zones et enregistrements DNS.", Builtin: true,
 			Permissions: []Permission{DNSRead, DNSWrite, AuditRead}},
-		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets et politiques.", Builtin: true,
-			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", DevicesSecrets, PoliciesWrite, UsersRead, AuditRead}},
+		{ID: "device_admin", Name: "Administrateur des appareils", Description: "Appareils, actions à distance, secrets, politiques et approbation des élévations.", Builtin: true,
+			Permissions: []Permission{DevicesRead, DevicesWrite, "devices.actions", DevicesSecrets, PoliciesWrite, ElevationApprove, UsersRead, AuditRead}},
 		{ID: "app_admin", Name: "Administrateur des applications", Description: "Applications SSO, comptes de service et réglages de l’authentification unique.", Builtin: true,
 			Permissions: []Permission{SSORead, SSOWrite, UsersRead, AuditRead}},
 		{ID: "read_only", Name: "Lecture seule", Description: "Consultation sans modification.", Builtin: true,

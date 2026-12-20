@@ -441,6 +441,19 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `SSHDConf(SSHDOptions)` avec `AuthorizedKeysFile` (valeur en place + dossier, `keysFiles` refuse un drop-in lu
   avant `libreds.conf` qui la définit). API `/users/{id}/ssh-keys` (`users.read` / `users.write` + `guardPrivileged`)
   et `/account/ssh-keys` ; console `#lib/components/SSHKeys.svelte`. Test réel : `TestRealSSHD`.
+- Élévation temporaire (0.11.0, migration `0043`, tables `elevation_rules`, `elevation_requests`) : `internal/elevation`
+  (`Store` : règles par groupes imbriqués via `dir.UserGroups`, ordinateurs ou tous, `max_hours` 1–8 ; demande qui fige la
+  règle, une seule ouverte par compte et règle (index unique partiel), durée à partir de l'approbation, réponse sous
+  `AnswerWithin` 24 h ; `Approve` revérifie compte, éligibilité et `SafeLogin`, refuse l'auto-approbation (nom ou
+  `directory_guid` du compte lié) ; `Sweep` / `Run` chaque minute sur le primaire → `elevation.expire` ; règle
+  désactivée ou supprimée et `RevokeCertificates` → `elevation.end`). Permission `elevation.approve` (`Known`, rôle
+  `device_admin`). E-mails asynchrones (`mail.go`, rien si `mail.ErrNotConfigured`, audit `elevation.notify`).
+  `devices.Service.Elevations` (`ElevationSource.ActiveGrants`) → `Policy.Elevations` seulement si l'agent annonce
+  `agentproto.FeatureElevation` ; agents : `agent.ElevationSystem` (`ExpireElevations` appelé quand la synchro échoue),
+  `linuxagent.Sudoers(p, now)` (`user[@domaine] ALL=(ALL:ALL) NOTAFTER=…Z`, `sudoUser`), `winagent` (SID dans
+  Administrateurs, `State.Managed["elevations"]` = `"<SID> <fin RFC 3339>"`, retrait hors ligne). API
+  `/policies/elevation`, `/elevations/{id}/approve|deny|revoke`, `/account/elevations`. Console
+  `web/src/routes/elevation`, `web/src/routes/compte/Elevation.svelte` (`/compte#elevation`). Doc `docs/elevation.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

@@ -6,6 +6,8 @@ les règles définies dans LibreDS :
 
 - **Règles sudo** : leurs groupes entrent dans le groupe local **Administrateurs** (la case « Sans mot
   de passe » ne change rien sous Windows : l'élévation passe par le contrôle de compte d'utilisateur) ;
+- **Élévation temporaire** (agent 0.11.0) : un compte entre dans **Administrateurs** pour quelques heures
+  après approbation ([elevation.md](elevation.md)) ;
 - **Règles d'accès (HBAC)** : leurs groupes peuvent ouvrir une session sur l'ordinateur (droit
   « Permettre l'ouverture d'une session locale ») et entrent dans **Utilisateurs du Bureau à
   distance** (le Bureau à distance lui-même n'est pas activé par l'agent).
@@ -88,6 +90,7 @@ $env:LIBREDS_AGENT_TOKEN = 'lds_enr_…'   # jeton à plusieurs utilisations
 |---|---|
 | Règle sudo (groupe G) | G membre du groupe local Administrateurs |
 | Règle d'accès (groupe G) | G autorisé à ouvrir une session ; G membre de Utilisateurs du Bureau à distance |
+| Élévation temporaire approuvée (compte C) | C membre du groupe local Administrateurs jusqu'à l'heure de fin |
 | Aucune règle d'accès | seuls les administrateurs, les opérateurs de sauvegarde et les comptes locaux ouvrent une session |
 
 Le droit « Permettre l'ouverture d'une session locale » est remplacé par : Administrateurs, Opérateurs
@@ -140,6 +143,13 @@ Désinstaller « LibreDS Agent » (Paramètres → Applications) retire le servi
 
 Depuis l'agent 0.5.0, le mot de passe du compte Administrateur intégré peut être géré par LibreDS :
 voir [laps.md](laps.md).
+
+## Élévation temporaire
+
+Depuis l'agent 0.11.0, le compte d'une élévation approuvée entre dans le groupe local Administrateurs à
+la synchronisation suivante ; l'utilisateur ferme puis rouvre sa session pour en profiter. À l'heure de
+fin, l'agent le retire, même si la console ou le contrôleur ne répondent pas. Voir
+[elevation.md](elevation.md).
 
 ## Mettre à jour l'agent
 

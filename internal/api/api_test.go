@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
@@ -108,6 +109,9 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	keys := sshkeys.New(pool)
 	devSvc.SSHKeys = keys
 	dir.AddCertificateRevoker(keys)
+	elev := elevation.New(pool, dir)
+	devSvc.Elevations = elev
+	dir.AddCertificateRevoker(elev)
 	backupSvc := backup.New(pool, box, backup.Paths{DataDir: cfg.DataDir, ConfigDir: t.TempDir()}, log)
 	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
 	s, err := New(Options{
@@ -117,6 +121,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Devices:   devSvc,
 		SSH:       sshSvc,
 		SSHKeys:   keys,
+		Elevation: elev,
 		RADIUS:    radiusSvc,
 		SmartCard: scSvc,
 		Mail:      mail.New(pool, box),

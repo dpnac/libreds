@@ -48,7 +48,7 @@ export const nav: NavGroup[] = [
 			{ path: '/conditional-access', label: 'Accès conditionnel', phase: 5 },
 			{ path: '/hbac', label: 'Règles d’accès (HBAC)', phase: 1, perm: 'devices.read' },
 			{ path: '/sudo', label: 'Règles sudo', phase: 1, perm: 'devices.read' },
-			{ path: '/elevation', label: 'Élévation temporaire', phase: 5 },
+			{ path: '/elevation', label: 'Élévation temporaire', phase: 1, perm: 'devices.read' },
 			{ path: '/command-groups', label: 'Groupes de commandes', phase: 4 },
 			{ path: '/auto-membership', label: 'Adhésion automatique', phase: 2 },
 			{ path: '/password-policy', label: 'Mots de passe', phase: 1, perm: 'users.read' }
@@ -94,7 +94,7 @@ export const nav: NavGroup[] = [
 		items: [
 			{ path: '/me', label: 'Mon espace', phase: 1 },
 			{ path: '/me/app-passwords', label: 'Mots de passe d’application', phase: 3 },
-			{ path: '/me/elevation', label: 'Demander une élévation', phase: 5 }
+			{ path: '/compte#elevation', label: 'Demander une élévation', phase: 1 }
 		]
 	}
 ];

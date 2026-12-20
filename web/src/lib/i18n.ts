@@ -55,6 +55,11 @@ const errors: Record<string, string> = {
 	too_many: 'Cet utilisateur a déjà 25 mots de passe d’application : révoquez-en un.',
 	key_exists: 'Cette clé est déjà enregistrée pour ce compte.',
 	too_many_keys: 'Ce compte a déjà 20 clés SSH : retirez-en une.',
+	not_eligible: 'Ce compte ne peut pas (ou plus) demander cette élévation : il n’est membre d’aucun groupe de la règle, ou la règle est désactivée.',
+	unsupported_login: 'L’identifiant de ce compte contient des caractères que sudo et Windows n’acceptent pas ici (lettres, chiffres et . _ - seulement).',
+	elevation_open: 'Une demande pour cette règle est déjà en attente ou en cours.',
+	elevation_state: 'Cette demande a déjà été traitée ou a pris fin : rechargez la page.',
+	self_approval: 'Vous ne pouvez pas traiter votre propre demande : un autre approbateur doit le faire.',
 	device_exists: 'Un serveur de ce nom est déjà inscrit.',
 	computer_exists: 'L’annuaire a déjà un compte d’ordinateur de ce nom.',
 	laps_disabled: 'Le mot de passe administrateur de ce type d’ordinateur n’est pas géré : activez-le dans les réglages.',
@@ -214,6 +219,17 @@ export const actionLabels: Record<string, string> = {
 	'sudo_rule.create': 'Règle sudo créée',
 	'sudo_rule.update': 'Règle sudo modifiée',
 	'sudo_rule.delete': 'Règle sudo supprimée',
+	'elevation_rule.create': 'Règle d’élévation créée',
+	'elevation_rule.update': 'Règle d’élévation modifiée',
+	'elevation_rule.delete': 'Règle d’élévation supprimée',
+	'elevation.request': 'Demande d’élévation',
+	'elevation.approve': 'Élévation approuvée',
+	'elevation.deny': 'Élévation refusée',
+	'elevation.revoke': 'Élévation retirée',
+	'elevation.cancel': 'Élévation annulée par le demandeur',
+	'elevation.expire': 'Élévation expirée',
+	'elevation.end': 'Élévation terminée (règle ou compte désactivé)',
+	'elevation.notify': 'E-mail d’élévation',
 	'directory.bootstrap': 'Préparation de l’annuaire',
 	'directory.admin_password': 'Affichage du mot de passe Administrator',
 	'directory.admin_password_rotate': 'Renouvellement du mot de passe Administrator',
@@ -439,7 +455,8 @@ export const scopeLabels: Record<string, string> = {
 	'devices.read': 'Lire les ordinateurs',
 	'devices.write': 'Gérer les ordinateurs',
 	'devices.secrets': 'Afficher et renouveler les mots de passe administrateur local',
-	'policies.write': 'Gérer les règles d’accès et sudo',
+	'policies.write': 'Gérer les règles d’accès, sudo et d’élévation',
+	'elevation.approve': 'Approuver les élévations temporaires',
 	'sso.read': 'Lire les applications SSO',
 	'smartcards.read': 'Lire les cartes à puce',
 	'smartcards.write': 'Gérer les cartes à puce (codes d’enrôlement, suspension, révocation)'
@@ -500,3 +517,42 @@ export const smartcardRevokeReasons: [string, string][] = [
 	['cessation', 'Rendue ou retirée'],
 	['departure', 'Départ de la personne']
 ];
+
+// Temporary elevation statuses: label and chip colour.
+export const elevationStatuses: Record<string, { label: string; chip: string }> = {
+	pending: { label: 'En attente', chip: 'warn' },
+	active: { label: 'Active', chip: 'ok' },
+	denied: { label: 'Refusée', chip: 'bad' },
+	expired: { label: 'Expirée', chip: '' },
+	revoked: { label: 'Retirée', chip: 'bad' },
+	cancelled: { label: 'Annulée', chip: '' }
+};
+
+/** What happened to an elevation request, in a few words. */
+export function elevationDetail(e: {
+	status: string;
+	answer_by?: string;
+	expires_at?: string;
+	decided_by: string;
+	decided_at?: string;
+	ended_at?: string;
+	ended_by: string;
+	user_login: string;
+}): string {
+	const by = (who: string) => (who && who !== 'system' ? ` par ${who}` : '');
+	switch (e.status) {
+		case 'pending':
+			return `réponse attendue avant le ${formatDate(e.answer_by)}`;
+		case 'active':
+			return `jusqu’au ${formatDate(e.expires_at)}${by(e.decided_by) ? ` · approuvée${by(e.decided_by)}` : ''}`;
+		case 'denied':
+			return `le ${formatDate(e.decided_at)}${by(e.decided_by)}`;
+		case 'expired':
+			return e.decided_at ? `terminée le ${formatDate(e.ended_at ?? e.expires_at)}` : 'sans réponse en 24 h';
+		case 'revoked':
+			return `le ${formatDate(e.ended_at)}${by(e.ended_by)}`;
+		case 'cancelled':
+			return e.ended_by === e.user_login ? `par le demandeur le ${formatDate(e.ended_at)}` : `le ${formatDate(e.ended_at)}${by(e.ended_by)}`;
+	}
+	return '';
+}

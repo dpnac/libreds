@@ -31,6 +31,8 @@ var testSIDs = map[string]string{
 	`EXAMPLE\domain admins`: "S-1-5-21-1-2-3-512",
 	`EXAMPLE\équipe web`:    "S-1-5-21-1-2-3-1105",
 	`EXAMPLE\ops`:           "S-1-5-21-1-2-3-1106",
+	`EXAMPLE\c.martin`:      "S-1-5-21-1-2-3-1201",
+	`EXAMPLE\l.bernard`:     "S-1-5-21-1-2-3-1202",
 }
 
 // fakeHost is a Windows computer: local groups, a boot time, the join.
@@ -479,5 +481,69 @@ func TestSetAdminPassword(t *testing.T) {
 	name, err := w.SetAdminPassword(context.Background(), "Fictif-Mdp-0001")
 	if err != nil || name != "Administrateur" || h.adminPW != "Fictif-Mdp-0001" {
 		t.Fatalf("SetAdminPassword = %q, %v (host %q)", name, err, h.adminPW)
+	}
+}
+
+func TestElevations(t *testing.T) {
+	ctx := context.Background()
+	w, h, _ := newTest(t)
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	w.Now = func() time.Time { return now }
+	st := &agent.State{Joined: true, JoinedAt: now.Add(-2 * time.Hour), PasswordRotated: true}
+	h.boot = now.Add(-time.Hour)
+	p := testPolicy
+	p.Elevations = []agentproto.Elevation{
+		{User: "c.martin", Until: "2026-12-20T10:00:00Z"},
+		{User: "c.martin", Until: "2026-12-20T11:00:00Z"},
+		{User: "l.bernard", Until: "2026-12-20T09:30:00Z"},
+		{User: "ancien", Until: "2026-12-20T08:00:00Z"}, // ended: not even looked up
+		{User: "bad user", Until: "2026-12-20T11:00:00Z"},
+	}
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	admins := h.groups[SIDAdministrators]
+	if !slices.Contains(admins, "S-1-5-21-1-2-3-1201") || !slices.Contains(admins, "S-1-5-21-1-2-3-1202") {
+		t.Fatalf("administrators = %v", admins)
+	}
+	if got := st.Managed[elevationsKey]; !slices.Equal(got, []string{"S-1-5-21-1-2-3-1201 2026-12-20T11:00:00Z", "S-1-5-21-1-2-3-1202 2026-12-20T09:30:00Z"}) {
+		t.Fatalf("record = %v", got)
+	}
+	// The console is out of reach: the ended elevation goes on time.
+	if changed, err := w.ExpireElevations(ctx, st, now.Add(10*time.Minute)); err != nil || changed {
+		t.Fatalf("early expire: %v %v", changed, err)
+	}
+	h.lookErr = errors.New("controller unreachable")
+	if changed, err := w.ExpireElevations(ctx, st, now.Add(45*time.Minute)); err != nil || !changed {
+		t.Fatalf("expire: %v %v", changed, err)
+	}
+	if admins := h.groups[SIDAdministrators]; slices.Contains(admins, "S-1-5-21-1-2-3-1202") || !slices.Contains(admins, "S-1-5-21-1-2-3-1201") {
+		t.Fatalf("after expire = %v", admins)
+	}
+	if slices.Contains(st.Managed[SIDAdministrators], "S-1-5-21-1-2-3-1202") || len(st.Managed[elevationsKey]) != 1 {
+		t.Fatalf("managed after expire = %v", st.Managed)
+	}
+	// Nothing reachable: Apply changes nothing (not even the elevations).
+	now = now.Add(3 * time.Hour)
+	if err := w.Apply(ctx, st, p, false); err == nil {
+		t.Fatal("applied without the controllers")
+	}
+	if changed, err := w.ExpireElevations(ctx, st, now); err != nil || !changed {
+		t.Fatalf("last expire: %v %v", changed, err)
+	}
+	if slices.Contains(h.groups[SIDAdministrators], "S-1-5-21-1-2-3-1201") || st.Managed[elevationsKey] != nil {
+		t.Fatalf("after last expire = %v %v", h.groups[SIDAdministrators], st.Managed)
+	}
+	// Back online with a stale policy: the ended elevations stay out.
+	h.lookErr = nil
+	if err := w.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(h.groups[SIDAdministrators], "S-1-5-21-1-2-3-1201") || st.Managed[elevationsKey] != nil {
+		t.Fatalf("stale policy = %v %v", h.groups[SIDAdministrators], st.Managed)
+	}
+	// The sudo groups stay managed throughout.
+	if !slices.Contains(st.Managed[SIDAdministrators], "S-1-5-21-1-2-3-1105") {
+		t.Fatalf("sudo group lost: %v", st.Managed)
 	}
 }

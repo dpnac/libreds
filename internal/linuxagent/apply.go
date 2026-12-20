@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
@@ -417,10 +418,27 @@ func sudoGroup(name string, p agentproto.Policy) string {
 	return b.String()
 }
 
-// Sudoers returns /etc/sudoers.d/libreds for a policy ("" when no group
-// may use sudo).
-func Sudoers(p agentproto.Policy) string {
-	if len(p.Sudo) == 0 {
+// sudoUser is the name sudo knows a directory account by; false when
+// the login holds other characters than a-z, 0-9 and ._- (the console
+// sends none).
+func sudoUser(login string, p agentproto.Policy) (string, bool) {
+	if login == "" || login[0] == '-' || strings.ContainsFunc(login, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && !strings.ContainsRune("._-", r)
+	}) {
+		return "", false
+	}
+	if !p.ShortNames {
+		login += "@" + p.Domain.Name
+	}
+	return login, true
+}
+
+// Sudoers returns /etc/sudoers.d/libreds for a policy at now ("" when no
+// group nor account may use sudo). Temporary elevations end at their time
+// by sudo's own check (NOTAFTER), whatever the agent does.
+func Sudoers(p agentproto.Policy, now time.Time) string {
+	elev := agent.ActiveElevations(p, now)
+	if len(p.Sudo) == 0 && len(elev) == 0 {
 		return ""
 	}
 	var b strings.Builder
@@ -432,11 +450,25 @@ func Sudoers(p agentproto.Policy) string {
 		}
 		fmt.Fprintf(&b, "%%%s ALL=(ALL:ALL) %s\n", sudoGroup(g.Group, p), cmd)
 	}
+	if len(elev) > 0 {
+		b.WriteString("# Temporary elevations approved in LibreDS (end in UTC)\n")
+	}
+	for _, e := range elev {
+		user, ok := sudoUser(e.User, p)
+		if !ok {
+			continue
+		}
+		cmd := "ALL"
+		if e.NoPassword {
+			cmd = "NOPASSWD: ALL"
+		}
+		fmt.Fprintf(&b, "%s ALL=(ALL:ALL) NOTAFTER=%s %s\n", user, e.Until.Format("20060102150405Z"), cmd)
+	}
 	return b.String()
 }
 
 func (a *Linux) applySudo(ctx context.Context, p agentproto.Policy) error {
-	conf := Sudoers(p)
+	conf := Sudoers(p, a.now())
 	path := a.path(sudoersFile)
 	if conf == "" {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

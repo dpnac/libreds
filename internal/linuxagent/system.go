@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
@@ -59,7 +60,9 @@ type Linux struct {
 	// Root prefixes every system path (tests); empty in production.
 	Root string
 	Log  *slog.Logger
-	Run  Runner
+	// Now is the clock (nil: time.Now).
+	Now func() time.Time
+	Run Runner
 	// RunInput runs adcli with the one-time password on its standard
 	// input, never on its command line (visible to every local user).
 	RunInput InputRunner
@@ -76,6 +79,26 @@ func New(log *slog.Logger) *Linux {
 }
 
 func (a *Linux) path(p string) string { return filepath.Join(a.Root, p) }
+
+func (a *Linux) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// AppliesElevations implements agent.ElevationSystem.
+func (a *Linux) AppliesElevations() bool { return true }
+
+// ExpireElevations implements agent.ElevationSystem: sudo refuses an
+// ended elevation by itself (NOTAFTER); its line is removed from the
+// file.
+func (a *Linux) ExpireElevations(ctx context.Context, st *agent.State, _ time.Time) (bool, error) {
+	if len(st.Policy.Elevations) == 0 {
+		return false, nil
+	}
+	return false, a.applySudo(ctx, st.Policy)
+}
 
 // ProtectDir implements agent.System: the directory is created 0700.
 func (a *Linux) ProtectDir(dir string) error {

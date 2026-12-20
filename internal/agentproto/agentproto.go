@@ -45,6 +45,10 @@ const FeatureLAPS = "laps"
 // accounts where sshd reads them (Policy.SSHKeys).
 const FeatureSSHKeys = "ssh_keys"
 
+// FeatureElevation means the agent applies temporary elevations
+// (Policy.Elevations): sudo on Linux, the Administrators group on Windows.
+const FeatureElevation = "elevation"
+
 // RestartRequired is the error an agent reports while the domain join
 // waits for the computer's restart: a step, not a failure.
 const RestartRequired = "redémarrage requis pour terminer la jonction au domaine" //nolint:misspell // French.
@@ -106,6 +110,23 @@ type Policy struct {
 	// announcing FeatureSSHKeys (0.10.2 and later); the agent removes the
 	// files of accounts that leave the list.
 	SSHKeys []SSHUserKeys `json:"ssh_keys,omitempty"`
+	// Elevations are the temporary administrator rights approved for
+	// accounts on this computer, sent to agents announcing
+	// FeatureElevation (0.11.0 and later). The agent drops each one at
+	// Until by its own clock, even while the console is out of reach.
+	Elevations []Elevation `json:"elevations,omitempty"`
+}
+
+// Elevation gives an account sudo (Linux) or the local Administrators
+// group (Windows) until a time.
+type Elevation struct {
+	// User is the login, lower case, without the domain: the agent adds
+	// it unless ShortNames (Linux) or prefixes the NetBIOS name (Windows).
+	User string `json:"user"`
+	// NoPassword: sudo does not ask for the password (Linux).
+	NoPassword bool `json:"no_password,omitempty"`
+	// Until is the end, RFC 3339 in UTC.
+	Until string `json:"until"`
 }
 
 // SSHUserKeys are the authorized_keys lines of one directory account.

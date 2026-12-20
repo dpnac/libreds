@@ -162,7 +162,12 @@ const fieldLabels: Record<string, string> = {
 	service_ous: 'OU des comptes de service',
 	public_key: 'Clé publique',
 	comment: 'Nom de la clé',
-	from: 'Adresses autorisées'
+	from: 'Adresses autorisées',
+	reason: 'Motif',
+	hours: 'Durée',
+	max_hours: 'Durée maximale',
+	note: 'Commentaire',
+	rule_id: 'Règle'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',

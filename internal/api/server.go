@@ -32,6 +32,7 @@ import (
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/radius"
@@ -84,6 +85,8 @@ type Options struct {
 	SSH *sshca.Service
 	// SSHKeys keeps the SSH public keys of the accounts.
 	SSHKeys *sshkeys.Store
+	// Elevation keeps the temporary elevations.
+	Elevation *elevation.Store
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
@@ -135,6 +138,7 @@ type Server struct {
 	devices   *devices.Service
 	ssh       *sshca.Service
 	sshkeys   *sshkeys.Store
+	elevation *elevation.Store
 	radius    *radius.Service
 	smartcard *smartcard.Service
 	mail      *mail.Service
@@ -169,6 +173,7 @@ func New(o Options) (*Server, error) {
 		devices:    o.Devices,
 		ssh:        o.SSH,
 		sshkeys:    o.SSHKeys,
+		elevation:  o.Elevation,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
@@ -401,6 +406,14 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/policies/sudo", access: full, perm: rbac.PoliciesWrite, handler: s.createRule},
 		{method: "PUT", path: "/policies/sudo/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateRule},
 		{method: "DELETE", path: "/policies/sudo/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteRule},
+		{method: "GET", path: "/policies/elevation", access: full, perm: rbac.DevicesRead, handler: s.listElevationRules},
+		{method: "POST", path: "/policies/elevation", access: full, perm: rbac.PoliciesWrite, handler: s.createElevationRule},
+		{method: "PUT", path: "/policies/elevation/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.updateElevationRule},
+		{method: "DELETE", path: "/policies/elevation/{id}", access: full, perm: rbac.PoliciesWrite, handler: s.deleteElevationRule},
+		{method: "GET", path: "/elevations", access: full, perm: rbac.DevicesRead, handler: s.listElevations},
+		{method: "POST", path: "/elevations/{id}/approve", access: full, perm: rbac.ElevationApprove, handler: s.approveElevation},
+		{method: "POST", path: "/elevations/{id}/deny", access: full, perm: rbac.ElevationApprove, handler: s.denyElevation},
+		{method: "POST", path: "/elevations/{id}/revoke", access: full, perm: rbac.ElevationApprove, handler: s.revokeElevation},
 		{method: "POST", path: "/agent/enroll", access: public, limited: true, handler: s.agentEnroll},
 		{method: "POST", path: "/agent/sync", access: device, handler: s.agentSync},
 		{method: "GET", path: "/agent/windows.msi", access: public, handler: s.agentWindowsMSI},
@@ -517,6 +530,9 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/account/ssh-keys", access: user, userStages: userFull, handler: s.accountAddSSHKey},
 		{method: "PATCH", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountUpdateSSHKey},
 		{method: "DELETE", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountDeleteSSHKey},
+		{method: "GET", path: "/account/elevations", access: user, userStages: userFull, handler: s.accountElevations},
+		{method: "POST", path: "/account/elevations", access: user, userStages: userFull, handler: s.accountAskElevation},
+		{method: "POST", path: "/account/elevations/{id}/cancel", access: user, userStages: userFull, handler: s.accountCancelElevation},
 
 		{method: "PUT", path: "/admins/{id}/roles", access: full, perm: rbac.RolesAssign, handler: s.setAdminRoles},
 		{method: "POST", path: "/admins/{id}/reset-password", access: full, perm: rbac.AdminsWrite, handler: s.resetAdminPassword},

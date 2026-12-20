@@ -7,6 +7,8 @@ reste ensuite actif et applique les règles définies dans LibreDS :
 - **Règles d'accès (HBAC)** : groupes de l'annuaire autorisés à ouvrir une session (SSH, console) ;
 - **Règles sudo** : groupes autorisés à lancer toute commande en root, avec leur mot de passe ou sans
   (case « Sans mot de passe ») ;
+- **Élévation temporaire** (agent 0.11.0) : `sudo` vers root pour quelques heures, demandé dans Mon espace
+  et approuvé dans la console ([elevation.md](elevation.md)) ;
 - **Noms courts** (page Ordinateurs, activé par défaut) : `p.martin` plutôt que
   `p.martin@entreprise.lan`, dossier `/home/p.martin`.
 
@@ -182,6 +184,12 @@ Depuis l'agent 0.10.2, les clés publiques enregistrées sur la fiche des compte
 écrites dans `/etc/ssh/libreds_authorized_keys/<compte>` et ajoutées à `AuthorizedKeysFile` : un compte,
 y compris un compte de service pour un agent ou un automate, se connecte par clé là où les règles d'accès
 l'autorisent. Voir [ssh.md](ssh.md#clés-publiques-des-comptes).
+
+## Élévation temporaire
+
+Depuis l'agent 0.11.0, une élévation approuvée ajoute à `/etc/sudoers.d/libreds` une ligne pour le compte
+avec `NOTAFTER` : `sudo` la refuse lui-même après l'heure de fin, même si l'agent est arrêté, et l'agent
+retire la ligne ensuite, sans attendre la console. Voir [elevation.md](elevation.md).
 
 ## Mettre à jour l'agent
 

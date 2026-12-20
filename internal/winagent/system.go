@@ -142,6 +142,15 @@ type Windows struct {
 	// PrepareDir creates or secures the state directory (nil:
 	// PrepareStateDir).
 	PrepareDir func(dir string) ([]string, error)
+	// Now is the clock (nil: time.Now).
+	Now func() time.Time
+}
+
+func (w *Windows) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }
 
 // Facts implements agent.System.
@@ -281,6 +290,13 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 	if err != nil {
 		return err
 	}
+	elevated, err := w.elevations(st, nb, p)
+	if err != nil {
+		return err
+	}
+	admins = append(admins, elevated...)
+	slices.Sort(admins)
+	admins = slices.Compact(admins)
 	login, err := w.sids(nb, p.LoginGroups)
 	if err != nil {
 		return err
@@ -295,6 +311,95 @@ func (w *Windows) Apply(ctx context.Context, st *agent.State, p agentproto.Polic
 		return fmt.Errorf("droit d'ouverture de session : %w", err)
 	}
 	return nil
+}
+
+// elevationsKey lists in State.Managed the accounts given the
+// Administrators group by an elevation: "<SID> <end RFC 3339>".
+const elevationsKey = "elevations"
+
+// elevations resolves the accounts of the elevations in force and
+// records when each one ends, for ExpireElevations.
+func (w *Windows) elevations(st *agent.State, netbios string, p agentproto.Policy) ([]string, error) {
+	until := map[string]time.Time{}
+	for _, e := range agent.ActiveElevations(p, w.now()) {
+		if !safeLogin(e.User) {
+			continue
+		}
+		sid, err := w.Host.LookupSID(netbios + `\` + e.User)
+		if err != nil {
+			return nil, fmt.Errorf("compte %s\\%s introuvable : %w", netbios, e.User, err)
+		}
+		if e.Until.After(until[sid]) {
+			until[sid] = e.Until
+		}
+	}
+	sids, record := make([]string, 0, len(until)), make([]string, 0, len(until))
+	for sid, u := range until {
+		sids = append(sids, sid)
+		record = append(record, sid+" "+u.Format(time.RFC3339))
+	}
+	slices.Sort(sids)
+	slices.Sort(record)
+	if len(record) == 0 {
+		delete(st.Managed, elevationsKey)
+	} else {
+		st.Managed[elevationsKey] = record
+	}
+	return sids, nil
+}
+
+// safeLogin: the console sends logins of a-z, 0-9 and ._- only.
+func safeLogin(l string) bool {
+	return l != "" && l[0] != '-' && !strings.ContainsFunc(l, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9') && !strings.ContainsRune("._-", r)
+	})
+}
+
+// AppliesElevations implements agent.ElevationSystem.
+func (w *Windows) AppliesElevations() bool { return true }
+
+// ExpireElevations implements agent.ElevationSystem: the accounts whose
+// elevation ended leave the Administrators group, without asking the
+// controllers anything (they may be out of reach too). The account keeps
+// the rights of the session it has open until it logs off.
+func (w *Windows) ExpireElevations(_ context.Context, st *agent.State, now time.Time) (bool, error) {
+	record := st.Managed[elevationsKey]
+	if len(record) == 0 {
+		return false, nil
+	}
+	var keep []string
+	changed := false
+	defer func() {
+		if !changed {
+			return
+		}
+		if len(keep) == 0 {
+			delete(st.Managed, elevationsKey)
+		} else {
+			st.Managed[elevationsKey] = keep
+		}
+	}()
+	for i, r := range record {
+		sid, end, _ := strings.Cut(r, " ")
+		if t, err := time.Parse(time.RFC3339, end); err == nil && now.Before(t) {
+			keep = append(keep, r)
+			continue
+		}
+		if admins := st.Managed[SIDAdministrators]; slices.Contains(admins, sid) {
+			if err := w.Host.RemoveMember(SIDAdministrators, sid); err != nil {
+				keep = append(keep, record[i:]...)
+				return changed, fmt.Errorf("retrait de %s du groupe Administrateurs : %w", sid, err)
+			}
+			if admins = slices.DeleteFunc(slices.Clone(admins), func(m string) bool { return m == sid }); len(admins) == 0 {
+				delete(st.Managed, SIDAdministrators)
+			} else {
+				st.Managed[SIDAdministrators] = admins
+			}
+			w.Log.Info("élévation terminée : membre retiré du groupe Administrateurs", "membre", sid)
+		}
+		changed = true
+	}
+	return changed, nil
 }
 
 func sudoGroups(p agentproto.Policy) []string {

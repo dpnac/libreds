@@ -2,6 +2,7 @@ package devices
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dpnac/libreds/internal/agentproto"
 )
@@ -48,6 +49,23 @@ func TestPolicy(t *testing.T) {
 	withKeys := in.policy("dev1", agentproto.Facts{Features: []string{agentproto.FeatureSSHKeys}})
 	if len(withKeys.SSHKeys) != 1 || withKeys.Revision == base.Revision {
 		t.Errorf("keys not sent: %+v", withKeys)
+	}
+	// Elevations: to agents announcing them, for the device's grants.
+	until := time.Date(2026, 12, 20, 11, 30, 0, 500, time.FixedZone("x", 3600))
+	in.elev = []ElevationGrant{
+		{User: "c.martin", AllHosts: true, Until: until},
+		{User: "a.durand", Hosts: []string{"dev2"}, NoPassword: true, Until: until},
+		{User: "c.martin", AllHosts: true, Until: until},
+	}
+	if p := in.policy("dev1", agentproto.Facts{Features: []string{agentproto.FeatureSSHKeys}}); p.Elevations != nil || p.Revision != withKeys.Revision {
+		t.Errorf("elevations sent to an old agent: %+v", p.Elevations)
+	}
+	el := agentproto.Facts{Features: []string{agentproto.FeatureElevation}}
+	if p := in.policy("dev1", el); len(p.Elevations) != 1 || p.Elevations[0] != (agentproto.Elevation{User: "c.martin", Until: "2026-12-20T10:30:00Z"}) {
+		t.Errorf("dev1 elevations = %+v", p.Elevations)
+	}
+	if p := in.policy("dev2", el); len(p.Elevations) != 2 || p.Elevations[0].User != "a.durand" || !p.Elevations[0].NoPassword {
+		t.Errorf("dev2 elevations = %+v", p.Elevations)
 	}
 	empty := policyInputs{}.policy("x", agentproto.Facts{})
 	if empty.LoginGroups == nil || empty.Sudo == nil || empty.Domain.Controllers == nil {

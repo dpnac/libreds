@@ -1769,6 +1769,177 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /policies/elevation:
+    get:
+      tags: [policies]
+      operationId: listElevationRules
+      summary: List the temporary elevation rules
+      description: Who may ask for sudo (Linux) or the local Administrators group (Windows) on which computers, for how long.
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, properties: { rules: { type: array, items: { $ref: "#/components/schemas/ElevationRule" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [policies]
+      operationId: createElevationRule
+      summary: Add a temporary elevation rule
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ElevationRuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ElevationRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /policies/elevation/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [policies]
+      operationId: updateElevationRule
+      summary: Replace a temporary elevation rule
+      description: Disabling the rule ends its pending requests and its elevations in force.
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ElevationRuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ElevationRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteElevationRule
+      summary: Remove a temporary elevation rule
+      description: Its pending requests are cancelled and its elevations in force end; the requests stay in the history.
+      x-permission: policies.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /elevations:
+    get:
+      tags: [policies]
+      operationId: listElevations
+      summary: List the elevation requests, newest first (500 at most)
+      x-permission: devices.read
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, pending, active, denied, expired, revoked, cancelled] }
+      responses:
+        "200":
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requests: { type: array, items: { $ref: "#/components/schemas/Elevation" } }
+                  pending: { type: integer, description: Requests waiting for an answer }
+                  can_approve: { type: boolean, description: The caller holds elevation.approve }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /elevations/{id}/approve:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [policies]
+      operationId: approveElevation
+      summary: Approve a pending request
+      description: The elevation starts now, for the hours asked. The account must still be enabled and eligible (403 not_eligible); nobody approves their own request (403 self_approval).
+      x-permission: elevation.approve
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ElevationDecision" }
+      responses:
+        "200":
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elevation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /elevations/{id}/deny:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [policies]
+      operationId: denyElevation
+      summary: Refuse a pending request
+      description: Nobody refuses their own request (403 self_approval).
+      x-permission: elevation.approve
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ElevationDecision" }
+      responses:
+        "200":
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elevation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /elevations/{id}/revoke:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [policies]
+      operationId: revokeElevation
+      summary: End an elevation in force before its time
+      description: The computers take the rights back at their next sync.
+      x-permission: elevation.approve
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ElevationDecision" }
+      responses:
+        "200":
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elevation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /policies/sudo:
     get:
       tags: [policies]
@@ -5704,6 +5875,83 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /account/elevations:
+    get:
+      tags: [account]
+      operationId: listAccountElevations
+      summary: The rules the user may ask under, and their requests
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Rules and requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        description: { type: string }
+                        all_hosts: { type: boolean }
+                        hosts: { type: integer, description: Number of computers }
+                        max_hours: { type: integer }
+                  requests: { type: array, items: { $ref: "#/components/schemas/Elevation" } }
+                  supported: { type: boolean, description: false when the account name holds characters sudoers cannot take }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [account]
+      operationId: askElevation
+      summary: Ask for a temporary elevation
+      description: The approvers receive an e-mail; the request expires after 24 hours without an answer.
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rule_id, hours, reason]
+              properties:
+                rule_id: { type: string }
+                hours: { type: integer, minimum: 1, maximum: 8 }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: Asked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elevation" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /account/elevations/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [account]
+      operationId: cancelElevation
+      summary: Withdraw a pending request or end an elevation in force early
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: The request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Elevation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     session:
@@ -6692,6 +6940,59 @@ components:
             Root authorities (PEM) the computer trusts: the console's internal CA (automatic TLS).
             The agent removes those it added once they leave the list.
           items: { type: string }
+    ElevationRule:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        groups: { type: array, items: { type: string }, description: Members of these groups (nested included) may ask }
+        all_hosts: { type: boolean }
+        hosts: { type: array, items: { type: string }, description: Device ids }
+        no_password: { type: boolean, description: "Linux: sudo does not ask for the password" }
+        max_hours: { type: integer, minimum: 1, maximum: 8 }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ElevationRuleInput:
+      type: object
+      required: [name, groups]
+      properties:
+        name: { type: string, maxLength: 64 }
+        description: { type: string, maxLength: 256 }
+        groups: { type: array, items: { type: string }, maxItems: 50 }
+        all_hosts: { type: boolean }
+        hosts: { type: array, items: { type: string }, maxItems: 500 }
+        no_password: { type: boolean }
+        max_hours: { type: integer, minimum: 1, maximum: 8, default: 4 }
+        enabled: { type: boolean, default: true }
+    Elevation:
+      type: object
+      properties:
+        id: { type: string }
+        rule_id: { type: string, description: Empty once the rule is deleted }
+        rule_name: { type: string }
+        all_hosts: { type: boolean }
+        hosts: { type: array, items: { type: string }, description: The rule's computers when asked }
+        no_password: { type: boolean }
+        user_id: { type: string }
+        user_login: { type: string }
+        user_name: { type: string }
+        reason: { type: string }
+        hours: { type: integer }
+        status: { type: string, enum: [pending, active, denied, expired, revoked, cancelled] }
+        created_at: { type: string, format: date-time }
+        answer_by: { type: string, format: date-time, description: "Pending: it expires then" }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        note: { type: string }
+        expires_at: { type: string, format: date-time, description: End of an approved elevation }
+        ended_at: { type: string, format: date-time }
+        ended_by: { type: string }
+    ElevationDecision:
+      type: object
+      properties:
+        note: { type: string, maxLength: 500, description: Comment sent to the requester }
     AccessRule:
       type: object
       properties:

@@ -356,6 +356,9 @@ func (a *Agent) Facts() agentproto.Facts {
 	if k, ok := a.System.(SSHKeysSystem); ok && k.WritesSSHKeys() {
 		f.Features = append(f.Features, agentproto.FeatureSSHKeys)
 	}
+	if e, ok := a.System.(ElevationSystem); ok && e.AppliesElevations() {
+		f.Features = append(f.Features, agentproto.FeatureElevation)
+	}
 	if f.Addresses == nil {
 		f.Addresses = []string{}
 	}
@@ -454,6 +457,10 @@ func (a *Agent) RunLoop(ctx context.Context) {
 			interval = 600
 		case err != nil:
 			a.Log.Warn("synchronisation impossible", "err", err)
+		}
+		if err != nil {
+			// The elevations end on time without the console.
+			a.expireElevations(ctx)
 		}
 		if interval < 10 {
 			interval = agentproto.SyncInterval

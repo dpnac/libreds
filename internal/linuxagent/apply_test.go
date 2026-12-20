@@ -80,22 +80,45 @@ func TestSSSDConf(t *testing.T) {
 
 func TestSudoers(t *testing.T) {
 	want := header + "%domain\\ admins ALL=(ALL:ALL) ALL\n%equipe\\ web ALL=(ALL:ALL) NOPASSWD: ALL\n"
-	if got := Sudoers(testPolicy); got != want {
+	if got := Sudoers(testPolicy, time.Now()); got != want {
 		t.Errorf("sudoers:\n%s\nwant:\n%s", got, want)
 	}
 	p := testPolicy
 	p.ShortNames = false
-	if got := Sudoers(p); !strings.Contains(got, "%domain\\ admins@example.test ALL=(ALL:ALL) ALL\n") {
+	if got := Sudoers(p, time.Now()); !strings.Contains(got, "%domain\\ admins@example.test ALL=(ALL:ALL) ALL\n") {
 		t.Errorf("sudoers:\n%s", got)
 	}
 	p.Sudo = nil
-	if Sudoers(p) != "" {
+	if Sudoers(p, time.Now()) != "" {
 		t.Error("sudoers without grants")
+	}
+	// Temporary elevations: per account, until their end.
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	p.Elevations = []agentproto.Elevation{
+		{User: "c.martin", Until: "2026-12-20T10:30:00Z"},
+		{User: "a.durand", NoPassword: true, Until: "2026-12-20T09:00:00Z"}, // ended
+		{User: "l.bernard", NoPassword: true, Until: "2026-12-20T12:00:00+01:00"},
+		{User: "bad user", Until: "2026-12-20T10:30:00Z"},
+		{User: "x", Until: "demain"},
+	}
+	elev := Sudoers(p, now)
+	if !strings.Contains(elev, "c.martin@example.test ALL=(ALL:ALL) NOTAFTER=20261220103000Z ALL\n") ||
+		!strings.Contains(elev, "l.bernard@example.test ALL=(ALL:ALL) NOTAFTER=20261220110000Z NOPASSWD: ALL\n") ||
+		strings.Contains(elev, "a.durand") || strings.Contains(elev, "bad") || strings.Contains(elev, "x@") {
+		t.Errorf("elevations:\n%s", elev)
+	}
+	if Sudoers(p, now.Add(3*time.Hour)) != "" {
+		t.Error("ended elevations still written")
+	}
+	short := p
+	short.ShortNames = true
+	if !strings.Contains(Sudoers(short, now), "\nc.martin ALL=(ALL:ALL) NOTAFTER=") {
+		t.Errorf("short names:\n%s", Sudoers(short, now))
 	}
 	// The real visudo accepts the file.
 	if _, err := exec.LookPath("visudo"); err == nil {
 		f := filepath.Join(t.TempDir(), "s")
-		if err := os.WriteFile(f, []byte(Sudoers(testPolicy)+Sudoers(func() agentproto.Policy { q := testPolicy; q.ShortNames = false; return q }())), 0o440); err != nil {
+		if err := os.WriteFile(f, []byte(Sudoers(testPolicy, time.Now())+Sudoers(func() agentproto.Policy { q := testPolicy; q.ShortNames = false; return q }(), time.Now())+elev+Sudoers(short, now)), 0o440); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command("visudo", "-cf", f).CombinedOutput(); err != nil {

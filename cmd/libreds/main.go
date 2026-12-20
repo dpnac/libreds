@@ -35,6 +35,7 @@ import (
 	"github.com/dpnac/libreds/internal/dcproto"
 	"github.com/dpnac/libreds/internal/devices"
 	"github.com/dpnac/libreds/internal/dirsvc"
+	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
@@ -234,6 +235,9 @@ func runServe(ctx context.Context, args []string) error {
 	// SSH public keys of the accounts, written on the Linux servers.
 	sshKeys := sshkeys.New(e.pool)
 	devSvc.SSHKeys = sshKeys
+	// Temporary elevations, applied by the agents until they end.
+	elevSvc := elevation.New(e.pool, dirSvc)
+	devSvc.Elevations = elevSvc
 	radiusSvc := radius.New(e.pool, box)
 	radiusSvc.Dir = func(ctx context.Context) (radius.Directory, error) { return dirSvc, nil }
 	scSvc := smartcard.New(e.pool, box)
@@ -295,6 +299,8 @@ func runServe(ctx context.Context, args []string) error {
 	dirSvc.AddCertificateRevoker(sshSvc)
 	// Disabled accounts' SSH keys are suspended, deleted accounts' removed.
 	dirSvc.AddCertificateRevoker(sshKeys)
+	// Disabled or deleted accounts lose their elevations.
+	dirSvc.AddCertificateRevoker(elevSvc)
 	// Disabled or deleted accounts lose their smart card certificates.
 	dirSvc.AddCertificateRevoker(scSvc)
 	if rep == nil {
@@ -436,11 +442,12 @@ func runServe(ctx context.Context, args []string) error {
 	mailSvc := mail.New(e.pool, box)
 	// E-mails asked for at enrollment, with a link to the console.
 	devSvc.Mail, devSvc.ConsoleURL = mailSvc, e.cfg.HTTP.PublicURL
+	elevSvc.Mail, elevSvc.ConsoleURL = mailSvc, e.cfg.HTTP.PublicURL
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -497,6 +504,8 @@ func runServe(ctx context.Context, args []string) error {
 		go backupSvc.Run(ctx)
 		// Accounts changed outside LibreDS: their SSH keys follow.
 		go sshKeys.Run(ctx, dirSvc, 2*time.Minute, log.Warn)
+		// Elevations that ended, requests left unanswered: recorded.
+		go elevSvc.Run(ctx, time.Minute, log.Warn)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

@@ -51,6 +51,10 @@ func (e *testEnv) useTestDirectory() {
 	if e.server.sshkeys != nil {
 		e.server.dir.AddCertificateRevoker(e.server.sshkeys)
 	}
+	if e.server.elevation != nil {
+		e.server.dir.AddCertificateRevoker(e.server.elevation)
+		e.server.elevation.SetDirectory(e.server.dir)
+	}
 	if e.server.smartcard != nil {
 		e.server.dir.AddCertificateRevoker(e.server.smartcard)
 		dir := e.server.dir
@@ -69,6 +73,9 @@ func (e *testEnv) useTestDirectory() {
 	e.server.devices.SSH = e.server.ssh
 	if e.server.sshkeys != nil {
 		e.server.devices.SSHKeys = e.server.sshkeys
+	}
+	if e.server.elevation != nil {
+		e.server.devices.Elevations = e.server.elevation
 	}
 	// Leftovers of an interrupted run.
 	cleanup := func() {
