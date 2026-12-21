@@ -120,7 +120,9 @@ const errors: Record<string, string> = {
 	backup_not_configured: 'Ajoutez d’abord une clé de chiffrement (clé publique age ou SSH) et enregistrez.',
 	backup_busy: 'Une sauvegarde est déjà en cours : attendez qu’elle se termine.',
 	backup_no_local_copy: 'Cette archive n’est plus conservée sur le serveur : récupérez-la depuis une destination.',
-	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).'
+	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).',
+	too_many_webhooks: 'Nombre maximal de webhooks atteint (20) : supprimez-en un d’abord.',
+	delivery_pending: 'Cet envoi attend déjà son prochain essai.'
 };
 
 export function errorMessage(err: unknown): string {
@@ -264,6 +266,12 @@ export const actionLabels: Record<string, string> = {
 	'sso.kerberos.enable': 'Connexion Kerberos activée ou désactivée',
 	'sso.kerberos.delete': 'Compte Kerberos du SSO supprimé',
 	'branding.update': 'Personnalisation modifiée',
+	'webhook.create': 'Webhook ajouté',
+	'webhook.update': 'Webhook modifié',
+	'webhook.delete': 'Webhook supprimé',
+	'webhook.secret': 'Nouveau secret de webhook',
+	'webhook.test': 'Webhook testé',
+	'webhook.redeliver': 'Envoi de webhook relancé',
 	'smtp.settings': 'Serveur d’envoi d’e-mails modifié',
 	'smtp.test': 'E-mail de test',
 	'backup.settings': 'Réglages des sauvegardes modifiés',
@@ -665,3 +673,49 @@ export function elevationDetail(e: {
 	}
 	return '';
 }
+
+// Webhooks: the reason of a failed attempt.
+export const webhookErrors: Record<string, string> = {
+	http_status: 'réponse en erreur',
+	redirect: 'redirection refusée : donnez l’adresse finale',
+	timeout: 'pas de réponse en 10 s',
+	dns: 'nom introuvable (DNS)',
+	refused: 'connexion refusée',
+	connection: 'connexion impossible',
+	tls: 'échec du chiffrement TLS',
+	tls_certificate: 'certificat non reconnu : ajoutez son autorité',
+	invalid_url: 'adresse invalide'
+};
+
+export const webhookFieldErrors: Record<string, string> = {
+	required: 'Obligatoire.',
+	invalid: 'Valeur invalide.',
+	too_long: 'Trop long.',
+	too_many: 'Trop d’événements (100 au plus).',
+	https_required: 'HTTPS obligatoire (HTTP seulement vers ce serveur : localhost, 127.0.0.1).',
+	credentials: 'Retirez l’identifiant et le mot de passe de l’adresse : la signature authentifie les envois.'
+};
+
+export const webhookStates: Record<string, { label: string; chip: string }> = {
+	pending: { label: 'En attente', chip: 'warn' },
+	delivered: { label: 'Livré', chip: 'ok' },
+	failed: { label: 'Abandonné', chip: 'bad' }
+};
+
+// Webhooks: families of audit actions offered as checkboxes.
+export const webhookFamilies: { key: string; label: string; help: string; events: string[] }[] = [
+	{ key: 'users', label: 'Utilisateurs', help: 'création, modification, mot de passe, désactivation, départ, MFA', events: ['users.*', 'user.*', 'templates.*'] },
+	{ key: 'groups', label: 'Groupes et OU', help: 'groupes, membres, unités d’organisation, adhésion automatique', events: ['groups.*', 'ous.*', 'auto_group.*'] },
+	{ key: 'mailboxes', label: 'Boîtes partagées', help: 'boîtes, membres et accès', events: ['shared_mailbox.*'] },
+	{ key: 'credentials', label: 'Mots de passe et clés', help: 'mots de passe d’application, clés SSH, politique de mots de passe', events: ['app_passwords.*', 'ssh_keys.*', 'password_policy.*'] },
+	{ key: 'devices', label: 'Ordinateurs', help: 'inscription, suppression, LAPS, jetons', events: ['device.*', 'devices.*', 'device_token.*', 'device_settings.*'] },
+	{ key: 'elevation', label: 'Élévation temporaire', help: 'demandes, approbations, fins, règles', events: ['elevation.*', 'elevation_rule.*'] },
+	{ key: 'policies', label: 'Politiques d’accès', help: 'HBAC, sudo, accès conditionnel', events: ['hbac_rule.*', 'sudo_rule.*', 'ca_rule.*', 'ca_network.*', 'policies.*'] },
+	{ key: 'sso', label: 'SSO et applications', help: 'chaque connexion au SSO et aux applications, réglages des applications, sessions', events: ['sso.*', 'auth_clients.*'] },
+	{ key: 'smartcards', label: 'Cartes à puce', help: 'enrôlement, suspension, révocation, déblocage', events: ['smartcard.*', 'smartcards.*'] },
+	{ key: 'network', label: 'RADIUS et TACACS+', help: 'clients, équipements, politiques', events: ['radius.*', 'tacacs.*'] },
+	{ key: 'ssh', label: 'Autorité SSH', help: 'certificats, réglages', events: ['ssh.*'] },
+	{ key: 'console', label: 'Console', help: 'connexions des administrateurs, comptes et rôles', events: ['auth.*', 'admin.*', 'roles.*'] },
+	{ key: 'infra', label: 'Contrôleurs, DNS et points d’entrée', help: 'contrôleurs, DNS, certificats publics', events: ['dc.*', 'dns.*', 'dns_provider.*', 'endpoint.*', 'endpoints.*', 'directory.*'] },
+	{ key: 'operations', label: 'Exploitation', help: 'sauvegardes, e-mails, paramètres, personnalisation, tâches, webhooks', events: ['backup.*', 'smtp.*', 'settings.*', 'branding.*', 'tasks.*', 'setup.*', 'system.*', 'webhook.*'] }
+];

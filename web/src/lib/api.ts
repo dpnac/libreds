@@ -1303,3 +1303,60 @@ export interface InstanceSettings {
 	require_totp: boolean;
 	version: string;
 }
+
+// ------------------------------------------------------------------ webhooks
+
+export interface Webhook {
+	id: string;
+	name: string;
+	url: string;
+	events: string[];
+	include_failures: boolean;
+	enabled: boolean;
+	ca_certificate: string;
+	secret_hint: string;
+	previous_secret_until?: string;
+	created_at: string;
+	updated_at: string;
+	last_attempt_at?: string;
+	last_success_at?: string;
+	last_status?: number;
+	last_error: string;
+	failures: number;
+	pending: number;
+}
+
+export interface WebhookInput {
+	name?: string;
+	url?: string;
+	events?: string[];
+	include_failures?: boolean;
+	enabled?: boolean;
+	ca_certificate?: string;
+}
+
+export interface WebhookSecret {
+	webhook: Webhook;
+	secret: string;
+}
+
+export interface WebhookAttempt {
+	ok: boolean;
+	status?: number;
+	error?: string;
+	duration_ms: number;
+}
+
+export interface WebhookDelivery {
+	id: number;
+	event_id: number;
+	event_type: string;
+	state: 'pending' | 'delivered' | 'failed';
+	attempts: number;
+	next_attempt_at?: string;
+	last_status?: number;
+	last_error: string;
+	duration_ms?: number;
+	created_at: string;
+	finished_at?: string;
+}
