@@ -181,13 +181,22 @@ Sur le serveur, l'agent écrit un fichier par compte, lu par sshd à chaque conn
 
 | Fichier | Contenu |
 |---|---|
-| `/etc/ssh/libreds_authorized_keys/<compte>` | clés du compte (`root`, 0644), nommé comme sshd le connaît : `emma.moreau` avec les noms courts, `emma.moreau@entreprise.lan` sinon |
+| `/etc/ssh/libreds_authorized_keys/<nom>` | clés du compte (`root`, 0644), un fichier par nom sous lequel on peut se connecter (depuis l'agent 0.15.1) : `emma.moreau` (avec les noms courts), `emma.moreau@entreprise.lan`, `entreprise\emma.moreau` et l'UPN (`emma.moreau@entreprise.fr`) |
 | `/etc/ssh/sshd_config.d/libreds.conf` | `AuthorizedKeysFile` : la valeur en place (par défaut `.ssh/authorized_keys .ssh/authorized_keys2`) suivie de `/etc/ssh/libreds_authorized_keys/%u` |
 
 Les `~/.ssh/authorized_keys` des comptes continuent de fonctionner. Si un autre fichier de
 `/etc/ssh/sshd_config.d/` lu avant `libreds.conf` définit `AuthorizedKeysFile`, sshd garderait sa valeur :
-l'agent le signale dans la console au lieu d'écrire une configuration sans effet. Les comptes locaux
-(`/etc/passwd`) n'ont pas de fichier : leurs noms ne correspondent à aucun compte de l'annuaire.
+l'agent le signale dans la console au lieu d'écrire une configuration sans effet. Depuis l'agent 0.15.1, il
+demande aussi à sshd (`sshd -T`), à chaque changement de sa configuration, s'il lit bien le dossier des clés :
+une valeur placée dans `sshd_config` avant sa ligne `Include`, ou remise par un outil de gestion de
+configuration, est signalée dans la console. Aucun fichier ne porte le nom d'un compte local (`/etc/passwd`) :
+NSS lit ce fichier d'abord, les clés d'un compte de l'annuaire ouvriraient le compte local. Un nom porté par
+deux comptes (l'UPN de l'un est le nom de l'autre) n'est écrit pour aucun des deux.
+
+sshd cherche les clés sous le nom avec lequel le client se connecte : `ssh emma.moreau@serveur` et
+`ssh emma.moreau@entreprise.fr@serveur` trouvent tous deux les clés du compte. Avant l'agent 0.15.1, seul le
+nom court (ou `nom@domaine AD` sans noms courts) fonctionnait ; avec l'UPN, la clé était refusée et le mot de
+passe demandé.
 
 Vérifier sur un serveur :
 

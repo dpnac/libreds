@@ -64,6 +64,7 @@ func TestSSSDConf(t *testing.T) {
 		"[domain/example.test]", "ad_hostname = srv-web1.example.test", "ad_server = dc1.example.test, dc2.example.test",
 		"use_fully_qualified_names = false", "fallback_homedir = /home/%u",
 		"access_provider = simple", "simple_allow_groups = domain admins, équipe web", "ad_gpo_access_control = disabled",
+		"sudo_provider = none",
 	} {
 		if !strings.Contains(c, want+"\n") {
 			t.Errorf("sssd.conf lacks %q:\n%s", want, c)
@@ -249,6 +250,28 @@ func TestApply(t *testing.T) {
 	}
 	if _, err := os.Stat(a.path(sudoersFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Error("sudoers kept without grants")
+	}
+	// SSSD does not restart: sudo is applied all the same, the error is
+	// reported, and the restart tried again at the next run.
+	r.calls = nil
+	r.fail = func(name string, args []string) bool { return name == "systemctl" && slices.Contains(args, "restart") }
+	if err := a.Apply(ctx, st, testPolicy, false); err == nil || !strings.Contains(err.Error(), "SSSD") {
+		t.Fatalf("err = %v", err)
+	}
+	if st, err := os.Stat(a.path(sudoersFile)); err != nil || st.Mode().Perm() != 0o440 {
+		t.Errorf("sudoers not applied after SSSD failed: %v %v", st, err)
+	}
+	r.fail, r.calls = nil, nil
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil || !r.ran("systemctl restart sssd") {
+		t.Fatalf("retry: %v, %v", err, r.calls)
+	}
+	r.calls = nil
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil || r.ran("systemctl restart sssd") {
+		t.Fatalf("after retry: %v, %v", err, r.calls)
+	}
+	p.Sudo = nil
+	if err := a.Apply(ctx, st, p, false); err != nil {
+		t.Fatal(err)
 	}
 	// visudo refuses: the file in place stays.
 	r.fail = func(name string, _ []string) bool { return name == "visudo" }

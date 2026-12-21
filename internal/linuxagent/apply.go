@@ -116,28 +116,32 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	if err != nil {
 		return err
 	}
-	if changed || first {
+	// A failed restart of SSSD does not stop the rest (sudo, SSH keys):
+	// it is reported with their errors and tried again at the next run.
+	var errs []error
+	if changed || first || a.sssdRestart {
 		if !first && namesChanged(string(old), conf) {
 			// Names change form: drop what SSSD cached under the old one.
 			_, _ = a.Run(ctx, "sss_cache", "-E")
 		}
-		if _, err := a.Run(ctx, "systemctl", "enable", "sssd"); err != nil {
-			return err
+		_, err := a.Run(ctx, "systemctl", "enable", "sssd")
+		if err == nil {
+			_, err = a.Run(ctx, "systemctl", "restart", "sssd")
 		}
-		if _, err := a.Run(ctx, "systemctl", "restart", "sssd"); err != nil {
-			return fmt.Errorf("SSSD : %w", err)
+		if a.sssdRestart = err != nil; err != nil {
+			errs = append(errs, fmt.Errorf("SSSD : %w", err))
 		}
 	}
 	if err := a.applySmartCardPAM(ctx, p.SmartCard != nil, scWasOn); err != nil {
-		return fmt.Errorf("cartes à puce : %w", err)
+		errs = append(errs, fmt.Errorf("cartes à puce : %w", err))
 	}
 	if err := a.applySudo(ctx, p); err != nil {
-		return err
+		errs = append(errs, err)
 	}
 	if err := a.applySSH(ctx, p, false); err != nil {
-		return fmt.Errorf("SSH : %w", err)
+		errs = append(errs, fmt.Errorf("SSH : %w", err))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // applyTrust installs the policy's root authorities in the system's trust
@@ -383,6 +387,10 @@ func SSSDConf(p agentproto.Policy, host string) string {
 	b.WriteString("ldap_id_mapping = true\ncache_credentials = true\nkrb5_store_password_if_offline = true\ndefault_shell = /bin/bash\n")
 	// Access is decided by the LibreDS rules below, not by GPOs.
 	b.WriteString("ad_gpo_access_control = disabled\n")
+	// sudo rules are the agent's sudoers file: SSSD must not read sudoRole
+	// objects, which anyone allowed to write in a part of the directory
+	// could create.
+	b.WriteString("sudo_provider = none\n")
 	if p.ShortNames {
 		b.WriteString("use_fully_qualified_names = false\nfallback_homedir = /home/%u\n")
 	} else {

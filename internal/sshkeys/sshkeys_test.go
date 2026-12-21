@@ -136,7 +136,7 @@ func (f fakeDir) User(_ context.Context, id string) (directory.User, error) {
 func TestStore(t *testing.T) {
 	ctx := context.Background()
 	s := New(testdb.New(t))
-	alice := directory.User{GUID: "0b6f4c1e-8a62-4f0e-9d1b-2f3c4d5e6f70", Login: "C.Martin", Enabled: true}
+	alice := directory.User{GUID: "0b6f4c1e-8a62-4f0e-9d1b-2f3c4d5e6f70", Login: "C.Martin", UPN: "C.Martin@Entreprise.fr", Enabled: true}
 	svc := directory.User{GUID: "1c7a5d2f-9b73-4a1f-8e2c-3a4b5c6d7e81", Login: "svc.build", Enabled: false}
 
 	k, err := s.Add(ctx, alice, NewKey{PublicKey: ed25519Key(t, "portable"), From: []string{"192.0.2.0/24"}})
@@ -160,7 +160,7 @@ func TestStore(t *testing.T) {
 		t.Fatalf("disabled account key: %+v %v", sk, err)
 	}
 	ak, err := s.AuthorizedKeys(ctx)
-	if err != nil || len(ak) != 1 || ak[0].User != "c.martin" || len(ak[0].Keys) != 1 ||
+	if err != nil || len(ak) != 1 || ak[0].User != "c.martin" || ak[0].UPN != "c.martin@entreprise.fr" || len(ak[0].Keys) != 1 ||
 		!strings.HasPrefix(ak[0].Keys[0], `from="192.0.2.0/24" ssh-ed25519 `) {
 		t.Fatalf("authorized = %+v %v", ak, err)
 	}
@@ -227,7 +227,7 @@ func TestReconcile(t *testing.T) {
 	}
 	past := now.Add(-time.Hour)
 	expired.Expires = &past
-	renamed.Login, renamed.Enabled = "Apres", true
+	renamed.Login, renamed.Enabled, renamed.UPN = "Apres", true, "Apres@Entreprise.fr"
 	if err := s.Reconcile(ctx, fakeDir{expired.GUID: expired, renamed.GUID: renamed}); err != nil {
 		t.Fatal(err)
 	}
@@ -237,8 +237,11 @@ func TestReconcile(t *testing.T) {
 	if ks, _ := s.List(ctx, expired.GUID); len(ks) != 1 || !ks[0].Suspended {
 		t.Errorf("expired account: %+v", ks)
 	}
-	if ks, _ := s.List(ctx, renamed.GUID); len(ks) != 1 || ks[0].Suspended || ks[0].UserLogin != "apres" {
+	if ks, _ := s.List(ctx, renamed.GUID); len(ks) != 1 || ks[0].Suspended || ks[0].UserLogin != "apres" || ks[0].UserUPN != "apres@entreprise.fr" {
 		t.Errorf("renamed account: %+v", ks)
+	}
+	if ak, _ := s.AuthorizedKeys(ctx); len(ak) != 1 || ak[0].User != "apres" || ak[0].UPN != "apres@entreprise.fr" {
+		t.Errorf("authorized after reconciliation: %+v", ak)
 	}
 	// A directory that cannot answer changes nothing.
 	if err := s.Reconcile(ctx, errDir{}); err == nil {

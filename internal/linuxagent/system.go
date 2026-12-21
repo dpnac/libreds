@@ -71,6 +71,12 @@ type Linux struct {
 	// plainSudo is set once visudo refused NOTAFTER (sudo-rs): the
 	// agent then removes ended elevations itself.
 	plainSudo bool
+	// sshdChecked is the fingerprint of sshd's configuration last found
+	// to read the accounts' keys (checkKeysFile).
+	sshdChecked string
+	// sssdRestart is set while a restart of SSSD failed: tried again at
+	// the next run, even if sssd.conf did not change since.
+	sssdRestart bool
 }
 
 // StateDir is where the agent keeps its state on Linux.

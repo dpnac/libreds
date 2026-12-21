@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -217,7 +220,7 @@ func (a *Linux) applySSH(ctx context.Context, pol agentproto.Policy, reload bool
 		return err
 	}
 	if !caChanged && !confChanged && !reload {
-		return nil
+		return a.checkKeysFile(ctx, withKeys)
 	}
 	if _, err := a.Run(ctx, "sshd", "-t"); err != nil {
 		// Never leave sshd with a configuration it refuses.
@@ -231,7 +234,62 @@ func (a *Linux) applySSH(ctx context.Context, pol agentproto.Policy, reload bool
 	if confChanged || caChanged {
 		a.Log.Info("configuration SSH mise à jour", "fichier", sshdDropIn)
 	}
-	return a.reloadSSHD(ctx)
+	if err := a.reloadSSHD(ctx); err != nil {
+		return err
+	}
+	return a.checkKeysFile(ctx, withKeys)
+}
+
+// checkKeysFile asks sshd which AuthorizedKeysFile it uses, each time its
+// configuration files change: sshd keeps the first value it reads, so a
+// value set in sshd_config before its Include, or by a tool rewriting it
+// later, would hide the accounts' keys without a word.
+func (a *Linux) checkKeysFile(ctx context.Context, withKeys bool) error {
+	if !withKeys {
+		a.sshdChecked = ""
+		return nil
+	}
+	seen := a.sshdFingerprint()
+	if seen == a.sshdChecked {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sshdTestTimeout)
+	defer cancel()
+	out, err := a.Run(ctx, "sshd", "-T")
+	if err != nil {
+		return fmt.Errorf("sshd -T : %w", err)
+	}
+	if v, ok := sshdOption(out, "authorizedkeysfile"); ok && !slices.Contains(strings.Fields(v), sshKeysDir+"/%u") {
+		return fmt.Errorf("sshd cherche les clés dans « %s » sans %s/%%u : AuthorizedKeysFile est défini avant l'Include de %s ; les clés des comptes sont refusées",
+			v, sshKeysDir, sshdConfig)
+	}
+	a.sshdChecked = seen
+	return nil
+}
+
+// sshdOption reads an option of the output of sshd -T.
+func sshdOption(out []byte, name string) (string, bool) {
+	for _, l := range strings.Split(string(out), "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(l), " ")
+		if strings.EqualFold(k, name) {
+			return strings.TrimSpace(v), true
+		}
+	}
+	return "", false
+}
+
+// sshdFingerprint sums sshd_config and its drop-ins.
+func (a *Linux) sshdFingerprint() string {
+	h := sha256.New()
+	main, _ := os.ReadFile(a.path(sshdConfig))
+	h.Write(main)
+	entries, _ := os.ReadDir(a.path(sshdDropInDir))
+	for _, e := range entries {
+		data, _ := os.ReadFile(filepath.Join(a.path(sshdDropInDir), e.Name()))
+		fmt.Fprintf(h, "\x00%s\x00%d\x00", e.Name(), len(data))
+		h.Write(data)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // applySSHCA writes the user CA keys and the revocation list; it reports
@@ -273,20 +331,56 @@ func (a *Linux) removeFiles(files ...string) (bool, error) {
 	return removed, nil
 }
 
-// accountFile is the name sshd gives an account (%u): SSSD reports
-// directory names in lower case, with the domain unless short names.
-func accountFile(user string, p agentproto.Policy) (string, bool) {
-	name := strings.ToLower(strings.TrimSpace(user))
-	if !p.ShortNames {
-		name += "@" + strings.ToLower(p.Domain.Name)
+// accountFiles are the names sshd may give an account (%u): SSSD reports
+// the name the client logged in with, in lower case: the login, with the
+// domain (always without short names), NETBIOS\login or the UPN. A name
+// of a local account (/etc/passwd) is left out: NSS reads the local file
+// first, so the directory account's keys would open the local account.
+func accountFiles(u agentproto.SSHUserKeys, p agentproto.Policy, local map[string]bool) []string {
+	login := strings.ToLower(strings.TrimSpace(u.User))
+	if login == "" || strings.ContainsAny(login, "@\\") {
+		return nil
 	}
-	ok := name != "" && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "@") &&
-		!strings.ContainsFunc(name, func(r rune) bool { return r == '/' || r < ' ' || r == 0x7f })
-	return name, ok
+	domain := strings.ToLower(p.Domain.Name)
+	names := []string{login + "@" + domain}
+	if p.ShortNames {
+		names = append([]string{login}, names...)
+	}
+	if nb := strings.ToLower(p.Domain.NetBIOS); nb != "" {
+		names = append(names, nb+"\\"+login)
+	}
+	if upn := strings.ToLower(strings.TrimSpace(u.UPN)); strings.Count(upn, "@") == 1 && !strings.HasPrefix(upn, "@") && !strings.HasSuffix(upn, "@") {
+		names = append(names, upn)
+	}
+	var out []string
+	for _, n := range names {
+		ok := domain != "" || !strings.HasSuffix(n, "@")
+		ok = ok && !strings.HasPrefix(n, ".") && !strings.ContainsFunc(n, func(r rune) bool { return r == '/' || r < ' ' || r == 0x7f || r == ':' })
+		if ok && !local[n] && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
-// applySSHKeys writes one authorized_keys file per account of the policy
-// and removes the others; sshd reads them at each connection.
+// localAccounts lists the names of /etc/passwd.
+func (a *Linux) localAccounts() map[string]bool {
+	out := map[string]bool{}
+	data, err := os.ReadFile(a.path(passwdFile))
+	if err != nil {
+		return out
+	}
+	for _, l := range strings.Split(string(data), "\n") {
+		if name, _, ok := strings.Cut(l, ":"); ok && name != "" {
+			out[strings.ToLower(name)] = true
+		}
+	}
+	return out
+}
+
+// applySSHKeys writes one authorized_keys file per name of each account of
+// the policy and removes the others; sshd reads them at each connection. A
+// name two accounts claim is left out.
 func (a *Linux) applySSHKeys(p agentproto.Policy) error {
 	dir := a.path(sshKeysDir)
 	if len(p.SSHKeys) == 0 {
@@ -301,11 +395,13 @@ func (a *Linux) applySSHKeys(p agentproto.Policy) error {
 	if err := mkdirPublic(dir); err != nil {
 		return err
 	}
-	want := map[string]bool{}
-	written := 0
+	local := a.localAccounts()
+	files := map[string]string{}
+	owner := map[string]string{}
+	clash := map[string]bool{}
 	for _, u := range p.SSHKeys {
-		name, ok := accountFile(u.User, p)
-		if !ok {
+		names := accountFiles(u, p, local)
+		if len(names) == 0 {
 			a.Log.Warn("compte ignoré pour les clés SSH", "compte", u.User)
 			continue
 		}
@@ -316,14 +412,27 @@ func (a *Linux) applySSHKeys(p agentproto.Policy) error {
 				b.WriteString(k + "\n")
 			}
 		}
-		want[name] = true
+		for _, n := range names {
+			if o, ok := owner[n]; ok && o != u.User {
+				clash[n] = true
+				continue
+			}
+			owner[n], files[n] = u.User, b.String()
+		}
+	}
+	for n := range clash {
+		a.Log.Warn("nom porté par deux comptes : clés SSH non écrites sous ce nom", "nom", n)
+		delete(files, n)
+	}
+	written := 0
+	for name, content := range files {
 		f := filepath.Join(dir, name)
-		if cur, err := os.ReadFile(f); err == nil && string(cur) == b.String() {
-			if st, err := os.Stat(f); err == nil && st.Mode().Perm() == 0o644 {
+		if cur, err := os.ReadFile(f); err == nil && string(cur) == content {
+			if st, err := os.Lstat(f); err == nil && st.Mode().IsRegular() && st.Mode().Perm() == 0o644 {
 				continue
 			}
 		}
-		if err := agent.WriteAtomic(f, []byte(b.String()), 0o644); err != nil {
+		if err := agent.WriteAtomic(f, []byte(content), 0o644); err != nil {
 			return err //nolint:wrapcheck // explicit.
 		}
 		written++
@@ -334,7 +443,7 @@ func (a *Linux) applySSHKeys(p agentproto.Policy) error {
 	}
 	removed := 0
 	for _, e := range entries {
-		if !want[e.Name()] {
+		if _, ok := files[e.Name()]; !ok {
 			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return fmt.Errorf("retirer %s : %w", e.Name(), err)
 			}
@@ -342,7 +451,7 @@ func (a *Linux) applySSHKeys(p agentproto.Policy) error {
 		}
 	}
 	if written > 0 || removed > 0 {
-		a.Log.Info("clés SSH des comptes mises à jour", "comptes", len(want), "écrits", written, "retirés", removed)
+		a.Log.Info("clés SSH des comptes mises à jour", "fichiers", len(files), "écrits", written, "retirés", removed)
 	}
 	return nil
 }

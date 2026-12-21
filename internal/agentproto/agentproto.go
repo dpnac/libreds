@@ -146,6 +146,11 @@ type SSHUserKeys struct {
 	// it unless ShortNames.
 	User string   `json:"user"`
 	Keys []string `json:"keys"`
+	// UPN is the account's userPrincipalName, lower case; empty if none.
+	// sshd looks the keys up under the name the client logged in with, so
+	// the agent also writes them under login@domain, NETBIOS\login and
+	// the UPN (0.15.1 and later).
+	UPN string `json:"upn,omitempty"`
 }
 
 // SmartCardPolicy lets the computer accept smart card logon: the

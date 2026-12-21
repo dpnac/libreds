@@ -61,6 +61,8 @@ type Key struct {
 	ID        string `json:"id"`
 	UserID    string `json:"user_id"`
 	UserLogin string `json:"user_login"`
+	// UserUPN is sent to the agents with the keys.
+	UserUPN string `json:"-"`
 	// PublicKey is "type base64", without options nor comment.
 	PublicKey   string `json:"public_key"`
 	Type        string `json:"type"`
@@ -263,12 +265,12 @@ func safeComment(c string) string {
 
 // ------------------------------------------------------------ store
 
-const keyCols = `id, user_id::text, user_login, public_key, key_type, bits, fingerprint, comment, from_hosts,
+const keyCols = `id, user_id::text, user_login, user_upn, public_key, key_type, bits, fingerprint, comment, from_hosts,
 suspended, created_at, created_by, updated_at`
 
 func scanKey(row pgx.Row) (Key, error) {
 	var k Key
-	err := row.Scan(&k.ID, &k.UserID, &k.UserLogin, &k.PublicKey, &k.Type, &k.Bits, &k.Fingerprint, &k.Comment, &k.From,
+	err := row.Scan(&k.ID, &k.UserID, &k.UserLogin, &k.UserUPN, &k.PublicKey, &k.Type, &k.Bits, &k.Fingerprint, &k.Comment, &k.From,
 		&k.Suspended, &k.CreatedAt, &k.CreatedBy, &k.UpdatedAt)
 	return k, err //nolint:wrapcheck // wrapped by callers.
 }
@@ -332,9 +334,9 @@ func (s *Store) Add(ctx context.Context, u directory.User, in NewKey) (Key, erro
 		}
 		var err error
 		k, err = scanKey(tx.QueryRow(ctx, `
-INSERT INTO user_ssh_keys (user_id, user_login, public_key, key_type, bits, fingerprint, comment, from_hosts, suspended, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING `+keyCols, u.GUID, strings.ToLower(u.Login), p.line, p.typ, p.bits, p.fingerprint, comment, from, !usable(u, s.now()), actor.Name))
+INSERT INTO user_ssh_keys (user_id, user_login, public_key, key_type, bits, fingerprint, comment, from_hosts, suspended, created_by, user_upn)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING `+keyCols, u.GUID, strings.ToLower(u.Login), p.line, p.typ, p.bits, p.fingerprint, comment, from, !usable(u, s.now()), actor.Name, strings.ToLower(u.UPN)))
 		if isUnique(err) {
 			return ErrExists
 		}
@@ -531,7 +533,8 @@ type UserLookup interface {
 // or expired, and follow a renamed login. A directory that cannot answer
 // changes nothing.
 func (s *Store) Reconcile(ctx context.Context, dir UserLookup) error {
-	rows, err := s.pool.Query(ctx, `SELECT user_id::text, min(user_login), bool_and(suspended), bool_or(suspended)
+	rows, err := s.pool.Query(ctx, `SELECT user_id::text, min(user_login), bool_and(suspended), bool_or(suspended),
+  min(user_upn), max(user_upn)
 FROM user_ssh_keys GROUP BY user_id`)
 	if err != nil {
 		return fmt.Errorf("list SSH key owners: %w", err)
@@ -540,10 +543,12 @@ FROM user_ssh_keys GROUP BY user_id`)
 		id, login     string
 		allSuspended  bool
 		someSuspended bool
+		upnMin        string
+		upnMax        string
 	}
 	owners, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (owner, error) {
 		var o owner
-		err := r.Scan(&o.id, &o.login, &o.allSuspended, &o.someSuspended)
+		err := r.Scan(&o.id, &o.login, &o.allSuspended, &o.someSuspended, &o.upnMin, &o.upnMax)
 		return o, err //nolint:wrapcheck // wrapped below.
 	})
 	if err != nil {
@@ -563,6 +568,13 @@ FROM user_ssh_keys GROUP BY user_id`)
 		if login := strings.ToLower(u.Login); login != "" && login != o.login {
 			if err := s.rename(ctx, o.id, o.login, login); err != nil {
 				return err
+			}
+		}
+		// The UPN follows the directory: names the agents write the keys
+		// under, not a credential (no audit entry).
+		if upn := strings.ToLower(u.UPN); upn != o.upnMin || upn != o.upnMax {
+			if _, err := s.pool.Exec(ctx, `UPDATE user_ssh_keys SET user_upn = $2 WHERE user_id::text = $1`, o.id, upn); err != nil {
+				return fmt.Errorf("update SSH key owner UPN: %w", err)
 			}
 		}
 		switch ok := usable(u, s.now()); {
@@ -616,7 +628,7 @@ func (s *Store) AuthorizedKeys(ctx context.Context) ([]agentproto.SSHUserKeys, e
 	out := []agentproto.SSHUserKeys{}
 	for _, k := range ks {
 		if n := len(out); n == 0 || out[n-1].User != k.UserLogin {
-			out = append(out, agentproto.SSHUserKeys{User: k.UserLogin})
+			out = append(out, agentproto.SSHUserKeys{User: k.UserLogin, UPN: k.UserUPN})
 		}
 		last := &out[len(out)-1]
 		last.Keys = append(last.Keys, AuthorizedLine(k))

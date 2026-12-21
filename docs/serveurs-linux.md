@@ -186,7 +186,8 @@ de l'annuaire et installe le certificat d'hôte du serveur.
 ## Clés SSH des comptes
 
 Depuis l'agent 0.10.2, les clés publiques enregistrées sur la fiche des comptes (ou dans Mon espace) sont
-écrites dans `/etc/ssh/libreds_authorized_keys/<compte>` et ajoutées à `AuthorizedKeysFile` : un compte,
+écrites dans `/etc/ssh/libreds_authorized_keys/<nom>` (un fichier par forme du nom : court, `nom@domaine`,
+`DOMAINE\nom`, UPN) et ajoutées à `AuthorizedKeysFile` : un compte,
 y compris un compte de service pour un agent ou un automate, se connecte par clé là où les règles d'accès
 l'autorisent. Voir [ssh.md](ssh.md#clés-publiques-des-comptes).
 
@@ -236,8 +237,11 @@ jeton.
 
 ## Limites
 
-- Les règles sudo sont écrites par l'agent dans `/etc/sudoers.d/libreds` ; leur stockage en objets
-  `sudoRole` dans l'annuaire (lus par SSSD) viendra avec les groupes de commandes.
+- Les règles sudo sont écrites par l'agent dans `/etc/sudoers.d/libreds`. Depuis l'agent 0.15.1, SSSD ne lit
+  plus de règles sudo dans l'annuaire (`sudo_provider = none`) : sans cela, quiconque peut créer un objet
+  `sudoRole` dans une partie de l'annuaire pourrait se donner des droits sudo sur les serveurs.
+- Si SSSD ne redémarre pas après un changement de configuration, l'agent applique tout de même les règles
+  sudo et les clés SSH, signale l'erreur dans la console et réessaie à la synchronisation suivante.
 - Les règles visent des groupes ; pas encore d'utilisateurs isolés ni de groupes de serveurs.
 - Ordinateurs Windows : voir [ordinateurs-windows.md](ordinateurs-windows.md).
 - Sur les contrôleurs, seules les règles sudo « Tous les ordinateurs » s'appliquent ; une règle limitée à

@@ -38,8 +38,8 @@ Connecteurs derrière des interfaces Go (`UserProvider`, `GroupProvider`, `DNSPr
 `DeviceProvider`, `SSOProvider`, `PKIProvider`, `ProvisioningTarget`) pour rester interchangeables.
 
 Accès Samba AD : LDAPS (go-ldap) + `samba-tool` pour ce que LDAP ne couvre pas
-(provision, join, GPO, DNS si besoin). Règles sudo stockées en objets `sudoRole` (schéma sudo),
-lues par SSSD (`sudo_provider = ad`).
+(provision, join, GPO, DNS si besoin). Règles sudo écrites par l'agent dans `/etc/sudoers.d/libreds`
+(SSSD en `sudo_provider = none` : jamais de `sudoRole` lu dans l'annuaire).
 
 ## Packaging et distribution
 
@@ -438,7 +438,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `deleted`, nouvelle interface `CredentialRestorer` à la réactivation) et `Reconcile` toutes les 2 min (compte
   disparu, désactivé ou expiré, renommé). `Policy.SSHKeys` (`agentproto.SSHUserKeys`, `devices.Service.SSHKeys`)
   envoyé seulement si l'agent annonce `FeatureSSHKeys` (`agent.SSHKeysSystem`), `policy(deviceID, facts)`.
-  `linuxagent/ssh.go` : `/etc/ssh/libreds_authorized_keys/<compte>` (nom selon `ShortNames`, `accountFile`),
+  `linuxagent/ssh.go` : `/etc/ssh/libreds_authorized_keys/<nom>` (0.15.1 : un fichier par forme du nom, `accountFiles` :
+  court si `ShortNames`, `nom@domaine`, `netbios\nom`, UPN (`SSHUserKeys.UPN`, `user_ssh_keys.user_upn`, migration `0050`,
+  suivie par `Reconcile`) ; noms de `/etc/passwd` et noms portés par deux comptes écartés ; `checkKeysFile` : `sshd -T`
+  à chaque changement de la configuration de sshd), SSSD non bloquant (`sssdRestart`, `errors.Join`),
   `SSHDConf(SSHDOptions)` avec `AuthorizedKeysFile` (valeur en place + dossier, `keysFiles` refuse un drop-in lu
   avant `libreds.conf` qui la définit). API `/users/{id}/ssh-keys` (`users.read` / `users.write` + `guardPrivileged`)
   et `/account/ssh-keys` ; console `#lib/components/SSHKeys.svelte`. Test réel : `TestRealSSHD`.

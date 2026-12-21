@@ -216,7 +216,7 @@ func TestApplySSHKeys(t *testing.T) {
 	if err := a.applySSH(ctx, pol, false); err != nil || len(r.calls) != 0 {
 		t.Fatalf("keys changed: %v, %v", err, r.calls)
 	}
-	if entries, _ := os.ReadDir(a.path(sshKeysDir)); len(entries) != 1 || entries[0].Name() != "c.martin" {
+	if entries, _ := os.ReadDir(a.path(sshKeysDir)); len(entries) != 2 || entries[0].Name() != "c.martin" || entries[1].Name() != "c.martin@entreprise.lan" {
 		t.Errorf("files after change = %v", entries)
 	}
 	// With the authority too.
@@ -253,6 +253,112 @@ func TestApplySSHKeys(t *testing.T) {
 		if _, err := os.Stat(a.path(f)); !os.IsNotExist(err) {
 			t.Errorf("%s still there", f)
 		}
+	}
+}
+
+func TestAccountFiles(t *testing.T) {
+	p := agentproto.Policy{Domain: agentproto.Domain{Name: "Entreprise.lan", NetBIOS: "ENTREPRISE"}, ShortNames: true}
+	local := map[string]bool{"root": true, "admin.local": true}
+	for _, c := range []struct {
+		u    agentproto.SSHUserKeys
+		long bool
+		want string
+	}{
+		{agentproto.SSHUserKeys{User: "Agent.Build", UPN: "Agent.Build@Entreprise.fr"}, false,
+			`agent.build agent.build@entreprise.lan entreprise\agent.build agent.build@entreprise.fr`},
+		{agentproto.SSHUserKeys{User: "agent.build", UPN: "agent.build@entreprise.lan"}, false,
+			`agent.build agent.build@entreprise.lan entreprise\agent.build`},
+		// Without short names, the bare login may be a local account.
+		{agentproto.SSHUserKeys{User: "agent.build", UPN: "build@entreprise.fr"}, true,
+			`agent.build@entreprise.lan entreprise\agent.build build@entreprise.fr`},
+		// A local account keeps its name.
+		{agentproto.SSHUserKeys{User: "admin.local"}, false, `admin.local@entreprise.lan entreprise\admin.local`},
+		{agentproto.SSHUserKeys{User: "c.roux", UPN: "@x"}, false, `c.roux c.roux@entreprise.lan entreprise\c.roux`},
+		{agentproto.SSHUserKeys{User: "../etc"}, false, ``},
+		{agentproto.SSHUserKeys{User: "a@b"}, false, ``},
+		{agentproto.SSHUserKeys{User: ""}, false, ``},
+	} {
+		q := p
+		q.ShortNames = !c.long
+		if got := strings.Join(accountFiles(c.u, q, local), " "); got != c.want {
+			t.Errorf("accountFiles(%+v) = %q; want %q", c.u, got, c.want)
+		}
+	}
+}
+
+func TestApplySSHKeysNames(t *testing.T) {
+	r := &fakeRunner{}
+	a := newTestAgent(t, r)
+	_, k1 := sshKey(t)
+	_, k2 := sshKey(t)
+	if err := os.MkdirAll(a.path("/etc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(passwdFile), []byte("root:x:0:0::/root:/bin/bash\nc.roux:x:1000:1000::/home/c.roux:/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pol := agentproto.Policy{Domain: agentproto.Domain{Name: "entreprise.lan", NetBIOS: "ENTREPRISE"}, ShortNames: true, SSHKeys: []agentproto.SSHUserKeys{
+		{User: "agent.build", UPN: "agent.build@entreprise.fr", Keys: []string{k1}},
+		{User: "c.roux", Keys: []string{k2}},
+		// Its UPN is another account's name: written under neither.
+		{User: "e.moreau", UPN: "agent.build@entreprise.fr", Keys: []string{k2}},
+	}}
+	if err := a.applySSHKeys(pol); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	entries, _ := os.ReadDir(a.path(sshKeysDir))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	want := `agent.build agent.build@entreprise.lan c.roux@entreprise.lan e.moreau e.moreau@entreprise.lan entreprise\agent.build entreprise\c.roux entreprise\e.moreau`
+	if got := strings.Join(names, " "); got != want {
+		t.Errorf("files = %q; want %q", got, want)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.path(sshKeysDir), "agent.build@entreprise.lan")); string(b) != header+k1+"\n" {
+		t.Errorf("keys = %q", b)
+	}
+}
+
+func TestCheckKeysFile(t *testing.T) {
+	out := "port 22\nauthorizedkeysfile .ssh/authorized_keys\npasswordauthentication yes\n"
+	calls := 0
+	a := newTestAgent(t, &fakeRunner{})
+	a.Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		calls++
+		return []byte(out), nil
+	}
+	ctx := context.Background()
+	if err := os.MkdirAll(a.path(sshdDropInDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(a.path(sshdConfig), []byte("AuthorizedKeysFile .ssh/authorized_keys\nInclude /etc/ssh/sshd_config.d/*.conf\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.checkKeysFile(ctx, true); err == nil || !strings.Contains(err.Error(), "Include") {
+		t.Fatalf("err = %v", err)
+	}
+	// Still wrong: asked again at each run.
+	if err := a.checkKeysFile(ctx, true); err == nil || calls != 2 {
+		t.Fatalf("again: %v, %d calls", err, calls)
+	}
+	out = "authorizedkeysfile .ssh/authorized_keys " + sshKeysDir + "/%u\n"
+	if err := a.checkKeysFile(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	// Same configuration: not asked again; changed: asked again.
+	if err := a.checkKeysFile(ctx, true); err != nil || calls != 3 {
+		t.Fatalf("unchanged: %v, %d calls", err, calls)
+	}
+	if err := os.WriteFile(filepath.Join(a.path(sshdDropInDir), "50-local.conf"), []byte("PasswordAuthentication no\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.checkKeysFile(ctx, true); err != nil || calls != 4 {
+		t.Fatalf("changed: %v, %d calls", err, calls)
+	}
+	// Without keys: nothing asked.
+	if err := a.checkKeysFile(ctx, false); err != nil || calls != 4 {
+		t.Fatalf("without keys: %v, %d calls", err, calls)
 	}
 }
 
