@@ -508,6 +508,19 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `dirsvc.SetManagedGroups` : `ChangeMembers` → `409 managed_group`, création d'utilisateur sans les groupes gérés,
   `Group.AutoMembership`, `DeleteGroup` → `ForgetGroup`. API `/auto-groups` (`users.read` / `groups.write`, audit
   `auto_group.*`) ; console `web/src/routes/auto-membership`. Doc `docs/adhesion-automatique.md`.
+- Webhooks (0.14.0, migration `0048`, tables `webhooks`, `webhook_deliveries`) : déclencheur `audit_events_webhooks`
+  (`webhook_enqueue()`, dans la transaction de l'audit) ; événements `*`, action exacte ou `famille.*`, échecs si
+  `include_failures`, jamais `webhook.test`, webhooks actifs seulement. `internal/webhooks` : secret `lds_whs_` scellé
+  (données associées `webhook:<id>`, `secret_hint`), ancien gardé 24 h (`previous_secret`, deux `v1=`) ; signature
+  `v1=<hex HMAC-SHA256(secret, "<ts>.<corps>")>` ; URL `https` (`http` boucle locale), sans identifiants ni fragment,
+  `RedactURL` dans l'audit ; 20 webhooks. `Run` sur le primaire (2 s, `FOR UPDATE SKIP LOCKED`, bail 5 min, 50 envois,
+  séquentiel par webhook), confiance système + CA interne (`CAFile`) + `ca_certificate`, redirections refusées,
+  10 s ; reprises 1 min → 12 h, 8 essais puis `failed` ; codes `http_status|redirect|timeout|dns|refused|connection|
+  tls|tls_certificate|invalid_url` (messages jamais gardés) ; envois terminés effacés après 30 jours. Permission
+  `webhooks.write` (« * » seulement, hors `Known`), audit `webhook.*`. `GET /api/openapi.json` (JSON de la spec,
+  `info.version` = version ; une clé en double dans `openapi.yaml` le casse : `TestOpenAPIJSON`). Console
+  `web/src/routes/api-webhooks` (explorateur : `openapi.ts`, `Explorer.svelte`, `Schema.svelte`, `Try.svelte` ;
+  modifications seulement après autorisation). Doc `docs/api-webhooks.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à
