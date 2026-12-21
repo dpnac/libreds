@@ -304,7 +304,11 @@ Console → **Boîtes partagées** → *Nouvelle boîte* : nom affiché, adresse
 mot de passe aléatoire que personne ne connaît : on ne s'y connecte jamais. La console refuse de
 réinitialiser son mot de passe, de le réactiver, d'y déplacer ou d'y créer un utilisateur ordinaire.
 
-*Accès* donne, à des utilisateurs ou à des groupes (imbriqués compris, « Domain Users » = tout le
+Les **membres** de la boîte s'ajoutent ensuite : la fenêtre *Membres et accès* s'ouvre dès la création
+(bouton *Créer et ajouter des membres*), puis reste disponible par le bouton du même nom sur la ligne de la
+boîte. Une boîte sans membre est signalée « Aucun membre » : personne ne la lit.
+
+*Membres et accès* donne, à des utilisateurs ou à des groupes (imbriqués compris, « Domain Users » = tout le
 monde) :
 
 | Droit | IMAP (Dovecot) |

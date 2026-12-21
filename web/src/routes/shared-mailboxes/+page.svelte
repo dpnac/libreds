@@ -62,7 +62,7 @@
 				toast(`Boîte « ${fName.trim()} » enregistrée`);
 			} else {
 				const created = await api<SharedMailbox>('POST', '/shared-mailboxes', { name: fName.trim(), mail: fMail.trim(), aliases });
-				toast(`Boîte « ${created.name} » créée : donnez maintenant les accès`);
+				toast(`Boîte « ${created.name} » créée : ajoutez maintenant ses membres`);
 				editor = null;
 				await load();
 				openAccess(created);
@@ -149,7 +149,7 @@
 			await api('PUT', `/shared-mailboxes/${access.id}/access`, {
 				grants: kept.map((r) => ({ principal_id: r.principal_id, access: r.access, send_as: r.send_as }))
 			});
-			toast(`Accès à « ${access.name} » enregistrés`);
+			toast(`Membres et accès de « ${access.name} » enregistrés`);
 			access = null;
 			await load();
 		} catch (err) {
@@ -171,6 +171,10 @@
 			compte désactivé de l’annuaire, sans mot de passe utilisable : personne ne s’y connecte. Les droits (lecture, accès complet, envoi en tant
 			que la boîte) sont donnés à des utilisateurs ou à des groupes, et appliqués par le serveur de messagerie.
 		</p>
+		<p>
+			Les membres s’ajoutent après la création : la fenêtre <b>Membres et accès</b> s’ouvre aussitôt, puis reste accessible par le bouton du même nom
+			sur la ligne de la boîte.
+		</p>
 	</div>
 	{#if canWrite}<button type="button" class="btnp" onclick={() => openEditor(null)}>+ Nouvelle boîte</button>{/if}
 </div>
@@ -185,7 +189,7 @@
 		<div style="overflow-x: auto">
 			<table class="t" style="min-width: 760px">
 				<thead>
-					<tr><th>Boîte</th><th>Adresses</th><th>Accès</th><th>Créée</th>{#if canWrite}<th></th>{/if}</tr>
+					<tr><th>Boîte</th><th>Adresses</th><th>Membres et accès</th><th>Créée</th>{#if canWrite}<th></th>{/if}</tr>
 				</thead>
 				<tbody>
 					{#each shown as b (b.id)}
@@ -203,21 +207,31 @@
 										<span class="muted">— {grantText(g)}</span>
 									</div>
 								{:else}
-									<span class="muted">Personne</span>
+									<span class="chip warn">Aucun membre</span>
+									<div class="muted">Personne ne lit cette boîte.</div>
 								{/each}
 								{#if b.grants.length}<div class="muted">{b.members} personne{b.members > 1 ? 's' : ''} en tout</div>{/if}
 							</td>
 							<td class="small" style="white-space: nowrap">{formatDate(b.created)}</td>
 							{#if canWrite}
 								<td style="text-align: right; white-space: nowrap">
-									<button type="button" class="btn sm" onclick={() => openAccess(b)}>Accès</button>
+									<button type="button" class="btn sm" onclick={() => openAccess(b)}>Membres et accès</button>
 									<button type="button" class="lnk" onclick={() => openEditor(b)}>Modifier</button> ·
 									<button type="button" class="lnk bad-t" onclick={() => remove(b)}>Supprimer</button>
 								</td>
 							{/if}
 						</tr>
 					{:else}
-						<tr><td colspan="5" class="muted small">{boxes.length ? 'Aucune boîte ne correspond.' : 'Aucune boîte partagée.'}</td></tr>
+						<tr>
+							<td colspan="5" class="muted small">
+								{#if boxes.length}
+									Aucune boîte ne correspond.
+								{:else}
+									Aucune boîte partagée. Créez-en une avec « + Nouvelle boîte » : la fenêtre <b>Membres et accès</b> s’ouvre ensuite pour y ajouter
+									les utilisateurs ou les groupes qui la lisent.
+								{/if}
+							</td>
+						</tr>
 					{/each}
 				</tbody>
 			</table>
@@ -252,23 +266,23 @@
 			{#if !editor.box}
 				<p class="muted small" style="margin: 0">
 					Le compte est créé désactivé dans l’OU « Boîtes partagées » (créée au premier usage), avec un mot de passe aléatoire que personne ne
-					connaît.
+					connaît. Étape suivante : ajouter ses membres.
 				</p>
 			{/if}
 			{#if fError}<div class="alert error">{fError}</div>{/if}
 			<div class="row" style="justify-content: flex-end">
 				<button type="button" class="btn" onclick={() => (editor = null)}>Annuler</button>
-				<button type="submit" class="btnp" disabled={busy || !fName.trim() || !fMail.trim()}>{editor.box ? 'Enregistrer' : 'Créer'}</button>
+				<button type="submit" class="btnp" disabled={busy || !fName.trim() || !fMail.trim()}>{editor.box ? 'Enregistrer' : 'Créer et ajouter des membres'}</button>
 			</div>
 		</form>
 	</Modal>
 {/if}
 
 {#if access}
-	<Modal title={`Accès à « ${access.name} »`} wide onclose={() => (access = null)}>
+	<Modal title={`Membres et accès de « ${access.name} »`} wide onclose={() => (access = null)}>
 		<div class="stack">
 			<p class="muted small" style="margin: 0">
-				<b>Lecture</b> : lire et marquer comme lu. <b>Accès complet</b> : aussi classer, supprimer, créer des dossiers. <b>Envoyer en tant que</b> :
+				Ajoutez les utilisateurs ou les groupes qui lisent la boîte, puis choisissez leur droit. <b>Lecture</b> : lire et marquer comme lu. <b>Accès complet</b> : aussi classer, supprimer, créer des dossiers. <b>Envoyer en tant que</b> :
 				écrire avec l’adresse <span class="mono">{access.mail}</span> comme expéditeur. Un groupe donne ses droits à ses membres actifs, groupes
 				imbriqués compris ; une personne présente plusieurs fois garde le droit le plus large.
 			</p>
