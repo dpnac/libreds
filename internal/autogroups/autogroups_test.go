@@ -167,6 +167,7 @@ type fakeDir struct {
 	ous     []directory.OU
 	fail    error
 	applied int
+	onApply func() // called after each change of members
 }
 
 func (d *fakeDir) Users(context.Context) ([]directory.User, error) {
@@ -210,6 +211,9 @@ func (d *fakeDir) ApplyManagedMembers(_ context.Context, id string, add, remove 
 	g := d.groups[strings.ToLower(id)]
 	g.Members = slices.DeleteFunc(g.Members, func(m string) bool { return slices.Contains(remove, m) })
 	g.Members = append(g.Members, add...)
+	if d.onApply != nil {
+		d.onApply()
+	}
 	return nil
 }
 
@@ -404,6 +408,41 @@ func TestService(t *testing.T) {
 }
 
 func ptr2(b bool) *bool { return &b }
+
+// A run whose context ends while the members change still records its
+// state and audit entry: the change has been made.
+func TestSyncRecordsAfterCancel(t *testing.T) {
+	ventes := "OU=Ventes," + base
+	dir := &fakeDir{
+		users: []directory.User{user("u1", "a.dupont", ventes, nil)},
+		groups: map[string]*directory.Group{
+			"g1": {GUID: "g1", Name: "Ventes", DN: "CN=Ventes,OU=Groupes," + base},
+		},
+		ous: []directory.OU{{GUID: "OU-V", DN: ventes}},
+	}
+	s := New(testdb.New(t), dir)
+	actor := audit.WithActor(context.Background(), audit.Actor{Name: "admin"})
+	under := []Condition{{Attribute: AttrOU, Operator: OpUnder, Values: []string{"OU-V"}}}
+	disabled := false
+	gid := "g1"
+	if _, _, err := s.Create(actor, Input{GroupID: &gid, Conditions: &under, Enabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(actor)
+	defer cancel()
+	dir.onApply = cancel
+	res, err := s.SyncGroup(ctx, "g1")
+	if err != nil || res.AddedCount != 1 {
+		t.Fatalf("result = %+v, %v", res, err)
+	}
+	r, err := s.Get(context.Background(), "g1")
+	if err != nil || r.LastRunAt == nil || r.LastAdded != 1 {
+		t.Fatalf("rule = %+v, %v", r, err)
+	}
+	if got := auditActions(t, s); !slices.Contains(got, "auto_group.sync:success:") {
+		t.Fatalf("audit = %v", got)
+	}
+}
 
 func waitFor(t *testing.T, ok func() bool) {
 	t.Helper()

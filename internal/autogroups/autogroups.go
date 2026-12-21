@@ -844,6 +844,9 @@ func (s *Service) sync(ctx context.Context, snap snapshot, r Rule) (Result, erro
 	if g.Name != "" {
 		name = g.Name
 	}
+	// The members may have changed already: record the run and its audit
+	// entry even when the service is stopping.
+	ctx = context.WithoutCancel(ctx)
 	err = db.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 UPDATE auto_groups SET group_name = $2, last_run_at = $3, last_added = $4, last_removed = $5, last_error = $6
