@@ -497,6 +497,17 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `GET /sign-ins`. Adresse = `audit.ActorFrom` (`http.trusted_proxies`, relais d'un réplica). `DeleteClient` → `forgetCAApp`.
   API `/policies/conditional-access` (`sso.read` / `policies.write`, audit `ca_rule.*`, `ca_network.*`, `409 network_in_use`) ;
   console `web/src/routes/conditional-access`. La console d'administration n'est pas concernée. Doc `docs/acces-conditionnel.md`.
+- Adhésion automatique (0.13.0, migration `0047`, table `auto_groups` clé `group_guid` en minuscules) : `internal/autogroups`
+  (une règle par groupe, `match` `all`|`any`, conditions `attribute`/`operator`/`values` ; attributs `department`, `title`,
+  `company`, `office`, `city`, `country`, `employee_type` (`samba` : `company`, `physicalDeliveryOfficeName`, `l`, `co`,
+  `employeeType`), `mail_domain`, `ou` (GUID, sous-OU comprises), `state` ; 20 conditions, 50 valeurs). Groupe géré =
+  ni intégré ni privilégié (`directory.PrivilegedGroups`, parents par `dirsvc.GroupParents`) ; comptes intégrés et boîtes
+  partagées jamais ajoutés, tout autre membre non conforme retiré (`ApplyManagedMembers`, sans audit propre). Erreur
+  (`last_error` : `group_missing`, `privileged`, `builtin`, `unknown_ou`, `no_accounts`, `directory`) = rien changé, audit
+  `auto_group.sync` à l'apparition seulement. `Run` sur le primaire (5 min + `dirsvc.changed()` après 3 s de calme) ;
+  `dirsvc.SetManagedGroups` : `ChangeMembers` → `409 managed_group`, création d'utilisateur sans les groupes gérés,
+  `Group.AutoMembership`, `DeleteGroup` → `ForgetGroup`. API `/auto-groups` (`users.read` / `groups.write`, audit
+  `auto_group.*`) ; console `web/src/routes/auto-membership`. Doc `docs/adhesion-automatique.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

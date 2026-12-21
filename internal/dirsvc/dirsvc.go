@@ -57,6 +57,8 @@ type Service struct {
 	sessions CredentialRevoker
 	// certs revokes a leaving user's SSH certificates.
 	certs []CertificateRevoker
+	// managed is the automatic membership service.
+	managed ManagedGroups
 }
 
 // CertificateRevoker revokes the certificates issued to a user that are

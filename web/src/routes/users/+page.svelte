@@ -218,7 +218,22 @@
 	let edAliases = $state('');
 	let sentAliases: string[] = [];
 	let editing = $state<DirUser | null>(null);
-	let ed = $state({ given_name: '', family_name: '', display_name: '', mail: '', title: '', department: '', phone: '', mobile: '', description: '' });
+	let ed = $state({
+		given_name: '',
+		family_name: '',
+		display_name: '',
+		mail: '',
+		title: '',
+		department: '',
+		company: '',
+		office: '',
+		city: '',
+		country: '',
+		employee_type: '',
+		phone: '',
+		mobile: '',
+		description: ''
+	});
 	let edError = $state('');
 	// Expiry: a password that never expires, and the account's last day.
 	let edNever = $state(false);
@@ -240,6 +255,11 @@
 			mail: u.mail,
 			title: u.title,
 			department: u.department,
+			company: u.company ?? '',
+			office: u.office ?? '',
+			city: u.city ?? '',
+			country: u.country ?? '',
+			employee_type: u.employee_type ?? '',
 			phone: u.phone,
 			mobile: u.mobile,
 			description: u.description
@@ -494,7 +514,7 @@
 		}
 	}
 
-	const securityGroups = $derived(groups.filter((g) => !isSystem(g) || g.name === 'Domain Admins'));
+	const securityGroups = $derived(groups.filter((g) => (!isSystem(g) || g.name === 'Domain Admins') && !g.auto_membership));
 	const templateGroups = $derived(templates.find((x) => String(x.id) === cTemplate)?.groups ?? []);
 
 	// On narrow screens the detail panel sits below the list: bring it into view.
@@ -598,6 +618,8 @@
 					<dt>UPN</dt><dd class="mono">{u.upn || '—'}</dd>
 					<dt>OU</dt><dd>{ouPath(u.ou, base)}</dd>
 					<dt>DN</dt><dd class="mono dn">{u.dn}</dd>
+					{#if u.company || u.employee_type}<dt>Société</dt><dd>{[u.company, u.employee_type].filter(Boolean).join(' · ')}</dd>{/if}
+					{#if u.office || u.city || u.country}<dt>Lieu</dt><dd>{[u.office, u.city, u.country].filter(Boolean).join(' · ')}</dd>{/if}
 					{#if u.phone || u.mobile}<dt>Téléphone</dt><dd>{[u.phone, u.mobile].filter(Boolean).join(' · ')}</dd>{/if}
 					<dt>Mot de passe</dt><dd>{u.must_change_password ? 'à changer à la prochaine connexion' : u.password_last_set ? 'changé ' + relative(u.password_last_set) : '—'}{#if u.password_never_expires}<br /><span class="chip">n’expire jamais</span>{:else if u.password_expires && !u.must_change_password}<br /><span class="muted">expire le {day(u.password_expires)}</span>{/if}</dd>
 					{#if u.expires}<dt>Compte</dt><dd>{#if new Date(u.expires).getTime() <= Date.now()}<span class="chip bad">expiré</span>{:else}actif jusqu’au {day(lastDay(u.expires) + 'T12:00:00')} inclus{/if}</dd>{/if}
@@ -609,13 +631,13 @@
 					<b class="small">Groupes</b>
 					<div class="row" style="gap: 6px">
 						{#each u.member_of ?? [] as g (g)}
-							<span class="chip gchip">{groupName(g)}{#if can('groups.write')}<button type="button" class="x" aria-label="Retirer de {groupName(g)}" onclick={() => removeFromGroup(u, g)}>✕</button>{/if}</span>
+							<span class="chip gchip">{groupName(g)}{#if can('groups.write') && !groupMap.get(g.toLowerCase())?.auto_membership}<button type="button" class="x" aria-label="Retirer de {groupName(g)}" onclick={() => removeFromGroup(u, g)}>✕</button>{/if}</span>
 						{:else}<span class="muted small">Aucun groupe (hors Domain Users).</span>{/each}
 					</div>
 					{#if can('groups.write')}
 						<select class="inp" aria-label="Ajouter à un groupe" onchange={(e) => { addToGroup(u, e.currentTarget.value); e.currentTarget.value = ''; }}>
 							<option value="">Ajouter à un groupe…</option>
-							{#each groups.filter((g) => !(u.member_of ?? []).some((m) => sameDN(m, g.dn)) && (!isSystem(g) || showBuiltin)) as g (g.id)}<option value={g.dn}>{g.name}</option>{/each}
+							{#each groups.filter((g) => !g.auto_membership && !(u.member_of ?? []).some((m) => sameDN(m, g.dn)) && (!isSystem(g) || showBuiltin)) as g (g.id)}<option value={g.dn}>{g.name}</option>{/each}
 						</select>
 					{/if}
 				</div>
@@ -831,6 +853,15 @@
 				<label class="field">Service<input class="inp" bind:value={ed.department} /></label>
 			</div>
 			<div class="two">
+				<label class="field">Société<input class="inp" maxlength="64" bind:value={ed.company} /></label>
+				<label class="field">Type d’employé<input class="inp" maxlength="64" bind:value={ed.employee_type} placeholder="Salarié, Stagiaire, Prestataire…" /></label>
+			</div>
+			<div class="three">
+				<label class="field">Bureau<input class="inp" maxlength="64" bind:value={ed.office} /></label>
+				<label class="field">Ville<input class="inp" maxlength="64" bind:value={ed.city} /></label>
+				<label class="field">Pays<input class="inp" maxlength="64" bind:value={ed.country} /></label>
+			</div>
+			<div class="two">
 				<label class="field">Téléphone<input class="inp" type="tel" bind:value={ed.phone} /></label>
 				<label class="field">Mobile<input class="inp" type="tel" bind:value={ed.mobile} /></label>
 			</div>
@@ -1024,10 +1055,11 @@
 	.x { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 0 0 2px; font-size: 11px; }
 	.x:hover { color: var(--danger); }
 	.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+	.three { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
 	.otp { font-size: 20px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: center; letter-spacing: .06em; }
 	.danger-btn { background: var(--danger); }
 	.glist { max-height: 160px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 	.tpl { border-bottom: 1px solid var(--line); padding-bottom: 10px; flex-wrap: nowrap; }
 	.err { color: var(--danger); }
-	@media (max-width: 560px) { .two { grid-template-columns: 1fr; } }
+	@media (max-width: 560px) { .two, .three { grid-template-columns: 1fr; } }
 </style>

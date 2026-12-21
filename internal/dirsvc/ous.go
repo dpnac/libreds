@@ -104,6 +104,8 @@ func (s *Service) UpdateOU(ctx context.Context, id string, in OUUpdate) (directo
 			return directory.OU{}, fmt.Errorf("move OU: %w", err)
 		}
 	}
+	// Renamed or moved: the accounts below have new DNs.
+	s.changed()
 	return after, s.record(ctx, audit.Entry{
 		Action: "ous.update", TargetType: targetOU, TargetID: after.GUID, TargetName: after.DN, Before: before, After: after,
 	})

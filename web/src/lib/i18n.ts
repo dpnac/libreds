@@ -93,6 +93,7 @@ const errors: Record<string, string> = {
 		'Connexion refusée par une règle d’accès conditionnel de votre organisation (réseau, adresse ou appareil). Contactez votre administrateur si besoin.',
 	certificate_required: 'Votre organisation exige ici une connexion par carte à puce : branchez votre carte ou votre clé et utilisez le bouton ci-dessous.',
 	step_up_required: 'Cette application demande une vérification supplémentaire.',
+	managed_group: 'Les membres de ce groupe sont gérés par une règle d’adhésion automatique : modifiez la règle, ou désactivez-la, depuis la page Adhésion automatique.',
 	network_in_use: 'Une règle d’accès conditionnel utilise ce réseau : retirez-le d’abord de la règle.',
 	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',
 	account_disabled: 'Ce compte est désactivé.',
@@ -245,6 +246,10 @@ export const actionLabels: Record<string, string> = {
 	'ca_network.create': 'Réseau nommé créé',
 	'ca_network.update': 'Réseau nommé modifié',
 	'ca_network.delete': 'Réseau nommé supprimé',
+	'auto_group.create': 'Règle d’adhésion automatique créée',
+	'auto_group.update': 'Règle d’adhésion automatique modifiée',
+	'auto_group.delete': 'Règle d’adhésion automatique supprimée',
+	'auto_group.sync': 'Membres mis à jour par une règle d’adhésion',
 	'shared_mailbox.create': 'Boîte partagée créée',
 	'shared_mailbox.update': 'Boîte partagée modifiée',
 	'shared_mailbox.delete': 'Boîte partagée supprimée',
@@ -353,6 +358,50 @@ export const failureReasons: Record<string, string> = {
 	conditional_access: 'bloquée par l’accès conditionnel',
 	ca_certificate_required: 'carte à puce exigée (accès conditionnel)',
 	ca_mfa_required: 'double authentification demandée (accès conditionnel)'
+};
+
+/** Automatic membership: attributes, operators, states, sync errors. */
+export const autoAttributes: Record<string, string> = {
+	department: 'Service',
+	title: 'Fonction',
+	company: 'Société',
+	office: 'Bureau',
+	city: 'Ville',
+	country: 'Pays',
+	employee_type: 'Type d’employé',
+	mail_domain: 'Domaine de l’e-mail',
+	ou: 'Unité d’organisation',
+	state: 'État du compte'
+};
+export const autoOperators: Record<string, string> = {
+	equals: 'est égal à',
+	not_equals: 'est différent de',
+	starts_with: 'commence par',
+	contains: 'contient',
+	in: 'fait partie de',
+	not_in: 'ne fait pas partie de',
+	empty: 'est vide',
+	not_empty: 'n’est pas vide',
+	under: 'est dans (sous-OU comprises)',
+	not_under: 'n’est pas dans (sous-OU comprises)'
+};
+export const autoOperatorsFor: Record<string, string[]> = {
+	text: ['equals', 'not_equals', 'starts_with', 'contains', 'in', 'not_in', 'empty', 'not_empty'],
+	mail_domain: ['equals', 'not_equals', 'in', 'not_in', 'empty', 'not_empty'],
+	ou: ['under', 'not_under'],
+	state: ['equals']
+};
+export const autoStates: Record<string, string> = {
+	enabled: 'actif (ni désactivé ni expiré)',
+	disabled: 'désactivé ou expiré'
+};
+export const autoSyncErrors: Record<string, string> = {
+	group_missing: 'Le groupe n’existe plus dans l’annuaire.',
+	privileged: 'Le groupe est devenu un groupe d’administration (ou membre de l’un d’eux) : règle suspendue.',
+	builtin: 'Groupe intégré de l’annuaire : règle suspendue.',
+	unknown_ou: 'Une unité d’organisation de la règle n’existe plus : modifiez la règle.',
+	no_accounts: 'L’annuaire n’a renvoyé aucun compte : rien n’a été changé par prudence.',
+	directory: 'Annuaire injoignable lors de la dernière évaluation.'
 };
 
 /** Conditional access: states, conditions, actions, outcomes. */

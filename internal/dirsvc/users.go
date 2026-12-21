@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/directory"
@@ -68,17 +70,23 @@ func (s *Service) UserAttributes(ctx context.Context, id string) ([]directory.At
 // addresses, the OU and the password follow the organisation's
 // conventions and the template, if any.
 type NewUser struct {
-	GivenName   string   `json:"given_name"`
-	FamilyName  string   `json:"family_name"`
-	Login       string   `json:"login"`
-	OU          string   `json:"ou"`
-	Groups      []string `json:"groups"` // group DNs
-	Template    *int64   `json:"template"`
-	Title       string   `json:"title"`
-	Department  string   `json:"department"`
-	Phone       string   `json:"phone"`
-	Mobile      string   `json:"mobile"`
-	Description string   `json:"description"`
+	GivenName  string   `json:"given_name"`
+	FamilyName string   `json:"family_name"`
+	Login      string   `json:"login"`
+	OU         string   `json:"ou"`
+	Groups     []string `json:"groups"` // group DNs
+	Template   *int64   `json:"template"`
+	Title      string   `json:"title"`
+	Department string   `json:"department"`
+	Company    string   `json:"company"`
+	Office     string   `json:"office"`
+	City       string   `json:"city"`
+	Country    string   `json:"country"`
+	// EmployeeType: employee, contractor, intern… (free text).
+	EmployeeType string `json:"employee_type"`
+	Phone        string `json:"phone"`
+	Mobile       string `json:"mobile"`
+	Description  string `json:"description"`
 	// Password is generated (temporary) when empty.
 	Password string `json:"password"`
 	// MustChangePassword defaults to true, false for a service account.
@@ -96,6 +104,7 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 	if in.FamilyName, ok = cleanName(in.FamilyName); !ok || in.FamilyName == "" {
 		fe["family_name"] = "required"
 	}
+	cleanOrgFields(fe, map[string]*string{"company": &in.Company, "office": &in.Office, "city": &in.City, "country": &in.Country, "employee_type": &in.EmployeeType})
 	in.Login = strings.ToLower(strings.TrimSpace(in.Login))
 	if in.Login != "" && !loginRe.MatchString(in.Login) {
 		fe["login"] = "invalid"
@@ -122,6 +131,9 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 	if err != nil {
 		return directory.User{}, "", err
 	}
+	if groups, err = s.withoutManaged(ctx, groups); err != nil {
+		return directory.User{}, "", err
+	}
 	if in.OU == "" {
 		in.OU = d.UsersOU()
 	}
@@ -140,6 +152,7 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 		Login: &id.Login, UPN: &id.UPN, Mail: &id.Mail,
 		GivenName: &in.GivenName, FamilyName: &in.FamilyName,
 		Title: &in.Title, Department: &in.Department, Phone: &in.Phone, Mobile: &in.Mobile,
+		Company: &in.Company, Office: &in.Office, City: &in.City, Country: &in.Country, EmployeeType: &in.EmployeeType,
 		Description: &in.Description, OU: &in.OU, MustChangePassword: &mustChange,
 	}
 	if service {
@@ -174,6 +187,7 @@ func (s *Service) CreateUser(ctx context.Context, in NewUser) (directory.User, s
 		return directory.User{}, "", fmt.Errorf("read back user: %w", err)
 	}
 	u.ServiceAccount = service
+	s.changed()
 	if err := s.record(ctx, audit.Entry{
 		Action: "users.create", TargetType: targetUser, TargetID: u.GUID, TargetName: u.Login, After: u,
 		Details: map[string]any{"generated_password": generated, "must_change_password": mustChange, "template": in.Template},
@@ -213,20 +227,43 @@ type UserUpdate struct {
 	DisplayName *string `json:"display_name"`
 	Mail        *string `json:"mail"`
 	// Aliases replace the secondary addresses (proxyAddresses smtp:).
-	Aliases     *[]string `json:"aliases"`
-	Title       *string   `json:"title"`
-	Department  *string   `json:"department"`
-	Phone       *string   `json:"phone"`
-	Mobile      *string   `json:"mobile"`
-	Description *string   `json:"description"`
-	Manager     *string   `json:"manager"`
-	Enabled     *bool     `json:"enabled"`
+	Aliases      *[]string `json:"aliases"`
+	Title        *string   `json:"title"`
+	Department   *string   `json:"department"`
+	Company      *string   `json:"company"`
+	Office       *string   `json:"office"`
+	City         *string   `json:"city"`
+	Country      *string   `json:"country"`
+	EmployeeType *string   `json:"employee_type"`
+	Phone        *string   `json:"phone"`
+	Mobile       *string   `json:"mobile"`
+	Description  *string   `json:"description"`
+	Manager      *string   `json:"manager"`
+	Enabled      *bool     `json:"enabled"`
 	// PasswordNeverExpires exempts the account from the maximum password
 	// age (service accounts).
 	PasswordNeverExpires *bool `json:"password_never_expires"`
 	// AccountExpires is the last day the account works (YYYY-MM-DD, in the
 	// server's time zone); empty: never expires.
 	AccountExpires *string `json:"account_expires"`
+}
+
+// orgFieldMax bounds the organisation attributes (company: 64 in the AD
+// schema; the others allow more, 64 keeps them readable).
+const orgFieldMax = 64
+
+// cleanOrgFields trims the organisation attributes (company, office,
+// city, country, employee type) and checks their length.
+func cleanOrgFields(fe FieldErrors, fields map[string]*string) {
+	for name, p := range fields {
+		if p == nil {
+			continue
+		}
+		*p = strings.TrimSpace(*p)
+		if utf8.RuneCountInString(*p) > orgFieldMax || strings.ContainsFunc(*p, unicode.IsControl) {
+			fe[name] = "invalid"
+		}
+	}
 }
 
 // accountExpiry turns the last working day into the time the account
@@ -256,6 +293,7 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 		}
 		*p = v
 	}
+	cleanOrgFields(fe, map[string]*string{"company": in.Company, "office": in.Office, "city": in.City, "country": in.Country, "employee_type": in.EmployeeType})
 	if in.Mail != nil {
 		*in.Mail = strings.ToLower(strings.TrimSpace(*in.Mail))
 		if *in.Mail != "" && !strings.Contains(*in.Mail, "@") {
@@ -296,12 +334,14 @@ func (s *Service) UpdateUser(ctx context.Context, id string, in UserUpdate) (dir
 	after, err := d.UpdateUser(ctx, id, directory.UserInput{
 		GivenName: in.GivenName, FamilyName: in.FamilyName, DisplayName: in.DisplayName, Mail: in.Mail, Aliases: in.Aliases,
 		Title: in.Title, Department: in.Department, Phone: in.Phone, Mobile: in.Mobile,
+		Company: in.Company, Office: in.Office, City: in.City, Country: in.Country, EmployeeType: in.EmployeeType,
 		Description: in.Description, Manager: in.Manager, Enabled: in.Enabled,
 		PasswordNeverExpires: in.PasswordNeverExpires, Expires: expires,
 	})
 	if err != nil {
 		return directory.User{}, fmt.Errorf("update user: %w", err)
 	}
+	s.changed()
 	action := "users.update"
 	if in.Enabled != nil && before.Enabled != after.Enabled {
 		action = map[bool]string{true: "users.enable", false: "users.disable"}[after.Enabled]
@@ -422,6 +462,7 @@ func (s *Service) MoveUser(ctx context.Context, id, ou string) (directory.User, 
 	if err != nil {
 		return directory.User{}, fmt.Errorf("move user: %w", err)
 	}
+	s.changed()
 	// A shared mailbox moved out is an ordinary disabled account: nobody
 	// keeps access to its mail.
 	if before.SharedMailbox {
@@ -628,6 +669,7 @@ func (s *Service) Offboard(ctx context.Context, id string, in Offboarding) (dire
 	if err != nil {
 		return directory.User{}, 0, fmt.Errorf("read back user: %w", err)
 	}
+	s.changed()
 	return after, n, s.record(ctx, audit.Entry{
 		Action: "users.offboard", TargetType: targetUser, TargetID: after.GUID, TargetName: after.Login,
 		Before: before, After: after, Details: done,

@@ -2,6 +2,7 @@
 	// Mon espace: self-service of a directory user signed in through the
 	// single sign-on (profile, applications, password, second factor,
 	// application passwords, SSH access, sessions).
+	import { tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { api, ApiError, type AccountSSH, type AppPassword, type MyAccount, type MyApp, type SSHUserCert, type SSOStatus, type UserSession } from '#lib/api.ts';
 	import { appExpiries, appUsageLabel, appUsages, errorMessage, formatDate, relative } from '#lib/i18n.ts';
@@ -33,6 +34,11 @@
 			status = await api<SSOStatus>('GET', '/sign-in').catch(() => ({ enabled: false }));
 			account = await api<MyAccount>('GET', '/account');
 			await Promise.all([loadApps(), loadSessions(), loadAppPasswords(), loadSSH()]);
+			// Reached by /compte#app-passwords: the section appears after the data.
+			if (location.hash === '#app-passwords') {
+				await tick();
+				document.getElementById('app-passwords')?.scrollIntoView({ block: 'start' });
+			}
 		} catch (e) {
 			if (e instanceof ApiError && (e.status === 401 || e.code === 'stage_required')) {
 				goto('/connexion', { replaceState: true });
@@ -372,7 +378,7 @@
 					{/if}
 				</section>
 
-				<section class="card pad stack wide" aria-label="Mots de passe d’application">
+				<section class="card pad stack wide" aria-label="Mots de passe d’application" id="app-passwords">
 					<div class="row" style="justify-content: space-between">
 						<div>
 							<h2>Mots de passe d’application</h2>

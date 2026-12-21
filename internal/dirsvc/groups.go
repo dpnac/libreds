@@ -22,7 +22,7 @@ func (s *Service) Groups(ctx context.Context) ([]directory.Group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list groups: %w", err)
 	}
-	return gs, nil
+	return s.markManaged(ctx, gs)
 }
 
 // Group returns one group.
@@ -35,7 +35,11 @@ func (s *Service) Group(ctx context.Context, id string) (directory.Group, error)
 	if err != nil {
 		return directory.Group{}, fmt.Errorf("get group: %w", err)
 	}
-	return g, nil
+	gs, err := s.markManaged(ctx, []directory.Group{g})
+	if err != nil {
+		return directory.Group{}, err
+	}
+	return gs[0], nil
 }
 
 // NewGroup creates a group. Distribution groups receive an address on
@@ -216,6 +220,11 @@ func (s *Service) DeleteGroup(ctx context.Context, id string) error {
 	if err := s.forgetAccess(ctx, g.GUID); err != nil {
 		return err
 	}
+	if s.managed != nil {
+		if err := s.managed.ForgetGroup(ctx, g.GUID); err != nil {
+			return fmt.Errorf("forget automatic membership: %w", err)
+		}
+	}
 	return s.record(ctx, audit.Entry{Action: "groups.delete", TargetType: targetGroup, TargetID: g.GUID, TargetName: g.Name, Before: g})
 }
 
@@ -231,6 +240,11 @@ func (s *Service) ChangeMembers(ctx context.Context, id string, add, remove []st
 	g, err := d.Group(ctx, id)
 	if err != nil {
 		return directory.Group{}, fmt.Errorf("get group: %w", err)
+	}
+	if m, err := s.managedSet(ctx); err != nil {
+		return directory.Group{}, err
+	} else if m[strings.ToLower(g.GUID)] {
+		return directory.Group{}, fmt.Errorf("change members of %s: %w", g.Name, ErrManagedGroup)
 	}
 	if len(add) > 0 {
 		if err := d.AddMembers(ctx, id, add); err != nil {

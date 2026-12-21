@@ -37,7 +37,13 @@
 			loaded = true;
 		}
 	}
-	onMount(load);
+	onMount(async () => {
+		await load();
+		// Reached by /groups?id=<GUID> (Adhésion automatique).
+		const id = new URLSearchParams(location.search).get('id')?.toLowerCase();
+		const g = id ? groups.find((x) => x.id.toLowerCase() === id) : undefined;
+		if (g) openManage(g);
+	});
 
 	// Groups matching the search and the built-in checkbox, before the type filter.
 	const matching = $derived(
@@ -239,6 +245,7 @@
 						<tr>
 							<td class="c-name">
 								<b>{g.name}</b>
+								{#if g.auto_membership}<span class="chip accent" title="Membres tenus à jour par une règle d’adhésion automatique">Automatique</span>{/if}
 								{#if g.description}<div class="muted small">{g.description}</div>{/if}
 								<div class="only-m muted small">
 									{#if sec.mail && g.mail}{g.mail + ' · '}{/if}{eff.all.length
@@ -302,18 +309,25 @@
 			<div class="row">
 				{#if g.type === 'distribution'}<span class="chip accent">Diffusion</span>{:else}<span class="chip">Sécurité</span>{/if}
 				{#if g.builtin}<span class="chip">Intégré</span>{/if}
+				{#if g.auto_membership}<span class="chip accent">Adhésion automatique</span>{/if}
 				{#if g.mail}<span class="small">{g.mail}{#if g.aliases?.length}{' · alias : ' + g.aliases.join(', ')}{/if}</span>{/if}
 			</div>
 			<div class="muted small mono dn">{g.dn}</div>
 
 			<div class="stack" style="gap: 6px">
 				<b class="small">Membres directs ({directUsers.length}) · effectifs {eff.all.length}</b>
+				{#if g.auto_membership}
+					<div class="alert info small">
+						Membres tenus à jour par une règle : un compte qui correspond est ajouté, les autres membres sont retirés.
+						<a href="/auto-membership">Voir la règle</a>
+					</div>
+				{/if}
 				<div class="row" style="gap: 6px">
 					{#each directUsers as m (m)}
-						<span class="chip gchip">{memberLabel(m)}{#if canWrite}<button type="button" class="x" aria-label="Retirer {memberLabel(m)}" onclick={() => act(() => members(g, [], [m]))}>✕</button>{/if}</span>
+						<span class="chip gchip">{memberLabel(m)}{#if canWrite && !g.auto_membership}<button type="button" class="x" aria-label="Retirer {memberLabel(m)}" onclick={() => act(() => members(g, [], [m]))}>✕</button>{/if}</span>
 					{:else}<span class="muted small">Aucun membre direct.</span>{/each}
 				</div>
-				{#if canWrite}
+				{#if canWrite && !g.auto_membership}
 					<select class="inp" aria-label="Ajouter un membre" onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) act(() => members(g, [v], []), `${memberLabel(v)} ajouté à ${g.name}`); }}>
 						<option value="">Ajouter un membre…</option>
 						{#each users.filter((u) => !isSystem(u) && !directUsers.some((m) => sameDN(m, u.dn))) as u (u.id)}<option value={u.dn}>{u.display_name} ({u.login})</option>{/each}
@@ -325,10 +339,10 @@
 				<b class="small">Groupes imbriqués</b>
 				<div class="row" style="gap: 6px">
 					{#each nested as m (m)}
-						<span class="chip gchip">{memberLabel(m)}{#if canWrite}<button type="button" class="x" aria-label="Retirer {memberLabel(m)}" onclick={() => act(() => members(g, [], [m]))}>✕</button>{/if}</span>
+						<span class="chip gchip">{memberLabel(m)}{#if canWrite && !g.auto_membership}<button type="button" class="x" aria-label="Retirer {memberLabel(m)}" onclick={() => act(() => members(g, [], [m]))}>✕</button>{/if}</span>
 					{:else}<span class="muted small">Aucun</span>{/each}
 				</div>
-				{#if canWrite}
+				{#if canWrite && !g.auto_membership}
 					<select class="inp" aria-label="Imbriquer un groupe" onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) act(() => members(g, [v], []), `${memberLabel(v)} imbriqué dans ${g.name}`); }}>
 						<option value="">Imbriquer un groupe (ses membres héritent)…</option>
 						{#each groups.filter((x) => x.id !== g.id && !isSystem(x) && !nested.some((m) => sameDN(m, x.dn))) as x (x.id)}<option value={x.dn}>{x.name}</option>{/each}
@@ -353,7 +367,7 @@
 					<textarea class="inp" rows="2" bind:value={mAliases} placeholder="direction@entreprise.fr" spellcheck="false"></textarea>
 					<span class="muted small">Autres adresses du groupe, une par ligne{managed?.type === 'distribution' ? ' : le courrier est remis à tous les membres' : ''}.</span>
 				</label>
-				<div class="muted small">Membres, groupes imbriqués et propriétaire sont enregistrés dès qu’ils sont choisis.</div>
+				<div class="muted small">{g.auto_membership ? 'Le propriétaire est enregistré dès qu’il est choisi.' : 'Membres, groupes imbriqués et propriétaire sont enregistrés dès qu’ils sont choisis.'}</div>
 				<div class="row" style="justify-content: space-between">
 					{#if !g.builtin}<button type="button" class="btn sm danger" onclick={() => remove(g)}>Supprimer le groupe</button>{:else}<span></span>{/if}
 					{#if detailsChanged(g)}

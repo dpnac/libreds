@@ -52,13 +52,19 @@ type User struct {
 	Mail        string `json:"mail"`
 	// Aliases are the other addresses that deliver to the account
 	// (proxyAddresses smtp:).
-	Aliases     []string `json:"aliases"`
-	Title       string   `json:"title"`
-	Department  string   `json:"department"`
-	Phone       string   `json:"phone"`
-	Mobile      string   `json:"mobile"`
-	Description string   `json:"description"`
-	Manager     string   `json:"manager,omitempty"` // DN
+	Aliases    []string `json:"aliases"`
+	Title      string   `json:"title"`
+	Department string   `json:"department"`
+	Company    string   `json:"company"`
+	Office     string   `json:"office"`  // physicalDeliveryOfficeName
+	City       string   `json:"city"`    // l
+	Country    string   `json:"country"` // co
+	// EmployeeType: employee, contractor, intern… (free text).
+	EmployeeType string `json:"employee_type"`
+	Phone        string `json:"phone"`
+	Mobile       string `json:"mobile"`
+	Description  string `json:"description"`
+	Manager      string `json:"manager,omitempty"` // DN
 	// OU is the DN of the container holding the account.
 	OU       string   `json:"ou"`
 	MemberOf []string `json:"member_of"` // group DNs
@@ -99,13 +105,18 @@ type UserInput struct {
 	DisplayName *string `json:"display_name"`
 	Mail        *string `json:"mail"`
 	// Aliases replace the secondary addresses; nil: unchanged.
-	Aliases     *[]string `json:"aliases"`
-	Title       *string   `json:"title"`
-	Department  *string   `json:"department"`
-	Phone       *string   `json:"phone"`
-	Mobile      *string   `json:"mobile"`
-	Description *string   `json:"description"`
-	Manager     *string   `json:"manager"`
+	Aliases      *[]string `json:"aliases"`
+	Title        *string   `json:"title"`
+	Department   *string   `json:"department"`
+	Company      *string   `json:"company"`
+	Office       *string   `json:"office"`
+	City         *string   `json:"city"`
+	Country      *string   `json:"country"`
+	EmployeeType *string   `json:"employee_type"`
+	Phone        *string   `json:"phone"`
+	Mobile       *string   `json:"mobile"`
+	Description  *string   `json:"description"`
+	Manager      *string   `json:"manager"`
 	// OU is where a new account is created; on update, use MoveUser.
 	OU      *string `json:"ou"`
 	Enabled *bool   `json:"enabled"`
@@ -117,6 +128,13 @@ type UserInput struct {
 	MustChangePassword *bool  `json:"must_change_password"`
 	// PasswordNeverExpires is meant for service accounts.
 	PasswordNeverExpires *bool `json:"-"`
+}
+
+// PrivilegedGroups are the AD groups whose members administer the domain
+// or its controllers, in lower case (first RDN of the group DN).
+var PrivilegedGroups = []string{
+	"domain admins", "enterprise admins", "schema admins", "administrators", "account operators",
+	"backup operators", "server operators", "print operators", "group policy creator owners", "dnsadmins",
 }
 
 // Group types and scopes.
@@ -146,6 +164,9 @@ type Group struct {
 	Created     time.Time `json:"created"`
 	Changed     time.Time `json:"changed"`
 	Builtin     bool      `json:"builtin"`
+	// AutoMembership: an automatic membership rule manages the members.
+	// Set by LibreDS.
+	AutoMembership bool `json:"auto_membership,omitempty"`
 }
 
 // GroupInput creates or updates a group; nil fields are left unchanged.

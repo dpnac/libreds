@@ -28,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
@@ -241,6 +242,9 @@ func runServe(ctx context.Context, args []string) error {
 	// Temporary elevations, applied by the agents until they end.
 	elevSvc := elevation.New(e.pool, dirSvc)
 	devSvc.Elevations = elevSvc
+	// Automatic membership: group members decided by rules.
+	autoSvc := autogroups.New(e.pool, dirSvc)
+	dirSvc.SetManagedGroups(autoSvc)
 	radiusSvc := radius.New(e.pool, box)
 	radiusSvc.Dir = func(ctx context.Context) (radius.Directory, error) { return dirSvc, nil }
 	scSvc := smartcard.New(e.pool, box)
@@ -450,7 +454,7 @@ func runServe(ctx context.Context, args []string) error {
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -509,6 +513,8 @@ func runServe(ctx context.Context, args []string) error {
 		go sshKeys.Run(ctx, dirSvc, 2*time.Minute, log.Warn)
 		// Elevations that ended, requests left unanswered: recorded.
 		go elevSvc.Run(ctx, time.Minute, log.Warn)
+		// Group members follow their rules (and the changes made outside).
+		go autoSvc.Run(ctx, 5*time.Minute, log.Warn)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

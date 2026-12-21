@@ -330,6 +330,11 @@ export interface DirUser {
 	aliases?: string[];
 	title: string;
 	department: string;
+	company?: string;
+	office?: string;
+	city?: string;
+	country?: string;
+	employee_type?: string;
 	phone: string;
 	mobile: string;
 	description: string;
@@ -392,6 +397,52 @@ export interface DirGroup {
 	created: string;
 	changed: string;
 	builtin: boolean;
+	/** Members are set by an automatic membership rule. */
+	auto_membership?: boolean;
+}
+
+export type AutoGroupAttribute = 'department' | 'title' | 'company' | 'office' | 'city' | 'country' | 'employee_type' | 'mail_domain' | 'ou' | 'state';
+export type AutoGroupOperator = 'equals' | 'not_equals' | 'starts_with' | 'contains' | 'in' | 'not_in' | 'empty' | 'not_empty' | 'under' | 'not_under';
+
+export interface AutoGroupCondition {
+	attribute: AutoGroupAttribute;
+	operator: AutoGroupOperator;
+	values: string[];
+}
+
+export interface AutoGroupRule {
+	group_id: string;
+	group_name: string;
+	description: string;
+	enabled: boolean;
+	match: 'all' | 'any';
+	conditions: AutoGroupCondition[];
+	/** Current members; -1 when the group no longer exists. */
+	members: number;
+	last_run_at?: string;
+	last_added: number;
+	last_removed: number;
+	last_error: string;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AutoGroupMember {
+	id?: string;
+	dn: string;
+	name: string;
+	kind: 'user' | 'other';
+}
+
+export interface AutoGroupResult {
+	group_id: string;
+	group_name: string;
+	matching: number;
+	added_count: number;
+	removed_count: number;
+	added: AutoGroupMember[] | null;
+	removed: AutoGroupMember[] | null;
+	error?: string;
 }
 
 export interface DirOU {

@@ -17,7 +17,7 @@ const userFilter = "(&(objectCategory=person)(objectClass=user))"
 
 var userAttrs = []string{
 	"objectGUID", "objectSid", "sAMAccountName", "userPrincipalName", "givenName", "sn", "displayName", "cn",
-	"mail", "proxyAddresses", "title", "department", "telephoneNumber", "mobile", "description", "manager", "memberOf",
+	"mail", "proxyAddresses", "title", "department", "company", "physicalDeliveryOfficeName", "l", "co", "employeeType", "telephoneNumber", "mobile", "description", "manager", "memberOf",
 	"userAccountControl", "msDS-User-Account-Control-Computed", "pwdLastSet", "lastLogonTimestamp",
 	"accountExpires", "whenCreated", "whenChanged", "isCriticalSystemObject", "msDS-UserPasswordExpiryTimeComputed",
 }
@@ -45,6 +45,11 @@ func toUser(e *ldap.Entry) directory.User {
 		Aliases:              aliasesOf(e),
 		Title:                attr(e, "title"),
 		Department:           attr(e, "department"),
+		Company:              attr(e, "company"),
+		Office:               attr(e, "physicalDeliveryOfficeName"),
+		City:                 attr(e, "l"),
+		Country:              attr(e, "co"),
+		EmployeeType:         attr(e, "employeeType"),
 		Phone:                attr(e, "telephoneNumber"),
 		Mobile:               attr(e, "mobile"),
 		Description:          attr(e, "description"),
@@ -194,6 +199,11 @@ func (d *Directory) CreateUser(ctx context.Context, in directory.UserInput) (dir
 		addIf(req, "mail", deref(in.Mail))
 		addIf(req, "title", deref(in.Title))
 		addIf(req, "department", deref(in.Department))
+		addIf(req, "company", deref(in.Company))
+		addIf(req, "physicalDeliveryOfficeName", deref(in.Office))
+		addIf(req, "l", deref(in.City))
+		addIf(req, "co", deref(in.Country))
+		addIf(req, "employeeType", deref(in.EmployeeType))
 		addIf(req, "telephoneNumber", deref(in.Phone))
 		addIf(req, "mobile", deref(in.Mobile))
 		addIf(req, "description", deref(in.Description))
@@ -274,6 +284,11 @@ func (d *Directory) UpdateUser(ctx context.Context, id string, in directory.User
 	setProxyAddresses(m, e, in.Mail, in.Aliases)
 	set("title", in.Title)
 	set("department", in.Department)
+	set("company", in.Company)
+	set("physicalDeliveryOfficeName", in.Office)
+	set("l", in.City)
+	set("co", in.Country)
+	set("employeeType", in.EmployeeType)
 	set("telephoneNumber", in.Phone)
 	set("mobile", in.Mobile)
 	set("description", in.Description)

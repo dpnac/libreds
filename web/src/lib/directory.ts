@@ -177,7 +177,15 @@ const fieldLabels: Record<string, string> = {
 	condition: 'Condition',
 	networks: 'Réseaux nommés',
 	action: 'Action',
-	state: 'État'
+	state: 'État',
+	company: 'Société',
+	office: 'Bureau',
+	city: 'Ville',
+	country: 'Pays',
+	employee_type: 'Type d’employé',
+	group_id: 'Groupe',
+	conditions: 'Conditions',
+	match: 'Combinaison'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',
@@ -215,6 +223,8 @@ const fieldCodes: Record<string, string> = {
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
 	shared_mailbox: 'une boîte partagée ne peut pas en ouvrir une autre',
 	duplicate: 'en double',
+	builtin: 'groupe intégré de l’annuaire : ses membres ne peuvent pas être gérés par une règle',
+	privileged: 'groupe d’administration, ou membre d’un tel groupe : ses membres s’ajoutent seulement à la main',
 	overlap: 'un même groupe ne peut pas être à la fois concerné et exclu',
 	exists:
 		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'

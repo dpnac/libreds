@@ -26,6 +26,7 @@ import (
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/branding"
 	"github.com/dpnac/libreds/internal/config"
@@ -87,6 +88,9 @@ type Options struct {
 	SSHKeys *sshkeys.Store
 	// Elevation keeps the temporary elevations.
 	Elevation *elevation.Store
+	// AutoGroups manages the members of groups from rules (nil: the
+	// routes answer 404).
+	AutoGroups *autogroups.Service
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
@@ -117,33 +121,34 @@ type Options struct {
 
 // Server is the HTTP API.
 type Server struct {
-	cfg       config.Config
-	pool      *pgxpool.Pool
-	auth      *auth.Service
-	dc        *dc.Service
-	dir       *dirsvc.Service
-	queue     *tasks.Queue
-	ep        *endpoints.Service
-	log       *slog.Logger
-	version   string
-	caSHA256  string
-	covers    func(host string) bool
-	links     *adminlink.Linker
-	started   time.Time
-	updates   *updates.Checker
-	proxies   []netip.Prefix
-	origins   map[string]bool
-	authRate  *limiter
-	apppass   *apppass.Store
-	devices   *devices.Service
-	ssh       *sshca.Service
-	sshkeys   *sshkeys.Store
-	elevation *elevation.Store
-	radius    *radius.Service
-	smartcard *smartcard.Service
-	mail      *mail.Service
-	backup    *backup.Service
-	agentMSI  *agentFile
+	cfg        config.Config
+	pool       *pgxpool.Pool
+	auth       *auth.Service
+	dc         *dc.Service
+	dir        *dirsvc.Service
+	queue      *tasks.Queue
+	ep         *endpoints.Service
+	log        *slog.Logger
+	version    string
+	caSHA256   string
+	covers     func(host string) bool
+	links      *adminlink.Linker
+	started    time.Time
+	updates    *updates.Checker
+	proxies    []netip.Prefix
+	origins    map[string]bool
+	authRate   *limiter
+	apppass    *apppass.Store
+	devices    *devices.Service
+	ssh        *sshca.Service
+	sshkeys    *sshkeys.Store
+	elevation  *elevation.Store
+	autogroups *autogroups.Service
+	radius     *radius.Service
+	smartcard  *smartcard.Service
+	mail       *mail.Service
+	backup     *backup.Service
+	agentMSI   *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
 	sso        *sso.Service
@@ -174,6 +179,7 @@ func New(o Options) (*Server, error) {
 		ssh:        o.SSH,
 		sshkeys:    o.SSHKeys,
 		elevation:  o.Elevation,
+		autogroups: o.AutoGroups,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
@@ -327,6 +333,13 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.updateGroup},
 		{method: "DELETE", path: "/groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.deleteGroup},
 		{method: "POST", path: "/groups/{id}/members", access: full, perm: rbac.GroupsWrite, handler: s.changeGroupMembers},
+		{method: "GET", path: "/auto-groups", access: full, perm: rbac.UsersRead, handler: s.listAutoGroups},
+		{method: "POST", path: "/auto-groups", access: full, perm: rbac.GroupsWrite, handler: s.createAutoGroup},
+		{method: "POST", path: "/auto-groups/preview", access: full, perm: rbac.UsersRead, handler: s.previewAutoGroup},
+		{method: "GET", path: "/auto-groups/{id}", access: full, perm: rbac.UsersRead, handler: s.getAutoGroup},
+		{method: "PATCH", path: "/auto-groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.updateAutoGroup},
+		{method: "DELETE", path: "/auto-groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.deleteAutoGroup},
+		{method: "POST", path: "/auto-groups/{id}/sync", access: full, perm: rbac.GroupsWrite, handler: s.syncAutoGroup},
 		{method: "GET", path: "/ous", access: full, perm: rbac.UsersRead, handler: s.listOUs},
 		{method: "POST", path: "/ous", access: full, perm: rbac.UsersWrite, handler: s.createOU},
 		{method: "PATCH", path: "/ous/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateOU},

@@ -51,6 +51,10 @@ func (e *testEnv) useTestDirectory() {
 	if e.server.sshkeys != nil {
 		e.server.dir.AddCertificateRevoker(e.server.sshkeys)
 	}
+	if e.server.autogroups != nil {
+		e.server.autogroups.SetDirectory(e.server.dir)
+		e.server.dir.SetManagedGroups(e.server.autogroups)
+	}
 	if e.server.elevation != nil {
 		e.server.dir.AddCertificateRevoker(e.server.elevation)
 		e.server.elevation.SetDirectory(e.server.dir)

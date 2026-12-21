@@ -233,10 +233,7 @@ func (s *Server) logCheck(c apppass.Client, req apppass.CheckRequest, res apppas
 
 // privilegedGroups are the AD groups whose members administer the domain
 // or its controllers (first RDN of the group DN).
-var privilegedGroups = []string{
-	"domain admins", "enterprise admins", "schema admins", "administrators", "account operators",
-	"backup operators", "server operators", "print operators", "group policy creator owners", "dnsadmins",
-}
+var privilegedGroups = directory.PrivilegedGroups
 
 // guardPrivileged keeps the built-in accounts and the administrators
 // (linked accounts, members of an administration group, nested groups

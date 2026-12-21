@@ -19,6 +19,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/apppass"
 	"github.com/dpnac/libreds/internal/auth"
+	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
@@ -112,20 +113,23 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	elev := elevation.New(pool, dir)
 	devSvc.Elevations = elev
 	dir.AddCertificateRevoker(elev)
+	autoSvc := autogroups.New(pool, dir)
+	dir.SetManagedGroups(autoSvc)
 	backupSvc := backup.New(pool, box, backup.Paths{DataDir: cfg.DataDir, ConfigDir: t.TempDir()}, log)
 	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
-		Devices:   devSvc,
-		SSH:       sshSvc,
-		SSHKeys:   keys,
-		Elevation: elev,
-		RADIUS:    radiusSvc,
-		SmartCard: scSvc,
-		Mail:      mail.New(pool, box),
-		Backups:   backupSvc,
+		Devices:    devSvc,
+		SSH:        sshSvc,
+		SSHKeys:    keys,
+		Elevation:  elev,
+		AutoGroups: autoSvc,
+		RADIUS:     radiusSvc,
+		SmartCard:  scSvc,
+		Mail:       mail.New(pool, box),
+		Backups:    backupSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

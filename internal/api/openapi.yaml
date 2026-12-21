@@ -3184,6 +3184,7 @@ paths:
       tags: [directory]
       operationId: changeGroupMembers
       summary: Add or remove members
+      description: "409 managed_group: the members follow an automatic membership rule."
       x-permission: groups.write
       requestBody:
         required: true
@@ -3202,6 +3203,147 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /auto-groups:
+    get:
+      tags: [directory]
+      operationId: listAutoGroups
+      summary: List the automatic membership rules
+      x-permission: users.read
+      responses:
+        "200":
+          description: Rules
+          content:
+            application/json:
+              schema: { type: object, required: [rules], properties: { rules: { type: array, items: { $ref: "#/components/schemas/AutoGroupRule" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [directory]
+      operationId: createAutoGroup
+      summary: Manage a group's members by a rule
+      description: >-
+        The group's members follow the rule from now on: an enabled rule is applied at once (accounts that match
+        added, every other member removed) and then again after each change of an account or an OU, and every
+        5 minutes. Built-in accounts and shared mailboxes are never members. Audit auto_group.create, then
+        auto_group.sync when members change.
+      x-permission: groups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutoGroupInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutoGroupSaved" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /auto-groups/preview:
+    post:
+      tags: [directory]
+      operationId: previewAutoGroup
+      summary: Show what a rule would change, without changing anything
+      x-permission: users.read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutoGroupInput" }
+      responses:
+        "200":
+          description: Changes the rule would make
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutoGroupResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /auto-groups/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: objectGUID of the managed group }
+    get:
+      tags: [directory]
+      operationId: getAutoGroup
+      summary: Get a group's automatic membership rule
+      x-permission: users.read
+      responses:
+        "200":
+          description: Rule
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutoGroupRule" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [directory]
+      operationId: updateAutoGroup
+      summary: Change a rule (applied at once when enabled)
+      description: Audit auto_group.update, then auto_group.sync when members change.
+      x-permission: groups.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutoGroupInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutoGroupSaved" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [directory]
+      operationId: deleteAutoGroup
+      summary: Stop managing a group (its members stay)
+      description: Audit auto_group.delete.
+      x-permission: groups.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /auto-groups/{id}/sync:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, description: objectGUID of the managed group }
+    post:
+      tags: [directory]
+      operationId: syncAutoGroup
+      summary: Apply a rule now
+      description: Audit auto_group.sync when members change, or when a new failure appears.
+      x-permission: groups.write
+      responses:
+        "200":
+          description: What changed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutoGroupResult" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
   /ous:
@@ -7654,6 +7796,11 @@ components:
         aliases: { type: array, items: { type: string }, description: "Secondary addresses (proxyAddresses smtp:)" }
         title: { type: string }
         department: { type: string }
+        company: { type: string }
+        office: { type: string, description: physicalDeliveryOfficeName }
+        city: { type: string, description: l }
+        country: { type: string, description: co }
+        employee_type: { type: string, description: "employee, contractor, intern… (free text)" }
         phone: { type: string }
         mobile: { type: string }
         description: { type: string }
@@ -7692,6 +7839,11 @@ components:
         template: { type: [integer, "null"] }
         title: { type: string }
         department: { type: string }
+        company: { type: string, maxLength: 64 }
+        office: { type: string, maxLength: 64 }
+        city: { type: string, maxLength: 64 }
+        country: { type: string, maxLength: 64 }
+        employee_type: { type: string, maxLength: 64 }
         phone: { type: string }
         mobile: { type: string }
         description: { type: string }
@@ -7711,6 +7863,11 @@ components:
           description: "Replaces the secondary addresses; needs a primary address; each unique in the directory (422 aliases.<i>: invalid | taken). On a privileged account: admins.write"
         title: { type: string }
         department: { type: string }
+        company: { type: string, maxLength: 64 }
+        office: { type: string, maxLength: 64 }
+        city: { type: string, maxLength: 64 }
+        country: { type: string, maxLength: 64 }
+        employee_type: { type: string, maxLength: 64 }
         phone: { type: string }
         mobile: { type: string }
         description: { type: string }
@@ -7751,6 +7908,68 @@ components:
         created: { type: string, format: date-time }
         changed: { type: string, format: date-time }
         builtin: { type: boolean }
+        auto_membership: { type: boolean, description: "An automatic membership rule manages the members (409 managed_group on a change by hand)" }
+    AutoGroupCondition:
+      type: object
+      required: [attribute, operator]
+      properties:
+        attribute: { type: string, enum: [department, title, company, office, city, country, employee_type, mail_domain, ou, state] }
+        operator:
+          type: string
+          enum: [equals, not_equals, starts_with, contains, in, not_in, empty, not_empty, under, not_under]
+          description: "Text attributes: equals … not_empty (case-insensitive); mail_domain: equals, not_equals, in, not_in, empty, not_empty; ou: under, not_under (OU GUIDs, sub-OUs included); state: equals (enabled | disabled)"
+        values: { type: array, items: { type: string, maxLength: 256 }, maxItems: 50, description: "One value (equals, not_equals, starts_with, contains, state), one or more (in, not_in, under, not_under), none (empty, not_empty)" }
+    AutoGroupRule:
+      type: object
+      properties:
+        group_id: { type: string, description: objectGUID of the managed group }
+        group_name: { type: string }
+        description: { type: string }
+        enabled: { type: boolean, description: "Disabled: members kept and editable by hand" }
+        match: { type: string, enum: [all, any] }
+        conditions: { type: array, items: { $ref: "#/components/schemas/AutoGroupCondition" } }
+        members: { type: integer, description: "Current number of members (list only; -1 when the group is gone)" }
+        last_run_at: { type: string, format: date-time }
+        last_added: { type: integer }
+        last_removed: { type: integer }
+        last_error: { type: string, description: "group_missing | privileged | builtin | unknown_ou | no_accounts | directory; empty when the last run worked" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AutoGroupInput:
+      type: object
+      properties:
+        group_id: { type: string, description: "Creation and preview only: a group that is neither built-in nor privileged, directly or through a parent (422 group_id: required | not_found | builtin | privileged | taken)" }
+        description: { type: string, maxLength: 500 }
+        enabled: { type: boolean, default: true }
+        match: { type: string, enum: [all, any], default: all }
+        conditions:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/AutoGroupCondition" }
+          description: "422 conditions: required | too_many; conditions.<i>.attribute|operator: invalid; conditions.<i>.values: required | invalid | too_many | unknown"
+    AutoGroupMember:
+      type: object
+      properties:
+        id: { type: string }
+        dn: { type: string }
+        name: { type: string, description: Login of an account, name of another object }
+        kind: { type: string, enum: [user, other] }
+    AutoGroupResult:
+      type: object
+      properties:
+        group_id: { type: string }
+        group_name: { type: string }
+        matching: { type: integer, description: Accounts the rule selects }
+        added_count: { type: integer }
+        removed_count: { type: integer }
+        added: { type: array, items: { $ref: "#/components/schemas/AutoGroupMember" }, description: "First 200" }
+        removed: { type: array, items: { $ref: "#/components/schemas/AutoGroupMember" }, description: "First 200; any member the rule does not select (groups, computers included)" }
+        error: { type: string, description: "A sync error code: nothing was changed" }
+    AutoGroupSaved:
+      type: object
+      properties:
+        rule: { $ref: "#/components/schemas/AutoGroupRule" }
+        result: { oneOf: [{ $ref: "#/components/schemas/AutoGroupResult" }, { type: "null" }], description: "What applying the enabled rule changed" }
     NewGroup:
       type: object
       required: [name]
