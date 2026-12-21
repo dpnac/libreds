@@ -16,6 +16,10 @@ func TestSetHas(t *testing.T) {
 		{"prefix wildcard other", []Permission{"admins.*"}, AuditRead, false},
 		{"prefix is not substring", []Permission{"admin.*"}, AdminsWrite, false},
 		{"empty", nil, AuditRead, false},
+		{"implied by the wider one", []Permission{DevicesWrite}, DevicesEnroll, true},
+		{"implied by a wildcard", []Permission{"devices.*"}, DevicesEnroll, true},
+		{"narrower grants nothing wider", []Permission{DevicesEnroll}, DevicesWrite, false},
+		{"narrower grants no read", []Permission{DevicesEnroll}, DevicesRead, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

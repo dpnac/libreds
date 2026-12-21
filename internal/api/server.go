@@ -429,8 +429,8 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/controllers/{id}/laps/reveal", access: full, perm: rbac.ControllersSecrets, handler: s.revealControllerLAPS},
 		{method: "POST", path: "/controllers/{id}/laps/rotate", access: full, perm: rbac.ControllersSecrets, handler: s.rotateControllerLAPS},
 		{method: "GET", path: "/devices/tokens", access: full, perm: rbac.DevicesRead, handler: s.listDeviceTokens},
-		{method: "POST", path: "/devices/tokens", access: full, perm: rbac.DevicesWrite, handler: s.createDeviceToken},
-		{method: "DELETE", path: "/devices/tokens/{id}", access: full, perm: rbac.DevicesWrite, handler: s.deleteDeviceToken},
+		{method: "POST", path: "/devices/tokens", access: full, perm: rbac.DevicesEnroll, handler: s.createDeviceToken},
+		{method: "DELETE", path: "/devices/tokens/{id}", access: full, perm: rbac.DevicesEnroll, handler: s.deleteDeviceToken},
 		{method: "GET", path: "/devices/settings", access: full, perm: rbac.DevicesRead, handler: s.deviceSettings},
 		{method: "PUT", path: "/devices/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateDeviceSettings},
 		{method: "GET", path: "/password-policy", access: full, perm: rbac.UsersRead, handler: s.passwordPolicies},
@@ -702,6 +702,11 @@ func (s *Server) wrap(rt route) http.Handler {
 			ctx = withPrincipal(ctx, p)
 			a := audit.ActorFrom(ctx)
 			a.ID, a.Name = p.account.ID, p.account.Username
+			if p.service {
+				// A service account has no row in accounts and its ID is
+				// not a UUID (audit_events.actor_id): its name is kept.
+				a.ID = ""
+			}
 			ctx = audit.WithActor(ctx, a)
 		}
 		if err := rt.handler(w, r.WithContext(ctx)); err != nil {

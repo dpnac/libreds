@@ -594,6 +594,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	}
 	at := tokenRequest(t, br, sid, ssecret, url.Values{"grant_type": {"client_credentials"}, "scope": {"sso.read"}})["access_token"].(string)
 	testTokenAuth(t, admin, br, sid, ssecret)
+	testEnrollScope(t, env, admin, br)
 	bot := env.client()
 	bot.hdr = []string{"Authorization", "Bearer " + at}
 	bot.must(200, "GET", "/sso/clients", nil)
@@ -628,6 +629,32 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 			t.Errorf("no %s audit entry", a)
 		}
 	}
+}
+
+// testEnrollScope covers a service account with devices.enroll only: it
+// creates and revokes enrollment tokens, and nothing else on the devices.
+func testEnrollScope(t *testing.T, env *testEnv, admin, br *client) {
+	t.Helper()
+	sv := admin.must(201, "POST", "/sso/clients", map[string]any{"name": "Inscription", "kind": "service", "scopes": []string{"devices.enroll"}})
+	id, secret := sv["client"].(map[string]any)["id"].(string), sv["secret"].(string)
+	at := tokenRequest(t, br, id, secret, url.Values{"grant_type": {"client_credentials"}, "scope": {"devices.enroll"}})["access_token"].(string)
+	bot := env.client()
+	bot.hdr = []string{"Authorization", "Bearer " + at}
+	tr := bot.must(201, "POST", "/devices/tokens", map[string]any{"name": "Serveur inscrit par un script"})
+	if v, _ := tr["value"].(string); !strings.HasPrefix(v, "lds_enr_") || tr["url"] == nil {
+		t.Fatalf("token = %v", tr)
+	}
+	tokID := tr["token"].(map[string]any)["id"].(string)
+	bot.expectErr(403, "forbidden", "GET", "/devices", nil)
+	bot.expectErr(403, "forbidden", "GET", "/devices/tokens", nil)
+	bot.expectErr(403, "forbidden", "DELETE", "/devices/00000000-0000-0000-0000-000000000000", nil)
+	bot.expectErr(403, "forbidden", "PUT", "/devices/settings", map[string]any{"short_names": false})
+	bot.must(204, "DELETE", "/devices/tokens/"+tokID, nil)
+	ev := admin.must(200, "GET", "/audit?action=device_token.create", nil)["events"].([]any)
+	if len(ev) == 0 || ev[0].(map[string]any)["actor_name"] != "Inscription" {
+		t.Errorf("audit = %v", ev)
+	}
+	admin.must(204, "DELETE", "/sso/clients/"+id, nil)
 }
 
 // testTokenPreview covers the preview of an application's ID token: the

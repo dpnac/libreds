@@ -101,6 +101,49 @@ n'avait pas d'adresse (la liste des jetons affiche « Prévient … » ; l'adres
 soit l'ordinateur n'a pas encore appliqué sa politique sans erreur (état « À jour » dans Ordinateurs ; un
 ordinateur Windows doit d'abord redémarrer).
 
+### Inscription par un script ou un agent IA
+
+Un script (ou un agent IA) qui crée lui-même les jetons utilise un **compte de service**, jamais un compte de
+l'annuaire : la connexion à la console exige la double authentification, et les comptes des OU de service
+n'ont pas accès au SSO.
+
+1. Console → **SSO & applications → Comptes de service → + Compte de service** : un nom (par exemple
+   `inscription-serveurs`) et la seule portée **`devices.enroll`**. Elle permet de créer et de révoquer des
+   jetons d'inscription, sans lire, modifier ni supprimer les ordinateurs (`devices.write` le permet, et
+   l'inclut). Copier le **Client ID** (`svc-inscription-serveurs` : le nom précédé de `svc-`, pas le nom
+   lui-même) et le secret, affiché une seule fois, dans le coffre du script.
+2. Le script obtient un jeton d'accès (valable 1 h) sur le nom de la **console**, celui que les serveurs
+   joindront ensuite ; `printf … | curl -K -` évite que le secret apparaisse dans la liste des processus :
+
+   ```bash
+   LIBREDS=https://libreds.entreprise.fr
+   TOKEN=$(printf 'user = "%s:%s"\n' "$CLIENT_ID" "$CLIENT_SECRET" |
+     curl -fsS -K - -d grant_type=client_credentials -d scope=devices.enroll "$LIBREDS/oauth2/token" |
+     jq -r .access_token)
+   ```
+
+3. Il crée un jeton d'inscription à usage unique et court (`ou` : DN de l'unité d'organisation, vide pour
+   `CN=Computers` ; `notify_email` facultatif) :
+
+   ```bash
+   RESP=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+     curl -fsS -K - -H 'Content-Type: application/json' \
+       -d '{"name":"srv-web-03","ou":"","expires_in_hours":1,"uses":1}' "$LIBREDS/api/v1/devices/tokens")
+   ```
+
+   La réponse donne `value` (le jeton `lds_enr_…`, renvoyé une seule fois : ne jamais le journaliser),
+   `url`, et selon la console `ca_sha256` et `dns`.
+4. Sur le serveur, en root, après installation de `libreds-agent` :
+
+   ```bash
+   libreds-agent join --url "$URL" --token "$ENR" ${CA:+--ca-sha256 "$CA"} ${DNS:+--dns "$DNS"}
+   ```
+
+Un jeton inutilisé se révoque par `DELETE /api/v1/devices/tokens/{id}` (`token.id` de la réponse). L'audit
+note la création et la révocation sous le nom du compte de service ; **Révoquer** le compte de service
+invalide ses jetons d'accès (les jetons d'inscription déjà créés restent valables jusqu'à leur échéance).
+Erreur `invalid_client` au point de jeton : Client ID ou secret faux (le Client ID commence par `svc-`).
+
 ## Règles
 
 Après l'installation, deux règles existent :

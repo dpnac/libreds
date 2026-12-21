@@ -38,6 +38,9 @@ const (
 	// policies: who may log in and use sudo on them.
 	DevicesRead  Permission = "devices.read"
 	DevicesWrite Permission = "devices.write"
+	// DevicesEnroll creates and revokes enrollment tokens only: for a
+	// script or an agent that joins servers. DevicesWrite implies it.
+	DevicesEnroll Permission = "devices.enroll"
 	// DevicesSecrets shows and changes the local administrator
 	// passwords (LAPS).
 	DevicesSecrets Permission = "devices.secrets"
@@ -80,7 +83,7 @@ func Known() []Permission {
 	return []Permission{
 		SystemRead, AuditRead, TasksRead, TasksWrite, AdminsRead, RolesRead,
 		UsersRead, UsersWrite, UsersPassword, UsersMFA, GroupsWrite, DNSRead, DNSWrite,
-		DevicesRead, DevicesWrite, DevicesSecrets, PoliciesWrite, ElevationApprove, SSORead,
+		DevicesRead, DevicesWrite, DevicesEnroll, DevicesSecrets, PoliciesWrite, ElevationApprove, SSORead,
 		SmartcardsRead, SmartcardsWrite,
 	}
 }
@@ -131,9 +134,18 @@ func NewSet(perms []Permission) Set {
 	return Set{perms: slices.Compact(p)}
 }
 
-// Has reports whether the set grants p. A grant of "*" covers everything
-// and "users.*" covers every "users." permission.
+// implied lists the permissions granted with a wider one.
+var implied = map[Permission]Permission{
+	DevicesEnroll: DevicesWrite,
+}
+
+// Has reports whether the set grants p. A grant of "*" covers everything,
+// "users.*" covers every "users." permission and a wider permission
+// covers the ones it implies.
 func (s Set) Has(p Permission) bool {
+	if wider, ok := implied[p]; ok && s.Has(wider) {
+		return true
+	}
 	for _, g := range s.perms {
 		if g == All || g == p {
 			return true

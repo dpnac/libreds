@@ -255,7 +255,10 @@ l'audit (`branding.update`, images résumées par leur type, leur taille et leur
 
 Pour les scripts, agents et intégrations qui appellent l'**API LibreDS** sans utilisateur :
 **+ Compte de service**, puis les **portées**, qui sont des permissions de l'API (`users.read`,
-`users.write`, `dns.read`…). Le secret est affiché une seule fois.
+`users.write`, `dns.read`…). Le **Client ID** est le nom du compte précédé de `svc-` (`svc-synchro-rh`
+pour « Synchro RH ») ; le secret est affiché une seule fois. Un Client ID ou un secret faux donne
+`invalid_client` au point de jeton. Pour un script qui inscrit des serveurs, la portée `devices.enroll` suffit
+(voir [serveurs-linux.md](serveurs-linux.md#inscription-par-un-script-ou-un-agent-ia)).
 
 ```sh
 curl -s -u "$CLIENT_ID:$CLIENT_SECRET" -d grant_type=client_credentials \

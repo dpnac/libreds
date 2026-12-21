@@ -577,6 +577,7 @@ export const scopeLabels: Record<string, string> = {
 	'dns.write': 'Gérer le DNS',
 	'devices.read': 'Lire les ordinateurs',
 	'devices.write': 'Gérer les ordinateurs',
+	'devices.enroll': 'Créer et révoquer les jetons d’inscription des ordinateurs (seulement)',
 	'devices.secrets': 'Afficher et renouveler les mots de passe administrateur local',
 	'policies.write': 'Gérer les règles d’accès, sudo et d’élévation',
 	'elevation.approve': 'Approuver les élévations temporaires',

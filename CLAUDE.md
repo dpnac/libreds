@@ -207,6 +207,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   à la console par `updates.Compare` (`version_state` de `GET /controllers` : `current` | `outdated` | `ahead`).
   Compagnon : une console injoignable (`*url.Error`) n'est signalée qu'après `policyGrace` (3 min).
 - Connexion à la console : `login@<domaine AD|messagerie>` et `NETBIOS\login` désignent le compte `login`.
+- Permissions impliquées (0.15.2) : `rbac.implied` (`devices.enroll` ← `devices.write`), lu par `Set.Has` ;
+  `devices.enroll` = `POST`/`DELETE /devices/tokens` seulement (liste en `devices.read`), pour les comptes de service
+  qui inscrivent des serveurs. Client ID d'un compte de service = `svc-` + nom mis en forme (`slug`) ; principal
+  `svc:<id>` (`authenticateServiceAccount`), jamais en `actor_id` de l'audit (`uuid`) : nom seulement.
 - Garde-fous d'autorisation (0.7.2) : portées d'un compte de service ⊆ permissions de l'appelant (`canGrantScopes`,
   `canManageClient`) ; réinitialisation / déverrouillage / MFA d'un compte intégré ou privilégié (`guardPrivileged` :
   compte lié, groupes de `privilegedGroups`, imbriqués compris) réservés à `admins.write`. `dirsvc` ferme les sessions

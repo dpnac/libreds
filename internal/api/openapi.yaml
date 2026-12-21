@@ -1530,7 +1530,11 @@ paths:
       tags: [devices]
       operationId: createDeviceToken
       summary: Create an enrollment token, returned once
-      x-permission: devices.write
+      description: >-
+        devices.enroll is enough (granted with devices.write): a service
+        account given only this scope creates and revokes enrollment tokens
+        but cannot change nor delete computers.
+      x-permission: devices.enroll
       requestBody:
         required: true
         content:
@@ -1586,7 +1590,8 @@ paths:
       tags: [devices]
       operationId: deleteDeviceToken
       summary: Revoke an enrollment token; servers it enrolled stay
-      x-permission: devices.write
+      description: devices.enroll is enough (granted with devices.write).
+      x-permission: devices.enroll
       responses:
         "204": { description: Revoked }
         "401": { $ref: "#/components/responses/Error" }
