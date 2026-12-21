@@ -35,7 +35,24 @@ const (
 	// JobConsoleCerts installs the public endpoints' certificates for the
 	// LibreDS console running on the controller's host, if any.
 	JobConsoleCerts = "console_certs"
+	// JobReplicate makes the controller pull its partitions from a partner
+	// at once (samba-tool drs replicate); companions 0.17.0 and later.
+	JobReplicate = "replicate"
+	// JobFSMOTransfer moves the five FSMO roles to the controller
+	// (samba-tool fsmo transfer --role=all); companions 0.17.0 and later.
+	JobFSMOTransfer = "fsmo_transfer"
 )
+
+// TopologyJobsVersion is the first companion that runs JobReplicate and
+// JobFSMOTransfer.
+const TopologyJobsVersion = "0.17.0"
+
+// ReplicatePayload names the partner to pull from and the partitions
+// (naming contexts) to replicate.
+type ReplicatePayload struct {
+	Source         string   `json:"source"`
+	NamingContexts []string `json:"naming_contexts"`
+}
 
 // PinnedALPN is offered (with http/1.1) by the clients that pin the
 // console's internal certificate authority: the companions and the

@@ -35,7 +35,9 @@
 		sysvol_source: 'Partage SYSVOL (rsync)',
 		sysvol_target: 'Synchronisation SYSVOL',
 		bind_address: 'Samba limité à l’adresse du contrôleur',
-		console_certs: 'Certificats publics de la console'
+		console_certs: 'Certificats publics de la console',
+		replicate: 'Réplication forcée',
+		fsmo_transfer: 'Transfert des rôles FSMO'
 	};
 	const jobStatus: Record<ControllerJob['status'], [string, string]> = {
 		pending: ['En attente', ''],
@@ -282,7 +284,7 @@ sudo apt update && sudo apt install libreds-dc`);
 							class="muted small"
 							title="Le compagnon joint la console depuis cette adresse (NAT) : elle est aussi autorisée pour SYSVOL.">{' · vu depuis '}<span class="mono">{c.seen_address}</span></span
 						>{/if}</h2>
-				<div class="small muted">{c.role === 'primary' ? 'Contrôleur principal · rôles FSMO' : 'Réplica'}</div>
+				<div class="small muted">{c.role === 'primary' ? 'Contrôleur principal' : 'Réplica'}{c.health.fsmo?.includes('PdcEmulationMaster') ? ' · rôles FSMO' : ''}</div>
 			</div>
 			<span class="chip {cls}">{label}</span>
 		</header>

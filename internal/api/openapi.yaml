@@ -35,6 +35,11 @@ tags:
   - name: dns
     description: DNS zones and records hosted by the domain controllers.
   - name: controllers
+  - name: sites
+    description: >
+      Active Directory sites (where the controllers are), subnets (which networks each site serves:
+      the computers use the controllers of their site) and site links (which sites replicate together,
+      cost and interval); replication actions (replicate now, FSMO roles).
   - name: endpoints
     description: >
       Public host names served by the console with a certificate from an
@@ -1125,6 +1130,300 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
 
+  /controllers/{id}/replicate:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    post:
+      tags: [sites]
+      operationId: replicateController
+      summary: Replicate now from a partner
+      description: >
+        The controller pulls every partition it replicates from the partner (its inbound links,
+        samba-tool drs replicate); the companion runs it within seconds and reports its health
+        right after (job "replicate" in the controller's jobs). Error codes: invalid_state (not active),
+        companion_outdated (libreds-dc before 0.17.0), job_pending, unknown_partner. Audit dc.replicate.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              properties:
+                source: { type: string, description: "Partner as in the controller's replication links (host name)" }
+      responses:
+        "202": { description: Job queued }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /controllers/{id}/fsmo:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    post:
+      tags: [sites]
+      operationId: transferFSMO
+      summary: Transfer the FSMO roles to this controller
+      description: >
+        The five roles (and the DNS partitions' roles) move to the controller (samba-tool fsmo transfer
+        --role=all, run by its companion). The SYSVOL copy keeps the primary controller as its source.
+        Needs a code of the caller's second factor (`current_code`: 422 invalid_current_code,
+        409 totp_not_enabled; the 5th wrong code ends the session: 401 too_many_codes). Error codes:
+        invalid_state, companion_outdated, job_pending, holds_roles; 403 interactive_only for a service
+        account. Audit dc.fsmo_transfer.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_code]
+              properties:
+                current_code: { type: string }
+      responses:
+        "202": { description: Job queued }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sites:
+    get:
+      tags: [sites]
+      operationId: getSites
+      summary: Sites, subnets and site links
+      x-permission: system.read
+      responses:
+        "200":
+          description: Topology
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Topology" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sites]
+      operationId: createSite
+      summary: Add a site
+      description: Name = a DNS label (letters, digits, hyphens). Audit site.create.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteInput" }
+      responses:
+        "201":
+          description: Site
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sites/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [sites]
+      operationId: updateSite
+      summary: Rename a site or change its description
+      description: The site links follow the renamed site. Audit site.update.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteInput" }
+      responses:
+        "200":
+          description: Site
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sites]
+      operationId: deleteSite
+      summary: Delete an empty site
+      description: Refused while it holds controllers or subnets (409 site_not_empty); taken out of its site links. Audit site.delete.
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /sites/{id}/controllers:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [sites]
+      operationId: moveSiteController
+      summary: Place a controller in this site
+      description: >
+        Moves the controller's server object. Refused (409 site_unlinked, details.sites) when a site holding
+        controllers would have no site link to the others. Audit site.move_controller.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [dns_host_name]
+              properties:
+                dns_host_name: { type: string }
+      responses:
+        "204": { description: Moved }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sites/subnets:
+    post:
+      tags: [sites]
+      operationId: createSubnet
+      summary: Map a network to a site
+      description: >
+        IPv4 or IPv6 network address in CIDR form (field codes: invalid, not_network, too_wide, taken).
+        Audit subnet.create.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubnetInput" }
+      responses:
+        "201":
+          description: Subnet
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subnet" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sites/subnets/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [sites]
+      operationId: updateSubnet
+      summary: Change a subnet
+      description: Audit subnet.update.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubnetInput" }
+      responses:
+        "200":
+          description: Subnet
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subnet" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sites]
+      operationId: deleteSubnet
+      summary: Delete a subnet
+      description: Audit subnet.delete.
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /sites/links:
+    post:
+      tags: [sites]
+      operationId: createSiteLink
+      summary: Add a site link
+      description: >
+        Two sites at least; cost 1–32767; replication interval 15–10080 minutes, a multiple of 15.
+        Audit site_link.create.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteLinkInput" }
+      responses:
+        "201":
+          description: Site link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sites/links/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [sites]
+      operationId: updateSiteLink
+      summary: Change a site link
+      description: Refused (409 site_unlinked) when a site holding controllers would be cut off. Audit site_link.update.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SiteLinkInput" }
+      responses:
+        "200":
+          description: Site link
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SiteLink" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sites]
+      operationId: deleteSiteLink
+      summary: Delete a site link
+      description: Refused (409 site_unlinked) when a site holding controllers would be cut off. Audit site_link.delete.
+      x-permission: settings.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /controllers/{id}/install:
     parameters:
       - { $ref: "#/components/parameters/ControllerID" }
@@ -7313,6 +7612,69 @@ components:
         folder_roots: { type: array, items: { type: string } }
         disk_free: { type: integer, format: int64 }
         data_dir: { type: string }
+    Topology:
+      type: object
+      required: [sites, subnets, links]
+      properties:
+        sites: { type: array, items: { $ref: "#/components/schemas/Site" } }
+        subnets: { type: array, items: { $ref: "#/components/schemas/Subnet" } }
+        links: { type: array, items: { $ref: "#/components/schemas/SiteLink" } }
+    Site:
+      type: object
+      required: [id, name, description, servers]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        servers:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              dns_host_name: { type: string }
+    SiteInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 63, pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" }
+        description: { type: string, maxLength: 1024 }
+    Subnet:
+      type: object
+      required: [id, prefix, site_id]
+      properties:
+        id: { type: string, format: uuid }
+        prefix: { type: string, description: Canonical CIDR }
+        site_id: { type: string, description: Empty when the site no longer exists }
+        description: { type: string }
+        location: { type: string }
+    SubnetInput:
+      type: object
+      required: [prefix, site_id]
+      properties:
+        prefix: { type: string }
+        site_id: { type: string, format: uuid }
+        description: { type: string, maxLength: 1024 }
+        location: { type: string, maxLength: 1024 }
+    SiteLink:
+      type: object
+      required: [id, name, site_ids, cost, repl_interval]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        site_ids: { type: array, items: { type: string } }
+        cost: { type: integer }
+        repl_interval: { type: integer, description: Minutes }
+        description: { type: string }
+    SiteLinkInput:
+      type: object
+      required: [name, site_ids, cost, repl_interval]
+      properties:
+        name: { type: string, maxLength: 64 }
+        site_ids: { type: array, items: { type: string, format: uuid } }
+        cost: { type: integer, minimum: 1, maximum: 32767 }
+        repl_interval: { type: integer, minimum: 15, maximum: 10080, multipleOf: 15 }
+        description: { type: string, maxLength: 1024 }
     GELFSettings:
       type: object
       properties:

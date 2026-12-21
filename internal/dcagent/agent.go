@@ -497,6 +497,13 @@ func (a *Agent) runJob(ctx context.Context, job dcproto.Job) (res dcproto.JobRes
 			}
 			err = a.consoleCerts(l, p)
 		}
+	case dcproto.JobReplicate:
+		var p dcproto.ReplicatePayload
+		if err = json.Unmarshal(job.Payload, &p); err == nil {
+			err = a.replicate(jctx, l, p)
+		}
+	case dcproto.JobFSMOTransfer:
+		err = a.transferFSMO(jctx, l)
 	default:
 		err = fmt.Errorf("type de tâche inconnu : %s (mettez libreds-dc à jour)", job.Kind)
 	}

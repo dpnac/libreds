@@ -309,6 +309,34 @@ export interface Controller {
 	jobs: ControllerJob[];
 }
 
+/** Active Directory sites (GET /sites). */
+export interface Site {
+	id: string;
+	name: string;
+	description: string;
+	servers: { name: string; dns_host_name: string }[];
+}
+export interface Subnet {
+	id: string;
+	prefix: string;
+	site_id: string;
+	description?: string;
+	location?: string;
+}
+export interface SiteLink {
+	id: string;
+	name: string;
+	site_ids: string[];
+	cost: number;
+	repl_interval: number;
+	description?: string;
+}
+export interface Topology {
+	sites: Site[];
+	subnets: Subnet[];
+	links: SiteLink[];
+}
+
 /** One stored attribute of a directory object (GET /users/{id}/attributes). */
 export interface DirAttribute {
 	name: string;

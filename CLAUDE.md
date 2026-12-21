@@ -559,6 +559,18 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   erreur), GELF à l'ouverture, au changement de gravité et à la résolution. Routes `/monitoring/alerts`,
   `/monitoring/gelf` (`system.read`), `PUT /monitoring/gelf` et `/monitoring/gelf/test` (`monitoring.export`,
   « * » seulement, hors `Known` ; audit `gelf.*`). Console `web/src/routes/monitoring`. Doc `docs/supervision.md`.
+- Sites et réplication (0.17.0, sans migration) : `directory.SitesProvider` (`samba/sites.go` : sites avec `CN=NTDS Site
+  Settings` et `CN=Servers`, sous-réseaux, liens de `CN=IP,CN=Inter-Site Transports`, renommage par ModifyDN (les `siteList`
+  suivent), contrôleur déplacé par ModifyDN de son objet serveur) ; `dirsvc/sites.go` (`CanonicalPrefix` : `invalid` |
+  `too_wide` | `not_network` ; liens coût 1–32767, intervalle 15–10080 multiple de 15 ; `refuseUnlinked` → `UnlinkedError`
+  `409 site_unlinked` si un site à contrôleurs serait coupé, seulement avec ≥ 2 sites à contrôleurs ; `ErrSiteNotEmpty`) ;
+  audit `site.*`, `subnet.*`, `site_link.*`, `site.move_controller`. Tâches du compagnon `replicate`
+  (`dcproto.ReplicatePayload` : partenaire + partitions prises des liens entrants de sa santé, `samba-tool drs replicate
+  127.0.0.1`) et `fsmo_transfer` (`samba-tool fsmo transfer --role=all`, vérifié par `fsmo show`) ; `dc.Service.Replicate` /
+  `TransferFSMO` (`queueAction` : contrôleur actif, compagnon ≥ `dcproto.TopologyJobsVersion`, une seule en attente,
+  `ErrUnknownPartner`, `ErrHoldsRoles`), audit `dc.replicate`, `dc.fsmo_transfer` ; FSMO avec `current_code`, refusé aux
+  comptes de service. SYSVOL reste servi par le primaire. Routes `/sites…` (`system.read` / `settings.write`),
+  `/controllers/{id}/replicate|fsmo` ; console `web/src/routes/sites`. Doc `docs/sites.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

@@ -370,6 +370,7 @@
 	.resolved { margin: 8px 0 0; padding-left: 18px; }
 	.resolved li { margin: 4px 0; }
 	fieldset { border: 0; padding: 0; margin: 0; }
+	.ferr { color: var(--danger); font-size: 12px; font-weight: 400; }
 	legend { font-weight: 600; margin-bottom: 4px; }
 	.check { display: flex; gap: 8px; align-items: flex-start; }
 	.g2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
