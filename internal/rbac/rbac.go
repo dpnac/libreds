@@ -64,6 +64,10 @@ const (
 	// a code of the second factor). Only "*" grants it, like
 	// WebhooksWrite.
 	RecycleBinPurge Permission = "recycle_bin.purge"
+	// MonitoringExport changes the export of the events to a GELF server
+	// (Graylog), which sends the audit and the sign-ins out of LibreDS.
+	// Only "*" grants it, like WebhooksWrite.
+	MonitoringExport Permission = "monitoring.export"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

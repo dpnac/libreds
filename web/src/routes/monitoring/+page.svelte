@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { api, type SystemInfo, type Task } from '#lib/api.ts';
-	import { errorMessage, formatDate } from '#lib/i18n.ts';
+	import { ApiError, api, type GELFSettings, type GELFStream, type HealthAlert, type SystemInfo, type Task } from '#lib/api.ts';
+	import Modal from '#lib/components/Modal.svelte';
+	import { alertDomains, alertSeverities, alertText, errorMessage, formatDate, gelfErrors, gelfStreams } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
 
@@ -45,6 +46,102 @@
 		}
 	}
 	const canAck = $derived(can('tasks.write'));
+
+	// Health alerts.
+	let alerts = $state<HealthAlert[]>([]);
+	let showResolved = $state(false);
+	const open = $derived(alerts.filter((a) => !a.resolved_at));
+	const resolved = $derived(alerts.filter((a) => a.resolved_at));
+	function alertDetail(a: HealthAlert): string {
+		const d = a.details ?? {};
+		if (a.kind === 'replication_failed') {
+			return ((d.links as { partner: string; error?: string }[] | undefined) ?? []).map((l) => `${l.partner}${l.error ? ' : ' + l.error : ''}`).join(' · ');
+		}
+		const e = d.error;
+		return typeof e === 'string' && e && !['gelf_failing'].includes(a.kind) ? e : '';
+	}
+
+	// GELF export.
+	let gelf = $state<GELFSettings | null>(null);
+	let editing = $state(false);
+	let busy = $state(false);
+	let testResult = $state<{ ok: boolean; text: string } | null>(null);
+	let fieldErr = $state<Record<string, string>>({});
+	let form = $state({ enabled: false, host: '', port: 12201, transport: 'tcp' as GELFSettings['transport'], ca: '', source: '', streams: [] as GELFStream[] });
+	const canExport = $derived(can('monitoring.export'));
+
+	$effect(() => {
+		if (!can('system.read')) return;
+		void reload;
+		api<{ alerts: HealthAlert[] }>('GET', '/monitoring/alerts').then((r) => (alerts = r.alerts)).catch(() => {});
+		api<GELFSettings>('GET', '/monitoring/gelf').then((r) => (gelf = r)).catch(() => {});
+	});
+
+	const transports: Record<GELFSettings['transport'], string> = { udp: 'GELF UDP', tcp: 'GELF TCP', tls: 'GELF TCP + TLS' };
+	const gelfChip = $derived.by((): [string, string] => {
+		switch (gelf?.status.state) {
+			case 'ok': return ['Actif', 'ok'];
+			case 'waiting': return ['Actif, rien envoyé encore', 'accent'];
+			case 'failing': return ['En échec', 'bad'];
+		}
+		return ['Arrêté', ''];
+	});
+
+	function edit() {
+		if (!gelf) return;
+		form = { enabled: gelf.enabled || !gelf.host, host: gelf.host, port: gelf.port, transport: gelf.transport, ca: gelf.ca_certificate,
+			source: gelf.source, streams: [...gelf.streams] };
+		fieldErr = {};
+		editing = true;
+	}
+
+	const fieldTexts: Record<string, string> = { required: 'obligatoire', invalid: 'valeur invalide' };
+	async function saveGELF(body: Record<string, unknown>): Promise<boolean> {
+		busy = true;
+		error = '';
+		try {
+			gelf = await api<GELFSettings>('PUT', '/monitoring/gelf', body);
+			fieldErr = {};
+			return true;
+		} catch (e) {
+			if (e instanceof ApiError && e.code === 'validation_failed') fieldErr = (e.details?.fields ?? {}) as Record<string, string>;
+			else error = errorMessage(e);
+			return false;
+		} finally {
+			busy = false;
+		}
+	}
+	async function submit() {
+		const ok = await saveGELF({ enabled: form.enabled, host: form.host.trim(), port: Number(form.port), transport: form.transport,
+			ca_certificate: form.transport === 'tls' ? form.ca : '', source: form.source.trim(), streams: form.streams });
+		if (ok) {
+			editing = false;
+			toast('Export Graylog enregistré');
+		}
+	}
+	async function toggle() {
+		if (!gelf) return;
+		if (!gelf.host) return edit();
+		if (await saveGELF({ enabled: !gelf.enabled })) toast(gelf.enabled ? 'Export Graylog activé' : 'Export Graylog arrêté');
+		else if (Object.keys(fieldErr).length) edit();
+	}
+	async function sendTest() {
+		testResult = null;
+		busy = true;
+		try {
+			const r = await api<{ ok: boolean; error?: string; duration_ms: number }>('POST', '/monitoring/gelf/test');
+			testResult = r.ok
+				? { ok: true, text: `Message de test envoyé (${r.duration_ms} ms) : cherchez « LibreDS GELF test message » dans Graylog.${gelf?.transport === 'udp' ? ' En UDP, l’envoi n’est pas confirmé par le serveur.' : ''}` }
+				: { ok: false, text: `Échec : ${gelfErrors[r.error ?? ''] ?? r.error}.` };
+		} catch (e) {
+			testResult = { ok: false, text: errorMessage(e) };
+		} finally {
+			busy = false;
+		}
+	}
+	function setTransport(t: GELFSettings['transport']) {
+		form.transport = t;
+	}
 </script>
 
 <svelte:head><title>Supervision — LibreDS</title></svelte:head>
@@ -52,11 +149,152 @@
 <div class="page-head">
 	<div>
 		<h1>Supervision</h1>
-		<p>État du serveur LibreDS, de sa base et de la file de tâches.</p>
+		<p>Alertes de santé, export vers Graylog, état du serveur LibreDS, de sa base et de la file de tâches.</p>
 	</div>
 </div>
 
 {#if error}<div class="alert error">{error}</div>{/if}
+
+{#if can('system.read')}
+	<section class="card">
+		<div class="row" style="justify-content: space-between; padding: 16px 16px 8px">
+			<h2>Alertes ({open.length})</h2>
+			<span class="muted small">Vérifiées chaque minute par la console principale.</span>
+		</div>
+		<div style="overflow-x: auto">
+			<table class="t">
+				<thead><tr><th>Gravité</th><th>Alerte</th><th>Domaine</th><th>Depuis</th></tr></thead>
+				<tbody>
+					{#each open as a (a.key)}
+						<tr>
+							<td><span class="chip {alertSeverities[a.severity][1]}">{alertSeverities[a.severity][0]}</span></td>
+							<td>
+								{alertText(a)}
+								{#if alertDetail(a)}<div class="muted small">{alertDetail(a)}</div>{/if}
+							</td>
+							<td>{alertDomains[a.domain] ?? a.domain}</td>
+							<td class="small">{formatDate(a.raised_at)}</td>
+						</tr>
+					{:else}
+						<tr><td colspan="4" class="muted">Aucune alerte : tout fonctionne.</td></tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
+		{#if resolved.length}
+			<div style="padding: 8px 16px 14px">
+				<button type="button" class="btn sm" onclick={() => (showResolved = !showResolved)}>
+					{showResolved ? 'Masquer' : 'Afficher'} les alertes résolues depuis 24 h ({resolved.length})
+				</button>
+				{#if showResolved}
+					<ul class="resolved">
+						{#each resolved as a (a.key)}
+							<li><span class="muted small">{formatDate(a.resolved_at)}</span> {alertText(a)}</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
+	</section>
+{/if}
+
+{#if gelf}
+	<section class="card pad stack">
+		<div class="row" style="justify-content: space-between">
+			<div class="row">
+				<h2>Export Graylog (GELF)</h2>
+				<span class="chip {gelfChip[1]}">{gelfChip[0]}</span>
+			</div>
+			{#if canExport}
+				<div class="row">
+					<button type="button" class="btn sm" onclick={edit} disabled={busy}>Configurer</button>
+					{#if gelf.host}
+						<button type="button" class="btn sm" onclick={toggle} disabled={busy}>{gelf.enabled ? 'Arrêter' : 'Activer'}</button>
+						<button type="button" class="btn sm" onclick={sendTest} disabled={busy}>Envoyer un message de test</button>
+					{/if}
+				</div>
+			{/if}
+		</div>
+		{#if testResult}<div class="alert {testResult.ok ? 'ok' : 'error'}">{testResult.text}</div>{/if}
+		{#if gelf.host}
+			<dl class="kv">
+				<dt>Destination</dt><dd class="mono">{gelf.host.includes(':') ? `[${gelf.host}]` : gelf.host}:{gelf.port}</dd>
+				<dt>Protocole</dt><dd>{transports[gelf.transport]}</dd>
+				<dt>Flux exportés</dt>
+				<dd class="row">
+					{#each gelfStreams.filter((x) => gelf?.streams.includes(x.key as GELFStream)) as st (st.key)}<span class="chip">{st.label}</span>{/each}
+				</dd>
+				{#if gelf.enabled}
+					<dt>Dernier envoi</dt><dd>{gelf.status.last_sent_at ? formatDate(gelf.status.last_sent_at) : '—'}{gelf.status.pending ? ` · ${gelf.status.pending} en attente` : ''}</dd>
+					{#if gelf.status.state === 'failing'}
+						<dt>Erreur</dt><dd style="color: var(--danger)">{gelfErrors[gelf.status.last_error] ?? gelf.status.last_error} ({formatDate(gelf.status.last_error_at)}) — nouvel essai automatique, rien n’est perdu jusqu’à 100 000 événements en attente.</dd>
+					{/if}
+					{#if gelf.status.dropped}
+						<dt>Perdus</dt><dd>{gelf.status.dropped} événement(s) (file pleine), le dernier le {formatDate(gelf.status.dropped_at)}</dd>
+					{/if}
+				{/if}
+			</dl>
+		{:else}
+			<p class="muted">Envoyez l’audit, les connexions, les tentatives, les mauvais jetons, les alertes et les authentifications RADIUS / TACACS+ à un serveur Graylog (ou tout serveur GELF).{canExport ? '' : ' Seul l’administrateur global peut le configurer.'}</p>
+		{/if}
+	</section>
+{/if}
+
+{#if editing && gelf}
+	<Modal title="Export Graylog (GELF)" onclose={() => (editing = false)}>
+		<form class="stack" novalidate onsubmit={(e) => { e.preventDefault(); submit(); }}>
+			<label class="check"><input type="checkbox" bind:checked={form.enabled} /> Exporter les événements</label>
+			<div class="g2">
+				<label class="field">
+					Serveur
+					<input class="inp" bind:value={form.host} placeholder="graylog.entreprise.lan" autocomplete="off" spellcheck="false" />
+					{#if fieldErr.host}<span class="ferr">{form.host ? 'nom ou adresse IP, sans port ni « tcp:// »' : fieldTexts[fieldErr.host]}</span>{/if}
+				</label>
+				<label class="field">
+					Port
+					<input class="inp" type="number" min="1" max="65535" inputmode="numeric" bind:value={form.port} />
+					{#if fieldErr.port}<span class="ferr">{fieldTexts[fieldErr.port] ?? fieldErr.port}</span>{/if}
+				</label>
+			</div>
+			<label class="field">
+				Protocole
+				<select class="inp" value={form.transport} onchange={(e) => setTransport(e.currentTarget.value as GELFSettings['transport'])}>
+					<option value="tcp">GELF TCP</option>
+					<option value="tls">GELF TCP + TLS (recommandé hors du réseau local)</option>
+					<option value="udp">GELF UDP (sans confirmation, messages perdus si le serveur est arrêté)</option>
+				</select>
+			</label>
+			{#if form.transport === 'tls'}
+				<label class="field">
+					Autorité du certificat du serveur (PEM, facultatif)
+					<textarea class="inp mono" rows="4" bind:value={form.ca} placeholder="-----BEGIN CERTIFICATE-----" spellcheck="false"></textarea>
+					<span class="muted small">Inutile si le certificat est reconnu par le système ou signé par la CA interne de LibreDS.</span>
+					{#if fieldErr.ca_certificate}<span class="ferr">certificat PEM attendu</span>{/if}
+				</label>
+			{/if}
+			<label class="field">
+				Nom de la source (champ « source » dans Graylog, facultatif)
+				<input class="inp" bind:value={form.source} placeholder="nom de la machine" autocomplete="off" spellcheck="false" />
+				{#if fieldErr.source}<span class="ferr">lettres, chiffres, « . », « - » et « _ » seulement</span>{/if}
+			</label>
+			<fieldset class="stack">
+				<legend>Flux exportés</legend>
+				{#each gelfStreams as st (st.key)}
+					<label class="check">
+						<input type="checkbox" value={st.key} bind:group={form.streams} />
+						<span>{st.label}<br /><span class="muted small">{st.hint}</span></span>
+					</label>
+				{/each}
+				{#if fieldErr.streams}<span class="ferr">choisissez au moins un flux</span>{/if}
+			</fieldset>
+			<p class="muted small">Les secrets ne sont jamais envoyés : d’un jeton refusé, seuls son préfixe et son identifiant le sont.</p>
+			<div class="row" style="justify-content: flex-end">
+				<button type="button" class="btn" onclick={() => (editing = false)}>Annuler</button>
+				<button type="submit" class="btn primary" disabled={busy}>Enregistrer</button>
+			</div>
+		</form>
+	</Modal>
+{/if}
 
 {#if sys}
 	<section class="card pad">
@@ -128,5 +366,12 @@
 <style>
 	.kv { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 0; }
 	.kv dt { color: var(--muted); }
-	.kv dd { margin: 0; }
+	.kv dd { margin: 0; overflow-wrap: anywhere; }
+	.resolved { margin: 8px 0 0; padding-left: 18px; }
+	.resolved li { margin: 4px 0; }
+	fieldset { border: 0; padding: 0; margin: 0; }
+	legend { font-weight: 600; margin-bottom: 4px; }
+	.check { display: flex; gap: 8px; align-items: flex-start; }
+	.g2 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+	@media (max-width: 560px) { .g2 { grid-template-columns: 1fr; } }
 </style>

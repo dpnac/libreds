@@ -594,6 +594,7 @@ func testSSOApps(t *testing.T, env *testEnv, admin, ro *client, uid, login, pass
 	}
 	at := tokenRequest(t, br, sid, ssecret, url.Values{"grant_type": {"client_credentials"}, "scope": {"sso.read"}})["access_token"].(string)
 	testTokenAuth(t, admin, br, sid, ssecret)
+	testTokenGELF(t, env, admin, br, sid, ssecret)
 	testEnrollScope(t, env, admin, br)
 	bot := env.client()
 	bot.hdr = []string{"Authorization", "Bearer " + at}
@@ -748,6 +749,35 @@ func testTokenAuth(t *testing.T, admin, br *client, id, secret string) {
 	admin.must(200, "PATCH", "/sso/clients/"+id, map[string]any{"token_auth": "client_secret_basic"})
 	if code, out := rawToken(t, br, id, secret, form, false); code != http.StatusUnauthorized {
 		t.Errorf("post on a basic client: %d %v", code, out)
+	}
+}
+
+// testTokenGELF: a client refused by the token endpoint is exported with
+// the client ID it gave, never the secret.
+func testTokenGELF(t *testing.T, env *testEnv, admin, br *client, id, secret string) {
+	t.Helper()
+	admin.must(200, "PUT", "/monitoring/gelf", map[string]any{"enabled": true, "host": "127.0.0.1", "port": 9, "streams": []string{"tokens"}})
+	defer admin.must(200, "PUT", "/monitoring/gelf", map[string]any{"enabled": false})
+	form := url.Values{"grant_type": {"client_credentials"}, "scope": {"sso.read"}}
+	wrong := "wrong-" + secret
+	if code, _ := rawToken(t, br, id, wrong, form, true); code != http.StatusUnauthorized {
+		t.Fatalf("wrong secret (basic): %d", code)
+	}
+	if code, _ := rawToken(t, br, "svc-inconnu", wrong, form, false); code != http.StatusUnauthorized {
+		t.Fatalf("unknown client (post): %d", code)
+	}
+	if code, out := rawToken(t, br, id, secret, form, true); code != http.StatusOK {
+		t.Fatalf("right secret: %d %v", code, out)
+	}
+	toks := env.queued("tokens")
+	if len(toks) != 2 || toks[0].Fields["client_id"] != id || toks[1].Fields["client_id"] != "svc-inconnu" ||
+		toks[0].Fields["token_kind"] != "oauth_client" {
+		t.Fatalf("queued = %+v", toks)
+	}
+	var raw string
+	_ = env.pool.QueryRow(context.Background(), `SELECT string_agg(payload::text, ' ') FROM gelf_outbox`).Scan(&raw)
+	if strings.Contains(raw, secret) {
+		t.Fatal("client secret queued")
 	}
 }
 

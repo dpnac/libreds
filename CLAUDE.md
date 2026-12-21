@@ -544,6 +544,21 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   Restauration : `users.write` ou `groups.write`, `admins.write` si privilégié (`403 privilege_escalation`). Les
   recherches « in chain » (`GroupsOf`) échouent pour tout l'annuaire si un groupe garde un lien vers un objet supprimé :
   ne jamais ajouter un membre par son DN d'objet supprimé. Console `web/src/routes/recycle-bin`. Doc `docs/corbeille.md`.
+- Supervision et GELF (0.16.0, migration `0051`, tables `gelf_settings` à une ligne, `gelf_outbox`, `health_alerts`) :
+  `internal/gelf` ; file remplie par les déclencheurs `audit_events_gelf` (flux `sign_ins` pour `auth.login`,
+  `sso.sign_in`, `sso.app_access`, sinon `audit`), `radius_events_gelf`, `tacacs_events_gelf` (`network`), et par
+  `gelf.Service.Emit` (flux `attempts`, `tokens`, `health` ; sans effet si l'export est arrêté ou le flux non choisi ;
+  60/min par flux + `rateKey`, `_suppressed`). `Run` sur le primaire (2 s, `FOR UPDATE SKIP LOCKED`, 500 par lot,
+  reprises 5 s → 5 min, `MaxQueue` 100 000 : plus anciens abandonnés, `dropped`) ; UDP gzip + fragments, TCP séparé
+  par NUL, TLS (système + `CAFile` + `ca_certificate`) ; codes `dns|refused|timeout|tls|tls_certificate|connection|
+  too_large`. Tentatives : `signInAttempt` (déféré dans `login`, `mfa`, `userSignIn`, `userMFA`, Kerberos) et
+  `checkAttempt` (`logCheck` de `/auth/check`) ; jetons : `badToken` dans chaque `authenticate*` et inscription,
+  `watchTokenEndpoint` (401 de `/oauth2/token` → Client ID seulement). `tokenID` ne garde que `lds_(svc|app|dev|enr)_<id 8>`
+  d'un jeton au bon format, sinon le préfixe : jamais une partie du secret. `internal/health` (primaire, chaque minute) :
+  `Check` → alertes (clé `kind[:sujet]`), `after` = délai avant ouverture, résolues si absentes (sauf contrôle en
+  erreur), GELF à l'ouverture, au changement de gravité et à la résolution. Routes `/monitoring/alerts`,
+  `/monitoring/gelf` (`system.read`), `PUT /monitoring/gelf` et `/monitoring/gelf/test` (`monitoring.export`,
+  « * » seulement, hors `Known` ; audit `gelf.*`). Console `web/src/routes/monitoring`. Doc `docs/supervision.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

@@ -420,7 +420,7 @@ type userStageResponse struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) (err error) {
 	if err := s.requireSSO(); err != nil {
 		return err
 	}
@@ -431,6 +431,7 @@ func (s *Server) userSignIn(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		return fieldErrors{"username": "required", "password": "required"}.err()
 	}
+	defer func() { s.signInAttempt(r, attemptSSO, "password", req.Username, err) }()
 	ip := clientIP(r.Context())
 	userKey := "sso:" + rateKey(ip) + ":" + strings.ToLower(strings.TrimSpace(req.Username))
 	addrKey := "sso:" + rateKey(ip)
@@ -474,12 +475,15 @@ func (s *Server) userSignInKerberos(w http.ResponseWriter, r *http.Request) erro
 		return errorf(http.StatusUnauthorized, "negotiate", "a Kerberos ticket is required")
 	case errors.Is(err, sso.ErrKerberosFailed):
 		s.checkAddrFail.allow(addrKey)
-		return errorf(http.StatusUnauthorized, "kerberos_failed", "the Kerberos ticket was not accepted")
+		e := errorf(http.StatusUnauthorized, "kerberos_failed", "the Kerberos ticket was not accepted")
+		s.signInAttempt(r, attemptSSO, "kerberos", "", e)
+		return e
 	case errors.Is(err, sso.ErrKerberosDisabled):
 		return errorf(http.StatusConflict, "kerberos_disabled", "the Kerberos sign-in is not enabled")
 	case err != nil:
 		return ssoError(err)
 	}
+	s.signInAttempt(r, attemptSSO, "kerberos", sess.Login, nil)
 	s.replaceUserSession(r)
 	s.setUserCookie(w, token)
 	writeJSON(w, http.StatusOK, userStageResponse{Stage: sess.Stage, ExpiresAt: sess.ExpiresAt})
@@ -577,7 +581,7 @@ func (s *Server) userSignOut(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) userMFA(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) userMFA(w http.ResponseWriter, r *http.Request) (err error) {
 	var req struct {
 		Code string `json:"code"`
 	}
@@ -585,6 +589,7 @@ func (s *Server) userMFA(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	sess := userSessionFrom(r.Context())
+	defer func() { s.signInAttempt(r, attemptSSO, "mfa", sess.Login, err) }()
 	if err := s.sso.VerifyMFA(r.Context(), sess, req.Code); err != nil {
 		return ssoError(err)
 	}

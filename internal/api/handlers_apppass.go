@@ -164,6 +164,7 @@ func (s *Server) authenticateAuthClient(r *http.Request) (context.Context, error
 	}
 	c, err := s.apppass.AuthenticateClient(r.Context(), token, ip)
 	if errors.Is(err, apppass.ErrInvalidToken) {
+		s.badToken(r, tokenAuthClient, token)
 		if !s.authRate.allow(rateKey(ip)) {
 			return nil, errRateLimited
 		}
@@ -199,7 +200,7 @@ func (s *Server) checkCredentials(w http.ResponseWriter, r *http.Request) error 
 	userKey := "check:" + c.ID + ":" + ip + ":" + strings.ToLower(strings.TrimSpace(req.Username))
 	addrKey := "check:" + c.ID + ":" + ip
 	if limited && (s.checkUserFail.blocked(userKey) || s.checkAddrFail.blocked(addrKey)) {
-		s.logCheck(c, req, apppass.CheckResult{Reason: "rate_limited"})
+		s.logCheck(r.Context(), c, req, apppass.CheckResult{Reason: "rate_limited"})
 		writeJSON(w, http.StatusOK, apppass.CheckResult{Reason: "rate_limited"})
 		return nil
 	}
@@ -213,12 +214,13 @@ func (s *Server) checkCredentials(w http.ResponseWriter, r *http.Request) error 
 		s.checkUserFail.allow(userKey)
 		s.checkAddrFail.allow(addrKey)
 	}
-	s.logCheck(c, req, res)
+	s.logCheck(r.Context(), c, req, res)
 	writeJSON(w, http.StatusOK, res)
 	return nil
 }
 
-func (s *Server) logCheck(c apppass.Client, req apppass.CheckRequest, res apppass.CheckResult) {
+func (s *Server) logCheck(ctx context.Context, c apppass.Client, req apppass.CheckRequest, res apppass.CheckResult) {
+	s.checkAttempt(ctx, c, req, res)
 	attrs := []any{"client", c.Name, "username", req.Username, "usage", req.Usage, "remote_ip", req.RemoteIP, "ok", res.OK}
 	if res.OK {
 		attrs = append(attrs, "method", res.Method)

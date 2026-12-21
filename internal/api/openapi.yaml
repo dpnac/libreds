@@ -75,6 +75,15 @@ tags:
       (`X-LibreDS-Signature: v1=<hex>`, HMAC-SHA256 of `<X-LibreDS-Timestamp>.<body>` keyed by the
       webhook's secret), retried 8 times over about a day. Only the global administrator manages them
       (`webhooks.write`, never given to a service account): they send the audit log out of LibreDS.
+  - name: monitoring
+    description: |
+      Supervision: health alerts (controllers, replication, SYSVOL, certificates, backups, tasks,
+      e-mail, webhooks, computers, RADIUS / TACACS+, single sign-on, export, updates) checked every
+      minute by the primary, and the export of the events to a GELF server (Graylog) over UDP, TCP
+      or TLS. Streams: `audit`, `sign_ins`, `attempts` (every sign-in attempt with the name typed),
+      `tokens` (requests refused for an invalid token: only its prefix and identifier are sent),
+      `health`, `network` (RADIUS, TACACS+). Only the global administrator changes the export
+      (`monitoring.export`, never given to a service account).
   - name: smartcards
     description: >
       Smart card logon (PIV): integrated authority, KDC certificates of the controllers (PKINIT), CRL,
@@ -3361,6 +3370,95 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+
+  /monitoring/alerts:
+    get:
+      tags: [monitoring]
+      operationId: listHealthAlerts
+      summary: Health alerts
+      description: >
+        The open alerts, most severe first, then the ones resolved within the
+        last 24 hours. Checked every minute by the primary.
+      x-permission: system.read
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  alerts: { type: array, items: { $ref: "#/components/schemas/HealthAlert" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /monitoring/gelf:
+    get:
+      tags: [monitoring]
+      operationId: getGELFSettings
+      summary: Export to a GELF server (Graylog) and its delivery state
+      x-permission: system.read
+      responses:
+        "200":
+          description: Settings and state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GELFSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [monitoring]
+      operationId: updateGELFSettings
+      summary: Change the export
+      description: >
+        Fields left out are kept. Turning the export off empties the queue; a
+        stream removed is removed from the queue. Field error codes: required,
+        invalid. Audit: gelf.update.
+      x-permission: monitoring.export
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GELFSettingsInput" }
+      responses:
+        "200":
+          description: Settings and state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GELFSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /monitoring/gelf/test:
+    post:
+      tags: [monitoring]
+      operationId: testGELF
+      summary: Send a test message
+      description: >
+        Sends a message (stream test) with the saved settings, enabled or not.
+        A UDP message is not acknowledged: ok means sent. 409
+        gelf_not_configured without a server. Audit: gelf.test.
+      x-permission: monitoring.export
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  error: { type: string, enum: [dns, refused, timeout, tls, tls_certificate, connection, too_large] }
+                  duration_ms: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
 
   /webhooks:
     get:
@@ -7215,6 +7313,63 @@ components:
         folder_roots: { type: array, items: { type: string } }
         disk_free: { type: integer, format: int64 }
         data_dir: { type: string }
+    GELFSettings:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        host: { type: string, description: Name or address of the server, without port }
+        port: { type: integer }
+        transport: { type: string, enum: [udp, tcp, tls] }
+        ca_certificate: { type: string, description: PEM certificate(s) trusted for tls, besides the system's and the console's internal CA }
+        source: { type: string, description: GELF host field (empty, the name of the primary) }
+        streams:
+          type: array
+          items: { type: string, enum: [audit, sign_ins, attempts, tokens, health, network] }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+        status:
+          type: object
+          properties:
+            state: { type: string, enum: ["off", waiting, ok, failing] }
+            pending: { type: integer, description: Events waiting to be sent }
+            last_sent_at: { type: string, format: date-time, nullable: true }
+            last_error: { type: string, enum: ["", dns, refused, timeout, tls, tls_certificate, connection, too_large] }
+            last_error_at: { type: string, format: date-time, nullable: true }
+            dropped: { type: integer, description: Events dropped (queue of 100000 full) since the export was turned on }
+            dropped_at: { type: string, format: date-time, nullable: true }
+    GELFSettingsInput:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        host: { type: string }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        transport: { type: string, enum: [udp, tcp, tls] }
+        ca_certificate: { type: string }
+        source: { type: string }
+        streams:
+          type: array
+          items: { type: string, enum: [audit, sign_ins, attempts, tokens, health, network] }
+    HealthAlert:
+      type: object
+      properties:
+        key: { type: string, description: kind, or kind:subject }
+        kind:
+          type: string
+          description: >
+            controller_failed, controller_unreachable, samba_stopped, replication_failed,
+            sysvol_failed, controller_errors, controller_outdated, single_controller,
+            certificate_expiring, certificate_expired, certificate_failed, backup_failed,
+            backup_partial, backup_missing, tasks_failed, smtp_failed, webhook_failing,
+            devices_silent, devices_errors, radius_failed, tacacs_failed, sso_not_installed,
+            sso_down, gelf_failing, gelf_dropped, update_available
+        subject: { type: string, description: What the alert is about (controller, name, webhook ID) }
+        severity: { type: string, enum: [critical, warning, info] }
+        domain: { type: string, enum: [controllers, certificates, backups, tasks, mail, webhooks, devices, network, sso, export, updates] }
+        message: { type: string, description: English text (the console has its own) }
+        details: { type: object, additionalProperties: true }
+        raised_at: { type: string, format: date-time }
+        seen_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time }
     SMTPSettings:
       type: object
       properties:

@@ -27,6 +27,8 @@ import (
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/gelf"
+	"github.com/dpnac/libreds/internal/health"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/radius"
@@ -132,6 +134,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Mail:       mail.New(pool, box),
 		Backups:    backupSvc,
 		Webhooks:   webhooks.New(pool, box),
+		GELF:       gelf.New(pool),
+		Health:     health.New(pool),
 	})
 	if err != nil {
 		t.Fatal(err)

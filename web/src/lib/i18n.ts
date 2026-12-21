@@ -124,7 +124,9 @@ const errors: Record<string, string> = {
 	backup_no_local_copy: 'Cette archive n’est plus conservée sur le serveur : récupérez-la depuis une destination.',
 	mfa_required: 'Configurez d’abord la double authentification (application d’authentification).',
 	too_many_webhooks: 'Nombre maximal de webhooks atteint (20) : supprimez-en un d’abord.',
-	delivery_pending: 'Cet envoi attend déjà son prochain essai.'
+	delivery_pending: 'Cet envoi attend déjà son prochain essai.',
+	gelf_not_configured: 'Renseignez d’abord le serveur Graylog, puis enregistrez.',
+	not_available: 'Fonction indisponible sur cette console.'
 };
 
 export function errorMessage(err: unknown): string {
@@ -280,6 +282,8 @@ export const actionLabels: Record<string, string> = {
 	'webhook.redeliver': 'Envoi de webhook relancé',
 	'smtp.settings': 'Serveur d’envoi d’e-mails modifié',
 	'smtp.test': 'E-mail de test',
+	'gelf.update': 'Export Graylog (GELF) modifié',
+	'gelf.test': 'Message de test envoyé à Graylog',
 	'backup.settings': 'Réglages des sauvegardes modifiés',
 	'backup.destination.create': 'Destination de sauvegarde ajoutée',
 	'backup.destination.update': 'Destination de sauvegarde modifiée',
@@ -726,3 +730,81 @@ export const webhookFamilies: { key: string; label: string; help: string; events
 	{ key: 'infra', label: 'Contrôleurs, DNS et points d’entrée', help: 'contrôleurs, DNS, certificats publics', events: ['dc.*', 'dns.*', 'dns_provider.*', 'endpoint.*', 'endpoints.*', 'directory.*'] },
 	{ key: 'operations', label: 'Exploitation', help: 'sauvegardes, e-mails, paramètres, personnalisation, tâches, webhooks', events: ['backup.*', 'smtp.*', 'settings.*', 'branding.*', 'tasks.*', 'setup.*', 'system.*', 'webhook.*'] }
 ];
+
+/** GELF streams: label and what they hold. */
+export const gelfStreams: { key: string; label: string; hint: string }[] = [
+	{ key: 'audit', label: 'Journal d’audit', hint: 'Chaque action d’administration (qui, quoi, quand, adresse)' },
+	{ key: 'sign_ins', label: 'Journal des connexions', hint: 'Connexions à la console, au SSO et aux applications, réussies et refusées' },
+	{ key: 'attempts', label: 'Tentatives de connexion', hint: 'Chaque essai avec l’identifiant saisi, comptes inconnus compris (console, SSO, messagerie)' },
+	{ key: 'tokens', label: 'Mauvais jetons', hint: 'Requêtes refusées pour un jeton invalide ou expiré (API, agents, compagnons, inscriptions, clients OAuth)' },
+	{ key: 'health', label: 'Alertes de santé', hint: 'Ouverture et résolution de chaque alerte' },
+	{ key: 'network', label: 'RADIUS / TACACS+', hint: 'Authentifications Wi-Fi, VPN et équipements réseau' }
+];
+
+/** Transport errors of the GELF export. */
+export const gelfErrors: Record<string, string> = {
+	dns: 'nom du serveur introuvable',
+	refused: 'connexion refusée (port fermé ou entrée GELF arrêtée)',
+	timeout: 'le serveur ne répond pas',
+	tls: 'échec du chiffrement TLS',
+	tls_certificate: 'certificat du serveur non reconnu (ajoutez son autorité)',
+	connection: 'connexion impossible',
+	too_large: 'message trop grand pour UDP'
+};
+
+export const alertDomains: Record<string, string> = {
+	controllers: 'Contrôleurs',
+	certificates: 'Certificats',
+	backups: 'Sauvegardes',
+	tasks: 'Tâches',
+	mail: 'E-mails',
+	webhooks: 'Webhooks',
+	devices: 'Ordinateurs',
+	network: 'RADIUS / TACACS+',
+	sso: 'SSO',
+	export: 'Export',
+	updates: 'Mises à jour'
+};
+
+export const alertSeverities: Record<string, [string, string]> = {
+	critical: ['Critique', 'bad'],
+	warning: ['Attention', 'warn'],
+	info: ['Info', '']
+};
+
+/** French text of a health alert (the API's message is in English). */
+export function alertText(a: { kind: string; subject?: string; message: string; details?: Record<string, unknown> }): string {
+	const s = a.subject ?? '';
+	const d = a.details ?? {};
+	const n = (k: string) => Number(d[k] ?? 0);
+	const date = (k: string) => (d[k] ? formatDate(String(d[k])) : '');
+	switch (a.kind) {
+		case 'controller_failed': return `Contrôleur ${s} : installation en échec`;
+		case 'controller_unreachable': return `Contrôleur ${s} injoignable` + (d.last_seen_at ? ` (vu le ${date('last_seen_at')})` : '');
+		case 'samba_stopped': return `Contrôleur ${s} : Samba est arrêté`;
+		case 'replication_failed': return `Contrôleur ${s} : réplication en échec (${(d.links as unknown[] | undefined)?.length ?? 1} lien(s))`;
+		case 'sysvol_failed': return `Contrôleur ${s} : synchronisation SYSVOL en échec`;
+		case 'controller_errors': return `Contrôleur ${s} : ${((d.errors as string[] | undefined) ?? []).join(' ; ')}`;
+		case 'controller_outdated': return `Contrôleur ${s} : version plus ancienne que la console`;
+		case 'single_controller': return 'Un seul contrôleur de domaine : aucun réplica';
+		case 'certificate_expiring': return `Certificat de ${s} : expire le ${date('not_after')}`;
+		case 'certificate_expired': return `Certificat de ${s} expiré`;
+		case 'certificate_failed': return `Certificat de ${s} : émission en échec`;
+		case 'backup_failed': return 'La dernière sauvegarde a échoué';
+		case 'backup_partial': return 'La dernière sauvegarde est partielle';
+		case 'backup_missing': return 'Aucune sauvegarde réussie depuis 7 jours';
+		case 'tasks_failed': return `${n('count')} tâche(s) en échec non acquittée(s)`;
+		case 'smtp_failed': return 'Les e-mails ne partent plus (serveur SMTP en échec)';
+		case 'webhook_failing': return `Webhook ${String(d.name ?? s)} en échec (${n('failures')} essais)`;
+		case 'devices_silent': return `${n('count')} ordinateur(s) sans nouvelles depuis 3 jours`;
+		case 'devices_errors': return `${n('count')} ordinateur(s) n’appliquent pas leur politique`;
+		case 'radius_failed': return `Serveur RADIUS de ${s} : ${d.running ? String(d.error ?? '') : 'arrêté'}`;
+		case 'tacacs_failed': return `Serveur TACACS+ de ${s} : ${d.running ? String(d.error ?? '') : 'arrêté'}`;
+		case 'sso_not_installed': return 'SSO activé mais Hydra (libreds-hydra) n’est pas installé';
+		case 'sso_down': return 'Le SSO (Hydra) ne répond pas';
+		case 'gelf_failing': return `Export Graylog en échec : ${gelfErrors[String(d.error ?? '')] ?? String(d.error ?? '')}`;
+		case 'gelf_dropped': return `${n('dropped')} événement(s) non exporté(s) : file d’attente pleine`;
+		case 'update_available': return `LibreDS ${String(d.latest ?? '')} est disponible`;
+	}
+	return a.message;
+}

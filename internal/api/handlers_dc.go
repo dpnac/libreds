@@ -174,6 +174,9 @@ func (s *Server) authenticateController(r *http.Request) (context.Context, error
 		return nil, errUnauthorized
 	}
 	c, err := s.dc.Authenticate(r.Context(), secret)
+	if errors.Is(err, dc.ErrUnauthorized) {
+		s.badToken(r, tokenController, secret)
+	}
 	if err != nil {
 		return nil, dcError(err)
 	}
@@ -187,6 +190,9 @@ func (s *Server) dcEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	resp, err := s.dc.Enroll(r.Context(), req)
+	if errors.Is(err, dc.ErrInvalidToken) {
+		s.badToken(r, tokenControllerEnroll, req.Token)
+	}
 	if err != nil {
 		return dcError(err)
 	}

@@ -38,6 +38,8 @@ import (
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/gelf"
+	"github.com/dpnac/libreds/internal/health"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
 	"github.com/dpnac/libreds/internal/pubcert"
@@ -456,11 +458,22 @@ func runServe(ctx context.Context, args []string) error {
 	hookSvc := webhooks.New(e.pool, box)
 	hookSvc.Version = version
 	hookSvc.CAFile = filepath.Join(e.cfg.DataDir, "tls", "ca.crt")
+	// GELF export (Graylog): events queued by every console, sent by the
+	// primary.
+	gelfSvc := gelf.New(e.pool)
+	gelfSvc.CAFile = hookSvc.CAFile
+	gelfSvc.Warn = log.With("component", "gelf").Warn
+	// Health alerts, checked by the primary.
+	healthSvc := health.New(e.pool)
+	healthSvc.Controllers, healthSvc.Version, healthSvc.SSO, healthSvc.GELF = dcSvc.List, version, ssoSvc.Settings, gelfSvc
+	if upd != nil {
+		healthSvc.Updates = upd.Status
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, GELF: gelfSvc, Health: healthSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -523,6 +536,10 @@ func runServe(ctx context.Context, args []string) error {
 		go autoSvc.Run(ctx, 5*time.Minute, log.Warn)
 		// Audit events to the webhooks, retried until they answer.
 		go hookSvc.Run(ctx, 2*time.Second, log.Warn)
+		// Events to the GELF server.
+		go gelfSvc.Run(ctx, 2*time.Second)
+		// Health alerts, the first check after the companions came back.
+		go healthSvc.Run(ctx, 2*time.Minute, time.Minute, log.Warn)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

@@ -35,6 +35,8 @@ import (
 	"github.com/dpnac/libreds/internal/dirsvc"
 	"github.com/dpnac/libreds/internal/elevation"
 	"github.com/dpnac/libreds/internal/endpoints"
+	"github.com/dpnac/libreds/internal/gelf"
+	"github.com/dpnac/libreds/internal/health"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
@@ -94,6 +96,10 @@ type Options struct {
 	AutoGroups *autogroups.Service
 	// Webhooks sends the audit events to endpoints (nil: not offered).
 	Webhooks *webhooks.Service
+	// GELF exports the events to a GELF server (nil: not offered).
+	GELF *gelf.Service
+	// Health keeps the health alerts (nil: not offered).
+	Health *health.Service
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
@@ -148,6 +154,8 @@ type Server struct {
 	elevation  *elevation.Store
 	autogroups *autogroups.Service
 	webhooks   *webhooks.Service
+	gelf       *gelf.Service
+	healthSvc  *health.Service
 	radius     *radius.Service
 	smartcard  *smartcard.Service
 	mail       *mail.Service
@@ -185,6 +193,8 @@ func New(o Options) (*Server, error) {
 		elevation:  o.Elevation,
 		autogroups: o.AutoGroups,
 		webhooks:   o.Webhooks,
+		gelf:       o.GELF,
+		healthSvc:  o.Health,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
@@ -346,6 +356,10 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/auto-groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.deleteAutoGroup},
 		{method: "POST", path: "/auto-groups/{id}/sync", access: full, perm: rbac.GroupsWrite, handler: s.syncAutoGroup},
 
+		{method: "GET", path: "/monitoring/alerts", access: full, perm: rbac.SystemRead, handler: s.listHealthAlerts},
+		{method: "GET", path: "/monitoring/gelf", access: full, perm: rbac.SystemRead, handler: s.gelfSettings},
+		{method: "PUT", path: "/monitoring/gelf", access: full, perm: rbac.MonitoringExport, handler: s.updateGELFSettings},
+		{method: "POST", path: "/monitoring/gelf/test", access: full, perm: rbac.MonitoringExport, limited: true, handler: s.testGELF},
 		{method: "GET", path: "/webhooks", access: full, perm: rbac.WebhooksWrite, handler: s.listWebhooks},
 		{method: "POST", path: "/webhooks", access: full, perm: rbac.WebhooksWrite, handler: s.createWebhook},
 		{method: "GET", path: "/webhooks/{id}", access: full, perm: rbac.WebhooksWrite, handler: s.getWebhook},
@@ -607,7 +621,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	if s.ssoProxy != nil {
 		for _, p := range []string{"/oauth2/", "/.well-known/openid-configuration", "/.well-known/jwks.json", "/userinfo"} {
-			mux.Handle(p, s.silentAuth(s.ssoProxy))
+			mux.Handle(p, s.watchTokenEndpoint(s.silentAuth(s.ssoProxy)))
 		}
 	}
 	mux.Handle("/", s.console)
@@ -761,6 +775,7 @@ type principal struct {
 func (s *Server) authenticateServiceAccount(r *http.Request, token string) (*principal, error) {
 	sa, err := s.sso.AuthenticateToken(r.Context(), token)
 	if errors.Is(err, sso.ErrSessionInvalid) {
+		s.badToken(r, tokenServiceAccount, token)
 		return nil, errUnauthorized
 	}
 	if err != nil {

@@ -181,7 +181,7 @@ type stageResponse struct {
 	ExpiresAt time.Time  `json:"expires_at"`
 }
 
-func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) login(w http.ResponseWriter, r *http.Request) (err error) {
 	var req loginRequest
 	if err := decodeJSON(r, &req); err != nil {
 		return err
@@ -189,6 +189,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		return fieldErrors{"username": "required", "password": "required"}.err()
 	}
+	defer func() { s.signInAttempt(r, attemptConsole, "password", req.Username, err) }()
 	token, sess, err := s.auth.Login(r.Context(), req.Username, req.Password, rateKey(clientIP(r.Context())))
 	if err != nil {
 		return loginError(w, err)
@@ -299,12 +300,13 @@ type codeRequest struct {
 	Code string `json:"code"`
 }
 
-func (s *Server) mfa(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) mfa(w http.ResponseWriter, r *http.Request) (err error) {
 	var req codeRequest
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
 	p := principalFrom(r.Context())
+	defer func() { s.signInAttempt(r, attemptConsole, "mfa", p.account.Username, err) }()
 	token, sess, err := s.auth.VerifyMFA(r.Context(), p.session, req.Code)
 	if errors.Is(err, auth.ErrInvalidCode) {
 		return errorf(http.StatusUnauthorized, "invalid_code", "invalid verification code")

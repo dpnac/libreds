@@ -308,6 +308,7 @@ func (s *Server) authenticateDevice(r *http.Request) (context.Context, error) {
 	}
 	d, err := s.devices.Authenticate(r.Context(), token)
 	if errors.Is(err, devices.ErrInvalidToken) {
+		s.badToken(r, tokenDevice, token)
 		if !s.authRate.allow(rateKey(ip)) {
 			return nil, errRateLimited
 		}
@@ -328,6 +329,9 @@ func (s *Server) agentEnroll(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	resp, err := s.devices.Enroll(r.Context(), req, clientIP(r.Context()))
+	if errors.Is(err, devices.ErrInvalidToken) {
+		s.badToken(r, tokenEnrollment, req.Token)
+	}
 	if err != nil {
 		return deviceError(err)
 	}

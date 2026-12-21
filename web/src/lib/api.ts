@@ -943,6 +943,43 @@ export interface SMTPSettings {
 	updated_by?: string;
 }
 
+/** Export of the events to a GELF server (Graylog). */
+export type GELFStream = 'audit' | 'sign_ins' | 'attempts' | 'tokens' | 'health' | 'network';
+export interface GELFSettings {
+	enabled: boolean;
+	host: string;
+	port: number;
+	transport: 'udp' | 'tcp' | 'tls';
+	ca_certificate: string;
+	source: string;
+	streams: GELFStream[];
+	updated_at: string;
+	updated_by: string;
+	status: {
+		state: 'off' | 'waiting' | 'ok' | 'failing';
+		pending: number;
+		last_sent_at: string | null;
+		last_error: string;
+		last_error_at: string | null;
+		dropped: number;
+		dropped_at: string | null;
+	};
+}
+
+/** A health alert. */
+export interface HealthAlert {
+	key: string;
+	kind: string;
+	subject?: string;
+	severity: 'critical' | 'warning' | 'info';
+	domain: string;
+	message: string;
+	details?: Record<string, unknown>;
+	raised_at: string;
+	seen_at: string;
+	resolved_at?: string;
+}
+
 /** Backups: settings, destinations and runs. */
 export interface BackupSettings {
 	enabled: boolean;
