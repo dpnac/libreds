@@ -54,6 +54,9 @@ const (
 	// starts one and downloads the archives: a copy of everything. Only
 	// "*" grants it, like ControllersSecrets.
 	BackupsWrite Permission = "backups.write"
+	// WebhooksWrite manages the webhooks, which send the audit events out
+	// of LibreDS. Only "*" grants it, like BackupsWrite.
+	WebhooksWrite Permission = "webhooks.write"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

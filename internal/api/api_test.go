@@ -38,6 +38,7 @@ import (
 	"github.com/dpnac/libreds/internal/sshkeys"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/testdb"
+	"github.com/dpnac/libreds/internal/webhooks"
 )
 
 // Fictitious test identities only (project rule: no personal data).
@@ -130,6 +131,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		SmartCard:  scSvc,
 		Mail:       mail.New(pool, box),
 		Backups:    backupSvc,
+		Webhooks:   webhooks.New(pool, box),
 	})
 	if err != nil {
 		t.Fatal(err)

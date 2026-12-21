@@ -52,6 +52,7 @@ import (
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
+	"github.com/dpnac/libreds/internal/webhooks"
 	"github.com/dpnac/libreds/web"
 )
 
@@ -450,11 +451,16 @@ func runServe(ctx context.Context, args []string) error {
 	// E-mails asked for at enrollment, with a link to the console.
 	devSvc.Mail, devSvc.ConsoleURL = mailSvc, e.cfg.HTTP.PublicURL
 	elevSvc.Mail, elevSvc.ConsoleURL = mailSvc, e.cfg.HTTP.PublicURL
+	// Webhooks: the audit events sent, signed, to the endpoints that
+	// subscribe to them; the console's internal CA is trusted.
+	hookSvc := webhooks.New(e.pool, box)
+	hookSvc.Version = version
+	hookSvc.CAFile = filepath.Join(e.cfg.DataDir, "tls", "ca.crt")
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -515,6 +521,8 @@ func runServe(ctx context.Context, args []string) error {
 		go elevSvc.Run(ctx, time.Minute, log.Warn)
 		// Group members follow their rules (and the changes made outside).
 		go autoSvc.Run(ctx, 5*time.Minute, log.Warn)
+		// Audit events to the webhooks, retried until they answer.
+		go hookSvc.Run(ctx, 2*time.Second, log.Warn)
 	}
 
 	workerCtx, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))

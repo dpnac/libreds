@@ -64,6 +64,12 @@ tags:
       rules by group with a privilege level and the commands allowed,
       sign-ins, commands and accounting. Administrators sign in with their
       directory password (PAP or ASCII login).
+  - name: webhooks
+    description: |
+      Signed webhooks: the audit events an endpoint subscribes to are sent to it as JSON over HTTPS
+      (`X-LibreDS-Signature: v1=<hex>`, HMAC-SHA256 of `<X-LibreDS-Timestamp>.<body>` keyed by the
+      webhook's secret), retried 8 times over about a day. Only the global administrator manages them
+      (`webhooks.write`, never given to a service account): they send the audit log out of LibreDS.
   - name: smartcards
     description: >
       Smart card logon (PIV): integrated authority, KDC certificates of the controllers (PKINIT), CRL,
@@ -693,7 +699,7 @@ paths:
                   sso_enabled: { type: boolean }
                   require_mfa: { type: boolean }
                   console_require_totp: { type: boolean }
-                  users: { type: array, items: { $ref: "#/components/schemas/UserMFA" } }
+                  users: { type: array, items: { $ref: "#/components/schemas/UserMFAOverview" } }
                   admins: { type: array, items: { $ref: "#/components/schemas/AccountMFA" } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -3345,6 +3351,192 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+
+  /webhooks:
+    get:
+      tags: [webhooks]
+      operationId: listWebhooks
+      summary: List the webhooks
+      x-permission: webhooks.write
+      responses:
+        "200":
+          description: Webhooks, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks: { type: array, items: { $ref: "#/components/schemas/Webhook" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [webhooks]
+      operationId: createWebhook
+      summary: Add a webhook
+      description: |
+        Returns the signing secret (`lds_whs_…`), shown once and kept sealed. The URL is HTTPS (HTTP only
+        to this host); certificates are checked against the system roots, the console's internal CA and
+        `ca_certificate`. Audit webhook.create (URL without its query string). 409 too_many_webhooks
+        past 20. Validation codes: `url` required | invalid | https_required | credentials | too_long,
+        `events` required | too_many, `events.<index>` invalid, `name` too_long, `ca_certificate` invalid | too_long.
+      x-permission: webhooks.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookInput" }
+      responses:
+        "201":
+          description: The webhook and its secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookSecret" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /webhooks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [webhooks]
+      operationId: getWebhook
+      summary: Get a webhook
+      x-permission: webhooks.write
+      responses:
+        "200":
+          description: Webhook
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Webhook" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhook
+      summary: Change a webhook
+      description: |
+        Absent fields are kept. A disabled webhook queues nothing; the deliveries already queued wait
+        until it is enabled again. Audit webhook.update.
+      x-permission: webhooks.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookInput" }
+      responses:
+        "200":
+          description: Webhook
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Webhook" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [webhooks]
+      operationId: deleteWebhook
+      summary: Delete a webhook and its deliveries
+      description: Audit webhook.delete.
+      x-permission: webhooks.write
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /webhooks/{id}/secret:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookSecret
+      summary: Give the webhook a new secret
+      description: |
+        The new secret is shown once. The previous one still signs for 24 hours: each delivery then
+        carries two signatures (`v1=<new>,v1=<previous>`). Audit webhook.secret.
+      x-permission: webhooks.write
+      responses:
+        "200":
+          description: The webhook and its new secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookSecret" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /webhooks/{id}/test:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [webhooks]
+      operationId: testWebhook
+      summary: Send a ping now
+      description: |
+        Sends `{"type": "ping", "webhook_id": …}` (event `ping`), even to a disabled webhook, and waits for
+        the answer (10 s). Rate limited. Audit webhook.test (failure when the endpoint did not answer 2xx).
+      x-permission: webhooks.write
+      responses:
+        "200":
+          description: The answer of the endpoint
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookAttempt" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /webhooks/{id}/deliveries:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [webhooks]
+      operationId: listWebhookDeliveries
+      summary: Latest deliveries of a webhook
+      description: Newest first. Finished deliveries are kept 30 days.
+      x-permission: webhooks.write
+      parameters:
+        - { name: before, in: query, schema: { type: integer, minimum: 1 }, description: Deliveries older than this id }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        "200":
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deliveries]
+                properties:
+                  deliveries: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /webhooks/{id}/deliveries/{delivery}/retry:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: delivery, in: path, required: true, schema: { type: integer } }
+    post:
+      tags: [webhooks]
+      operationId: retryWebhookDelivery
+      summary: Send a delivery again
+      description: |
+        A delivered or failed delivery is queued again, from its first attempt. 409 delivery_pending when
+        it is still waiting. Audit webhook.redeliver.
+      x-permission: webhooks.write
+      responses:
+        "204": { description: Queued }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
 
   /ous:
     get:
@@ -6553,6 +6745,69 @@ components:
               error: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    Webhook:
+      type: object
+      required: [id, name, url, events, include_failures, enabled, ca_certificate, secret_hint, created_at, updated_at, last_error, failures, pending]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Automatisation }
+        url: { type: string, example: "https://hooks.example.test/libreds" }
+        events:
+          type: array
+          items: { type: string }
+          description: Audit actions — exact (`user.create`), a family (`user.*`) or `*` for all.
+          example: ["user.*", "group.update"]
+        include_failures: { type: boolean, description: Also send the events whose outcome is a failure. }
+        enabled: { type: boolean }
+        ca_certificate: { type: string, description: Extra CA certificates (PEM) trusted for this endpoint. }
+        secret_hint: { type: string, description: Last 4 characters of the secret. }
+        previous_secret_until: { type: string, format: date-time, description: The previous secret still signs until then. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        last_attempt_at: { type: string, format: date-time }
+        last_success_at: { type: string, format: date-time }
+        last_status: { type: integer, description: HTTP status of the last attempt. }
+        last_error: { type: string, enum: ["", http_status, redirect, timeout, dns, refused, connection, tls, tls_certificate, invalid_url] }
+        failures: { type: integer, description: Failed attempts in a row. }
+        pending: { type: integer, description: Deliveries waiting to be sent. }
+    WebhookInput:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100 }
+        url: { type: string, maxLength: 2048 }
+        events: { type: array, items: { type: string }, maxItems: 100 }
+        include_failures: { type: boolean }
+        enabled: { type: boolean }
+        ca_certificate: { type: string }
+    WebhookSecret:
+      type: object
+      required: [webhook, secret]
+      properties:
+        webhook: { $ref: "#/components/schemas/Webhook" }
+        secret: { type: string, description: Shown once., example: lds_whs_… }
+    WebhookAttempt:
+      type: object
+      required: [ok, duration_ms]
+      properties:
+        ok: { type: boolean }
+        status: { type: integer }
+        error: { type: string }
+        duration_ms: { type: integer }
+    WebhookDelivery:
+      type: object
+      required: [id, event_id, event_type, state, attempts, last_error, created_at]
+      properties:
+        id: { type: integer, description: Sent in X-LibreDS-Delivery. }
+        event_id: { type: integer, description: Audit event. }
+        event_type: { type: string, example: user.create }
+        state: { type: string, enum: [pending, delivered, failed] }
+        attempts: { type: integer }
+        next_attempt_at: { type: string, format: date-time }
+        last_status: { type: integer }
+        last_error: { type: string }
+        duration_ms: { type: integer }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
     SSOKerberos:
       type: object
       required: [enabled, configured, spns, stale]
@@ -8321,7 +8576,7 @@ components:
               failures: { type: integer }
               last_at: { type: string, format: date-time }
 
-    UserMFA:
+    UserMFAOverview:
       type: object
       required: [id, login, display_name, enabled, builtin, service, totp, recovery_codes, cards]
       properties:

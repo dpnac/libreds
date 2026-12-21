@@ -45,6 +45,7 @@ import (
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
+	"github.com/dpnac/libreds/internal/webhooks"
 )
 
 // SessionCookie is the name of the console session cookie.
@@ -91,6 +92,8 @@ type Options struct {
 	// AutoGroups manages the members of groups from rules (nil: the
 	// routes answer 404).
 	AutoGroups *autogroups.Service
+	// Webhooks sends the audit events to endpoints (nil: not offered).
+	Webhooks *webhooks.Service
 	// RADIUS configures FreeRADIUS on the controllers (nil: off).
 	RADIUS *radius.Service
 	// SmartCard is the smart card authority (nil: off).
@@ -144,6 +147,7 @@ type Server struct {
 	sshkeys    *sshkeys.Store
 	elevation  *elevation.Store
 	autogroups *autogroups.Service
+	webhooks   *webhooks.Service
 	radius     *radius.Service
 	smartcard  *smartcard.Service
 	mail       *mail.Service
@@ -180,6 +184,7 @@ func New(o Options) (*Server, error) {
 		sshkeys:    o.SSHKeys,
 		elevation:  o.Elevation,
 		autogroups: o.AutoGroups,
+		webhooks:   o.Webhooks,
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
@@ -340,6 +345,16 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/auto-groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.updateAutoGroup},
 		{method: "DELETE", path: "/auto-groups/{id}", access: full, perm: rbac.GroupsWrite, handler: s.deleteAutoGroup},
 		{method: "POST", path: "/auto-groups/{id}/sync", access: full, perm: rbac.GroupsWrite, handler: s.syncAutoGroup},
+
+		{method: "GET", path: "/webhooks", access: full, perm: rbac.WebhooksWrite, handler: s.listWebhooks},
+		{method: "POST", path: "/webhooks", access: full, perm: rbac.WebhooksWrite, handler: s.createWebhook},
+		{method: "GET", path: "/webhooks/{id}", access: full, perm: rbac.WebhooksWrite, handler: s.getWebhook},
+		{method: "PATCH", path: "/webhooks/{id}", access: full, perm: rbac.WebhooksWrite, handler: s.updateWebhook},
+		{method: "DELETE", path: "/webhooks/{id}", access: full, perm: rbac.WebhooksWrite, handler: s.deleteWebhook},
+		{method: "POST", path: "/webhooks/{id}/secret", access: full, perm: rbac.WebhooksWrite, handler: s.rotateWebhookSecret},
+		{method: "POST", path: "/webhooks/{id}/test", access: full, perm: rbac.WebhooksWrite, limited: true, handler: s.testWebhook},
+		{method: "GET", path: "/webhooks/{id}/deliveries", access: full, perm: rbac.WebhooksWrite, handler: s.listWebhookDeliveries},
+		{method: "POST", path: "/webhooks/{id}/deliveries/{delivery}/retry", access: full, perm: rbac.WebhooksWrite, handler: s.retryWebhookDelivery},
 		{method: "GET", path: "/ous", access: full, perm: rbac.UsersRead, handler: s.listOUs},
 		{method: "POST", path: "/ous", access: full, perm: rbac.UsersWrite, handler: s.createOU},
 		{method: "PATCH", path: "/ous/{id}", access: full, perm: rbac.UsersWrite, handler: s.updateOU},
@@ -583,6 +598,7 @@ func (s *Server) Handler() http.Handler {
 		mux.Handle(rt.method+" "+apiPrefix+rt.path, s.wrap(rt))
 	}
 	mux.HandleFunc("GET /api/openapi.yaml", serveOpenAPI)
+	mux.HandleFunc("GET /api/openapi.json", s.serveOpenAPIJSON)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, s.log, errNotFound)
 	})

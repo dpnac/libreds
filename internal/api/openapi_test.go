@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -99,5 +100,17 @@ func TestAllStagesListed(t *testing.T) {
 	want := []auth.Stage{auth.StageMFA, auth.StageEnroll, auth.StagePassword, auth.StageFull}
 	if !slices.Equal(allStages, want) {
 		t.Errorf("allStages = %v", allStages)
+	}
+}
+
+// TestOpenAPIJSON: the description converts to JSON for the console's
+// explorer (a key defined twice, legal for some YAML readers, fails here).
+func TestOpenAPIJSON(t *testing.T) {
+	b, err := specJSON("1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"version":"1.2.3"`)) {
+		t.Fatal("version not set")
 	}
 }
