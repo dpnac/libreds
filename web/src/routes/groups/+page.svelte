@@ -183,7 +183,7 @@
 	};
 	const setOwner = (g: DirGroup, dn: string) => act(() => api('PATCH', `/groups/${g.id}`, { managed_by: dn }), `Propriétaire de ${g.name} modifié`);
 	const remove = (g: DirGroup) =>
-		window.confirm(`Supprimer le groupe ${g.name} ? Ses membres perdront les droits qu’il donne.`) &&
+		window.confirm(`Supprimer le groupe ${g.name} ? Ses membres perdront les droits qu’il donne ; il reste restaurable depuis la corbeille, avec ses membres.`) &&
 		act(async () => {
 			await api('DELETE', `/groups/${g.id}`);
 			manageId = null;

@@ -57,6 +57,10 @@ const (
 	// WebhooksWrite manages the webhooks, which send the audit events out
 	// of LibreDS. Only "*" grants it, like BackupsWrite.
 	WebhooksWrite Permission = "webhooks.write"
+	// RecycleBinPurge removes objects from the recycle bin for good (with
+	// a code of the second factor). Only "*" grants it, like
+	// WebhooksWrite.
+	RecycleBinPurge Permission = "recycle_bin.purge"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

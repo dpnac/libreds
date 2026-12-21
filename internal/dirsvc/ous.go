@@ -124,7 +124,11 @@ func (s *Service) DeleteOU(ctx context.Context, id string) error {
 	if o.Builtin || o.Container || strings.EqualFold(o.DN, d.UsersOU()) || strings.EqualFold(o.DN, d.GroupsOU()) {
 		return fmt.Errorf("delete %s: %w", o.DN, directory.ErrProtected)
 	}
+	if err := s.keep(ctx, directory.KindOU, o.GUID, o.Name, o.DN, binSnapshot{OU: &o}); err != nil {
+		return err
+	}
 	if err := d.DeleteOU(ctx, id); err != nil {
+		s.unkeep(ctx, o.GUID)
 		return fmt.Errorf("delete OU: %w", err)
 	}
 	return s.record(ctx, audit.Entry{Action: "ous.delete", TargetType: targetOU, TargetID: o.GUID, TargetName: o.DN, Before: o})

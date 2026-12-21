@@ -89,7 +89,8 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
    actions automatiques), revues d'accès périodiques par les propriétaires de groupes (rappels e-mail,
    retrait des accès non confirmés), demandes d'accès en libre-service avec approbation.
 5. **Corbeille de l'annuaire** : objets supprimés (utilisateurs, groupes, OU) restaurables 180 jours
-   avec leurs attributs et appartenances (corbeille AD de Samba).
+   avec leurs attributs et appartenances (objets supprimés de Samba réanimés + copie notée par LibreDS ;
+   pas la corbeille AD optionnelle, que Samba ne sait pas restaurer).
 6. **Passe d'accès temporaire** : code à usage unique et durée limitée (1 à 8 h), créé par un
    administrateur ou le cycle de vie, pour enregistrer une passkey ou la MFA sans mot de passe.
 7. **Sites et topologie** : sites AD, sous-réseaux, liens de réplication entre contrôleurs (état,
@@ -521,6 +522,21 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `info.version` = version ; une clé en double dans `openapi.yaml` le casse : `TestOpenAPIJSON`). Console
   `web/src/routes/api-webhooks` (explorateur : `openapi.ts`, `Explorer.svelte`, `Schema.svelte`, `Try.svelte` ;
   modifications seulement après autorisation). Doc `docs/api-webhooks.md`.
+- Corbeille (0.15.0, migration `0049`, table `recycle_bin` clé `object_guid` en minuscules) : `directory.RecycleBinProvider`
+  (`samba/recyclebin.go` : objets de `CN=Deleted Objects` avec le contrôle show_deleted, ordinateurs exclus ; réanimation =
+  modification du DN de l'objet supprimé (suppression de `isDeleted`, nouveau `distinguishedName`) avec `accountExpires=1`,
+  puis second modify `userAccountControl` désactivé + `accountExpires=0` : Samba refuse `userAccountControl` dans la
+  réanimation ; `ErrParentMissing`, `ErrLoginTaken` ; `tombstoneLifetime`, 180 jours par défaut). Ne jamais activer la
+  corbeille AD optionnelle. `dirsvc/recyclebin.go` : `DeleteUser`, `DeleteSharedMailbox`, `DeleteGroup`, `DeleteOU`
+  appellent `keep` (copie `binSnapshot` : objet, groupes et membres par GUID, responsable, `privileged` calculé sur la
+  liste des groupes, accès aux boîtes partagées) avant de supprimer, `unkeep` si la suppression échoue. `Restore` :
+  réanimation, attributs (adresses prises → avertissements), nouveau mot de passe (`must_change_password` sauf compte de
+  service ; aucun pour une boîte partagée), groupes (gérés ignorés), membres, accès, réactivation si l'objet était
+  actif ; audit `users|groups|ous.restore`. `Forget` = copie effacée (`snapshot` NULL, `forgotten_at`), objet caché,
+  audit `recycle_bin.forget`, permission `recycle_bin.purge` (« * » seulement, hors `Known`) + `current_code`.
+  Restauration : `users.write` ou `groups.write`, `admins.write` si privilégié (`403 privilege_escalation`). Les
+  recherches « in chain » (`GroupsOf`) échouent pour tout l'annuaire si un groupe garde un lien vers un objet supprimé :
+  ne jamais ajouter un membre par son DN d'objet supprimé. Console `web/src/routes/recycle-bin`. Doc `docs/corbeille.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

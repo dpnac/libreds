@@ -204,7 +204,9 @@
 		(u.enabled ? window.confirm(`Désactiver ${u.login} ? Il ne pourra plus se connecter.`) : true) &&
 		act(() => api('PATCH', `/users/${u.id}`, { enabled: !u.enabled }), u.enabled ? `${u.login} désactivé dans l’AD` : `${u.login} réactivé`);
 	const remove = (u: DirUser) =>
-		window.confirm(`Supprimer définitivement le compte ${u.login} ? Préférez « Départ… » pour garder une trace.`) &&
+		window.confirm(
+			`Supprimer le compte ${u.login} ? Il part dans la corbeille, d’où il reste restaurable avec ses attributs et ses groupes (avec un nouveau mot de passe). Pour un départ, préférez « Départ… ».`
+		) &&
 		act(async () => {
 			await api('DELETE', `/users/${u.id}`);
 			selectedId = null;

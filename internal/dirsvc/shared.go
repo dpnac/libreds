@@ -573,7 +573,19 @@ func (s *Service) DeleteSharedMailbox(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	u, err := s.user(ctx, d, id)
+	if err != nil {
+		return err
+	}
+	snap, err := s.keepUser(ctx, d, u)
+	if err != nil {
+		return err
+	}
+	if err := s.keep(ctx, directory.KindUser, u.GUID, u.Login, u.DN, snap); err != nil {
+		return err
+	}
 	if err := d.DeleteUser(ctx, id); err != nil {
+		s.unkeep(ctx, u.GUID)
 		return fmt.Errorf("delete shared mailbox: %w", err)
 	}
 	if err := s.forgetAccess(ctx, id); err != nil {

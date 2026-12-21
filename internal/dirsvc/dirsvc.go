@@ -28,6 +28,7 @@ type Connector interface {
 	directory.Directory
 	directory.DNSProvider
 	directory.PasswordPolicyProvider
+	directory.RecycleBinProvider
 	LoginTaken(ctx context.Context, login string) (bool, error)
 	FindUser(ctx context.Context, name string) (directory.User, error)
 	CheckPassword(ctx context.Context, u directory.User, password string) (bool, error)

@@ -77,7 +77,7 @@
 	}
 
 	async function remove(o: DirOU) {
-		if (!window.confirm(`Supprimer l’unité ${o.name} ? Elle doit être vide.`)) return;
+		if (!window.confirm(`Supprimer l’unité ${o.name} ? Elle doit être vide ; elle reste restaurable depuis la corbeille.`)) return;
 		error = '';
 		try {
 			await api('DELETE', `/ous/${o.id}`);

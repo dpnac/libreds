@@ -456,6 +456,53 @@ export interface DirOU {
 	builtin: boolean;
 }
 
+export type DeletedKind = 'user' | 'group' | 'ou';
+
+// An entry of the recycle bin (GET /recycle-bin).
+export interface DeletedObject {
+	id: string;
+	kind: DeletedKind;
+	name: string;
+	login?: string;
+	sid?: string;
+	last_known_parent: string;
+	parent_id?: string;
+	parent_name?: string;
+	enabled: boolean;
+	deleted_at: string;
+	restorable_until: string;
+	display_name?: string;
+	mail?: string;
+	description?: string;
+	kept: boolean;
+	deleted_by?: string;
+	groups: number;
+	members: number;
+	shared_mailbox?: boolean;
+	privileged?: boolean;
+}
+
+export interface RecycleBin {
+	lifetime_days: number;
+	objects: DeletedObject[] | null;
+}
+
+export interface RestoreWarning {
+	code: 'address_taken' | 'upn_taken' | 'manager_missing' | 'group_missing' | 'group_managed' | 'member_missing';
+	value?: string;
+}
+
+export interface RestoreResult {
+	kind: DeletedKind;
+	user?: DirUser;
+	group?: DirGroup;
+	ou?: DirOU;
+	password?: string;
+	must_change_password?: boolean;
+	kept: boolean;
+	warnings: RestoreWarning[] | null;
+}
+
 export interface UserTemplate {
 	id: number;
 	name: string;

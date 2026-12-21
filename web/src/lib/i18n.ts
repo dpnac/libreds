@@ -53,6 +53,8 @@ const errors: Record<string, string> = {
 	no_zone: 'Aucune zone de vos fournisseurs DNS ne contient ce nom.',
 	dns_provider_error: 'L’API du fournisseur DNS a refusé la requête.',
 	name_taken: 'Ce nom est déjà utilisé.',
+	login_taken: 'Un autre compte ou groupe utilise maintenant cet identifiant : renommez-le ou supprimez-le, puis restaurez.',
+	parent_missing: 'L’unité d’organisation d’origine n’existe plus : choisissez-en une autre.',
 	too_many: 'Cet utilisateur a déjà 25 mots de passe d’application : révoquez-en un.',
 	key_exists: 'Cette clé est déjà enregistrée pour ce compte.',
 	too_many_keys: 'Ce compte a déjà 20 clés SSH : retirez-en une.',
@@ -162,6 +164,10 @@ export const actionLabels: Record<string, string> = {
 	'ous.create': 'Création d’une unité d’organisation',
 	'ous.update': 'Modification d’une unité d’organisation',
 	'ous.delete': 'Suppression d’une unité d’organisation',
+	'users.restore': 'Restauration d’un utilisateur (corbeille)',
+	'groups.restore': 'Restauration d’un groupe (corbeille)',
+	'ous.restore': 'Restauration d’une unité d’organisation (corbeille)',
+	'recycle_bin.forget': 'Suppression définitive (corbeille)',
 	'templates.create': 'Création d’un modèle de compte',
 	'templates.update': 'Modification d’un modèle de compte',
 	'templates.delete': 'Suppression d’un modèle de compte',
@@ -705,7 +711,7 @@ export const webhookStates: Record<string, { label: string; chip: string }> = {
 // Webhooks: families of audit actions offered as checkboxes.
 export const webhookFamilies: { key: string; label: string; help: string; events: string[] }[] = [
 	{ key: 'users', label: 'Utilisateurs', help: 'création, modification, mot de passe, désactivation, départ, MFA', events: ['users.*', 'user.*', 'templates.*'] },
-	{ key: 'groups', label: 'Groupes et OU', help: 'groupes, membres, unités d’organisation, adhésion automatique', events: ['groups.*', 'ous.*', 'auto_group.*'] },
+	{ key: 'groups', label: 'Groupes et OU', help: 'groupes, membres, unités d’organisation, adhésion automatique, corbeille', events: ['groups.*', 'ous.*', 'auto_group.*', 'recycle_bin.*'] },
 	{ key: 'mailboxes', label: 'Boîtes partagées', help: 'boîtes, membres et accès', events: ['shared_mailbox.*'] },
 	{ key: 'credentials', label: 'Mots de passe et clés', help: 'mots de passe d’application, clés SSH, politique de mots de passe', events: ['app_passwords.*', 'ssh_keys.*', 'password_policy.*'] },
 	{ key: 'devices', label: 'Ordinateurs', help: 'inscription, suppression, LAPS, jetons', events: ['device.*', 'devices.*', 'device_token.*', 'device_settings.*'] },

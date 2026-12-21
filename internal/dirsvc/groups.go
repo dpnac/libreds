@@ -214,7 +214,18 @@ func (s *Service) DeleteGroup(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("get group: %w", err)
 	}
+	if g.Builtin {
+		return fmt.Errorf("delete %s: %w", g.Name, directory.ErrProtected)
+	}
+	snap, err := s.keepGroup(ctx, d, g)
+	if err != nil {
+		return err
+	}
+	if err := s.keep(ctx, directory.KindGroup, g.GUID, g.Name, g.DN, snap); err != nil {
+		return err
+	}
 	if err := d.DeleteGroup(ctx, id); err != nil {
+		s.unkeep(ctx, g.GUID)
 		return fmt.Errorf("delete group: %w", err)
 	}
 	if err := s.forgetAccess(ctx, g.GUID); err != nil {

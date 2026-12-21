@@ -24,6 +24,12 @@ var (
 	// ErrInvalidCredentials: the current password given for a change
 	// is wrong.
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrParentMissing: the container a deleted object should come back
+	// to no longer exists.
+	ErrParentMissing = errors.New("parent container missing")
+	// ErrLoginTaken: another object uses the sAMAccountName of a deleted
+	// object.
+	ErrLoginTaken = errors.New("account name taken")
 )
 
 // Attribute is one attribute of a directory object, as stored. Kind says
@@ -225,6 +231,48 @@ type OUProvider interface {
 	UpdateOU(ctx context.Context, id string, name, description *string) (OU, error)
 	MoveOU(ctx context.Context, id, parent string) (OU, error)
 	DeleteOU(ctx context.Context, id string) error
+}
+
+// Kinds of deleted objects.
+const (
+	KindUser  = "user"
+	KindGroup = "group"
+	KindOU    = "ou"
+)
+
+// DeletedObject is a user, group or organisational unit deleted from the
+// directory and still kept as a tombstone: it can come back with the same
+// GUID and SID, but the directory has dropped its other attributes and
+// its memberships.
+type DeletedObject struct {
+	GUID string `json:"id"`
+	Kind string `json:"kind"`
+	// Name is the value of the RDN (cn or ou) before the deletion.
+	Name  string `json:"name"`
+	Login string `json:"login,omitempty"` // sAMAccountName
+	SID   string `json:"sid,omitempty"`
+	// LastKnownParent is the DN of the container that held the object.
+	// When that container is deleted too, ParentGUID names it.
+	LastKnownParent string `json:"last_known_parent"`
+	ParentGUID      string `json:"parent_id,omitempty"`
+	// Enabled is the state of a user account when it was deleted.
+	Enabled   bool      `json:"enabled"`
+	DeletedAt time.Time `json:"deleted_at"`
+	// DN is the tombstone's own DN, in CN=Deleted Objects.
+	DN string `json:"-"`
+}
+
+// RecycleBinProvider lists and restores deleted objects.
+type RecycleBinProvider interface {
+	DeletedObjects(ctx context.Context) ([]DeletedObject, error)
+	DeletedObject(ctx context.Context, id string) (DeletedObject, error)
+	// RestoreObject brings a deleted object back under parent with its
+	// former name and returns its DN. A user account comes back disabled
+	// and without a password. ErrParentMissing, ErrExists (the name is
+	// taken there) and ErrLoginTaken tell why it cannot.
+	RestoreObject(ctx context.Context, id, parent string) (string, error)
+	// TombstoneLifetime is how long the directory keeps a deleted object.
+	TombstoneLifetime(ctx context.Context) (time.Duration, error)
 }
 
 // Computer is a computer account (a server or workstation joined to the

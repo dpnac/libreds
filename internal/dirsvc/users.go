@@ -493,7 +493,14 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	// Revoke first: a deleted account restored later (AD recycle bin, same
+	snap, err := s.keepUser(ctx, d, u)
+	if err != nil {
+		return err
+	}
+	if err := s.keep(ctx, directory.KindUser, u.GUID, u.Login, u.DN, snap); err != nil {
+		return err
+	}
+	// Revoke first: a deleted account restored later (recycle bin, same
 	// objectGUID) must not get its application passwords back.
 	if s.revoker != nil {
 		if _, err := s.revoker.RevokeUser(ctx, u); err != nil {
@@ -504,6 +511,7 @@ func (s *Service) DeleteUser(ctx context.Context, id string) error {
 		return err
 	}
 	if err := d.DeleteUser(ctx, id); err != nil {
+		s.unkeep(ctx, u.GUID)
 		return fmt.Errorf("delete user: %w", err)
 	}
 	if err := s.forgetAccess(ctx, u.GUID); err != nil {

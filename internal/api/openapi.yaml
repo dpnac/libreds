@@ -27,6 +27,11 @@ tags:
       Users, groups, organisational units and account templates of the
       Samba AD domain. 409 directory_not_ready until the domain is installed;
       503 directory_unavailable when no controller answers.
+  - name: recycle-bin
+    description: >
+      Deleted users, groups and organisational units, kept by the directory
+      as tombstones and restorable with the attributes and memberships
+      LibreDS kept when it deleted them.
   - name: dns
     description: DNS zones and records hosted by the domain controllers.
   - name: controllers
@@ -3537,6 +3542,100 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+
+  /recycle-bin:
+    get:
+      tags: [recycle-bin]
+      operationId: listRecycleBin
+      summary: Deleted users, groups and OUs that can still be restored
+      description: |
+        Tombstones of the domain (computers left out), most recent first, until the tombstone lifetime
+        (`lifetime_days`, 180 by default) has passed. `kept` tells that LibreDS deleted the object and
+        kept its attributes and memberships; other objects come back bare. Objects removed for good are
+        not listed.
+      x-permission: users.read
+      responses:
+        "200":
+          description: Recycle bin
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecycleBin" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /recycle-bin/{id}/restore:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [recycle-bin]
+      operationId: restoreDeleted
+      summary: Restore a deleted object
+      description: |
+        Brings the object back with the same GUID and SID, in its former OU or in `ou`, then sets again
+        the attributes, memberships and shared mailbox access LibreDS kept. A user account gets a new
+        temporary password (`password`, shown once; none for a shared mailbox) and is enabled again only
+        if it was. Users and OUs need `users.write`, groups `groups.write`, an object that was in an
+        administration group `admins.write` (403 privilege_escalation). 409 parent_missing (the OU is
+        gone; `details.parent` names it when it is in the recycle bin: restore it first),
+        login_taken, name_taken, shared_mailbox_ou. What could not be set again is listed in
+        `warnings`. Audit users.restore, groups.restore or ous.restore.
+      x-permission: users.read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ou: { type: string, description: "DN of the OU to restore into; empty: the former one" }
+      responses:
+        "200":
+          description: Restored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RestoreResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /recycle-bin/{id}/forget:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [recycle-bin]
+      operationId: forgetDeleted
+      summary: Delete an object permanently
+      description: |
+        Erases the copy LibreDS kept and hides the object; it can no longer be restored from the
+        console. Samba refuses to erase a tombstone: the directory purges it at the end of the
+        tombstone lifetime. Needs a code of the caller's second factor (`current_code`: authenticator
+        app or recovery code; 422 invalid_current_code, 409 totp_not_enabled; the 5th wrong code ends
+        the session: 401 too_many_codes). Audit recycle_bin.forget.
+      x-permission: recycle_bin.purge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_code]
+              properties:
+                current_code: { type: string }
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /ous:
     get:
@@ -8250,6 +8349,51 @@ components:
           maxItems: 50
           description: "Replaces the secondary addresses; needs a primary address; each unique in the directory (422 aliases.<i>: invalid | taken)"
         managed_by: { type: string }
+    DeletedObject:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [user, group, ou] }
+        name: { type: string, description: Name (cn or ou) before the deletion }
+        login: { type: string, description: sAMAccountName }
+        sid: { type: string }
+        last_known_parent: { type: string, description: DN of the former container }
+        parent_id: { type: string, format: uuid, description: The former container is deleted too }
+        parent_name: { type: string }
+        enabled: { type: boolean, description: State of a user account when it was deleted }
+        deleted_at: { type: string, format: date-time }
+        restorable_until: { type: string, format: date-time }
+        display_name: { type: string }
+        mail: { type: string }
+        description: { type: string }
+        kept: { type: boolean, description: LibreDS kept the attributes and memberships }
+        deleted_by: { type: string }
+        groups: { type: integer, description: Memberships kept }
+        members: { type: integer, description: Members kept (groups) }
+        shared_mailbox: { type: boolean }
+        privileged: { type: boolean, description: Was in an administration group (restore needs admins.write) }
+    RecycleBin:
+      type: object
+      properties:
+        lifetime_days: { type: integer }
+        objects: { type: array, items: { $ref: "#/components/schemas/DeletedObject" } }
+    RestoreResult:
+      type: object
+      properties:
+        kind: { type: string, enum: [user, group, ou] }
+        user: { $ref: "#/components/schemas/User" }
+        group: { $ref: "#/components/schemas/Group" }
+        ou: { $ref: "#/components/schemas/OU" }
+        password: { type: string, description: Temporary password of a user account, shown once }
+        must_change_password: { type: boolean }
+        kept: { type: boolean }
+        warnings:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string, enum: [address_taken, upn_taken, manager_missing, group_missing, group_managed, member_missing] }
+              value: { type: string }
     OU:
       type: object
       properties:
