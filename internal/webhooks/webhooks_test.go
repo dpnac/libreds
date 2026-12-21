@@ -49,11 +49,13 @@ func TestCheckURL(t *testing.T) {
 		"https:///nohost":                           "invalid",
 		"https://hooks.example.test/#frag":          "invalid",
 		"":                                          "required",
-		"https://hooks.example.test/" + strings.Repeat("a", maxURL): "too_long",
 	} {
 		if got := checkURL(raw); got != want {
 			t.Errorf("checkURL(%q) = %q, want %q", raw, got, want)
 		}
+	}
+	if got := checkURL("https://hooks.example.test/" + strings.Repeat("a", maxURL)); got != "too_long" {
+		t.Errorf("checkURL(long) = %q", got)
 	}
 	if got := RedactURL("https://u:p@hooks.example.test/a?token=secret#x"); got != "https://hooks.example.test/a?…" {
 		t.Errorf("RedactURL = %q", got)
