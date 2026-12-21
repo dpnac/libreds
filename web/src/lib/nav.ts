@@ -46,7 +46,7 @@ export const nav: NavGroup[] = [
 	{
 		label: 'Politiques',
 		items: [
-			{ path: '/conditional-access', label: 'Accès conditionnel', phase: 5 },
+			{ path: '/conditional-access', label: 'Accès conditionnel', phase: 1, perm: 'sso.read' },
 			{ path: '/hbac', label: 'Règles d’accès (HBAC)', phase: 1, perm: 'devices.read' },
 			{ path: '/sudo', label: 'Règles sudo', phase: 1, perm: 'devices.read' },
 			{ path: '/elevation', label: 'Élévation temporaire', phase: 1, perm: 'devices.read' },

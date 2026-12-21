@@ -141,6 +141,46 @@ export interface SignIn {
 	app_id?: string;
 	app_name?: string;
 	session_ended?: boolean;
+	conditional_access?: SignInRule[];
+}
+
+/** What a conditional access rule did at a sign-in. */
+export interface SignInRule {
+	rule: string;
+	name: string;
+	action: CAAction;
+	report?: boolean;
+	outcome: 'satisfied' | 'required' | 'blocked';
+}
+
+export type CAState = 'on' | 'report' | 'off';
+export type CACondition = 'always' | 'outside_networks' | 'inside_networks' | 'new_ip' | 'not_domain_device';
+export type CAAction = 'mfa' | 'smartcard' | 'block';
+/** Target name of Mon espace in a rule's applications. */
+export const appAccount = 'libreds:account';
+
+export interface CARule {
+	id: string;
+	name: string;
+	description: string;
+	state: CAState;
+	include_groups: string[];
+	exclude_groups: string[];
+	apps: string[];
+	condition: CACondition;
+	networks: string[];
+	action: CAAction;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface CANetwork {
+	id: string;
+	name: string;
+	description: string;
+	cidrs: string[];
+	created_at: string;
+	updated_at: string;
 }
 
 export interface SignInSummary {

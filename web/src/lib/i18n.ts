@@ -89,6 +89,11 @@ const errors: Record<string, string> = {
 		'Le navigateur n’a pas transmis la session de cet ordinateur (ordinateur hors domaine ou navigateur non configuré) : connectez-vous avec votre identifiant et votre mot de passe.',
 	sso_unavailable: 'Le serveur d’authentification unique ne répond pas. Réessayez dans un instant.',
 	app_not_allowed: 'Votre compte n’a pas accès à cette application.',
+	conditional_access_blocked:
+		'Connexion refusée par une règle d’accès conditionnel de votre organisation (réseau, adresse ou appareil). Contactez votre administrateur si besoin.',
+	certificate_required: 'Votre organisation exige ici une connexion par carte à puce : branchez votre carte ou votre clé et utilisez le bouton ci-dessous.',
+	step_up_required: 'Cette application demande une vérification supplémentaire.',
+	network_in_use: 'Une règle d’accès conditionnel utilise ce réseau : retirez-le d’abord de la règle.',
 	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',
 	account_disabled: 'Ce compte est désactivé.',
 	invalid_current_password: 'Le mot de passe actuel est incorrect.',
@@ -234,6 +239,12 @@ export const actionLabels: Record<string, string> = {
 	'elevation.expire': 'Élévation expirée',
 	'elevation.end': 'Élévation terminée (règle ou compte désactivé)',
 	'elevation.notify': 'E-mail d’élévation',
+	'ca_rule.create': 'Règle d’accès conditionnel créée',
+	'ca_rule.update': 'Règle d’accès conditionnel modifiée',
+	'ca_rule.delete': 'Règle d’accès conditionnel supprimée',
+	'ca_network.create': 'Réseau nommé créé',
+	'ca_network.update': 'Réseau nommé modifié',
+	'ca_network.delete': 'Réseau nommé supprimé',
 	'shared_mailbox.create': 'Boîte partagée créée',
 	'shared_mailbox.update': 'Boîte partagée modifiée',
 	'shared_mailbox.delete': 'Boîte partagée supprimée',
@@ -338,7 +349,47 @@ export const failureReasons: Record<string, string> = {
 	service_account: 'compte de service (pas de connexion SSO)',
 	bad_code: 'code de double authentification incorrect',
 	too_many_codes: 'trop de codes incorrects',
-	app_not_allowed: 'application non autorisée pour ce compte'
+	app_not_allowed: 'application non autorisée pour ce compte',
+	conditional_access: 'bloquée par l’accès conditionnel',
+	ca_certificate_required: 'carte à puce exigée (accès conditionnel)',
+	ca_mfa_required: 'double authentification demandée (accès conditionnel)'
+};
+
+/** Conditional access: states, conditions, actions, outcomes. */
+export const caStates: Record<string, { label: string; chip: string }> = {
+	on: { label: 'Activée', chip: 'ok' },
+	report: { label: 'Rapport seul', chip: 'warn' },
+	off: { label: 'Désactivée', chip: '' }
+};
+export const caConditions: Record<string, string> = {
+	always: 'Toujours',
+	outside_networks: 'Hors des réseaux nommés',
+	inside_networks: 'Depuis les réseaux nommés',
+	new_ip: 'Adresse IP inhabituelle (jamais vue en 30 jours)',
+	not_domain_device: 'Hors d’un ordinateur du domaine (sans Kerberos)'
+};
+export const caActions: Record<string, string> = {
+	mfa: 'Exiger la double authentification',
+	smartcard: 'Exiger une carte à puce',
+	block: 'Bloquer'
+};
+/** Short forms for tables. */
+export const caConditionsShort: Record<string, string> = {
+	always: 'Toujours',
+	outside_networks: 'Hors des réseaux',
+	inside_networks: 'Depuis les réseaux',
+	new_ip: 'Adresse IP inhabituelle',
+	not_domain_device: 'Hors ordinateur du domaine'
+};
+export const caActionsShort: Record<string, string> = {
+	mfa: 'Double authentification',
+	smartcard: 'Carte à puce',
+	block: 'Bloquer'
+};
+export const caOutcomes: Record<string, string> = {
+	satisfied: 'satisfaite',
+	required: 'exigée',
+	blocked: 'bloquée'
 };
 
 /** Where a sign-in took place (sign-in log). */

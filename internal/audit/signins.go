@@ -52,6 +52,18 @@ type SignIn struct {
 	AppName   string   `json:"app_name,omitempty"`
 	// SessionEnded: too many wrong codes ended the pending sign-in.
 	SessionEnded bool `json:"session_ended,omitempty"`
+	// ConditionalAccess: the rules that applied (single sign-on).
+	ConditionalAccess []SignInRule `json:"conditional_access,omitempty"`
+}
+
+// SignInRule is what a conditional access rule did at a sign-in (see
+// sso.CAResult, which writes it).
+type SignInRule struct {
+	Rule    string `json:"rule"`
+	Name    string `json:"name"`
+	Action  string `json:"action"`
+	Report  bool   `json:"report,omitempty"`
+	Outcome string `json:"outcome"`
 }
 
 // SignInFilter narrows SignIns. Zero values mean no constraint.
@@ -150,12 +162,13 @@ func fillSignIn(e *SignIn, raw []byte) {
 		return
 	}
 	var d struct {
-		Reason   string   `json:"reason"`
-		Method   string   `json:"method"`
-		Methods  []string `json:"methods"`
-		ClientID string   `json:"client_id"`
-		App      string   `json:"app"`
-		Session  string   `json:"session"`
+		Reason   string       `json:"reason"`
+		Method   string       `json:"method"`
+		Methods  []string     `json:"methods"`
+		ClientID string       `json:"client_id"`
+		App      string       `json:"app"`
+		Session  string       `json:"session"`
+		CA       []SignInRule `json:"ca"`
 	}
 	if json.Unmarshal(raw, &d) != nil {
 		return
@@ -166,6 +179,7 @@ func fillSignIn(e *SignIn, raw []byte) {
 		e.Methods = []string{d.Method}
 	}
 	e.SessionEnded = d.Session == "ended"
+	e.ConditionalAccess = d.CA
 }
 
 // RepeatedFailure groups failed sign-ins of one name from one address.

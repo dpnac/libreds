@@ -594,6 +594,9 @@ func (s *Service) DeleteClient(ctx context.Context, id string) error {
 		if err != nil {
 			return fmt.Errorf("delete sso client: %w", err)
 		}
+		if err := forgetCAApp(ctx, tx, id); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Entry{
 			Action: "sso.client.delete", TargetType: "sso_client", TargetID: id, TargetName: c.Name, Before: c,
 		})

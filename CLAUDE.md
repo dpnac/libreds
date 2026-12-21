@@ -485,6 +485,18 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `postmap`, `state_file` dans `auth-check.conf`) : `doveadm acl set|delete` des entrées `user=` sur tous les dossiers,
   table `smtpd_sender_login_maps` + `postmap`. Test réel : `LIBREDS_TEST_DOVEADM` (commande doveadm d'un Dovecot avec
   `acl` et espace de noms partagé ; `postmap` utilisé s'il est installé). Console `web/src/routes/shared-mailboxes`.
+- Accès conditionnel (0.12.0, migration `0046`, tables `ca_networks`, `ca_rules`, index partiel des `sso.sign_in` réussis) :
+  `internal/sso/condaccess.go` ; règles `on|report|off` (défaut `report`), groupes inclus/exclus (GUID, imbriqués), cibles
+  (`client_id` ou `libreds:account` = Mon espace ; vide = tout), condition `always|outside_networks|inside_networks|new_ip`
+  (adresse ou /64 absente des connexions réussies du compte sur 30 jours avant la session)`|not_domain_device` (pas `wia`),
+  action `mfa` (`strongMethod`)`|smartcard` (`sc`)`|block` ; la plus stricte l'emporte, les règles en rapport sont notées
+  sans effet. Mon espace évalué dans `nextStage` (`ErrCABlocked` → session fermée, `ErrCertificateRequired`, sinon étape
+  `mfa`/`enroll`) ; applications dans `AcceptLogin` par `applyCA` (`ErrStepUp` → `409 step_up_required` + `details.stage`,
+  demande silencieuse → `access_denied` ou `interaction_required`), résultats gardés dans `caPending` (clé session Hydra
+  + client) jusqu'au `Consent`. Résultats dans les détails `ca` de `sso.sign_in`/`sso.app_access` → `conditional_access` de
+  `GET /sign-ins`. Adresse = `audit.ActorFrom` (`http.trusted_proxies`, relais d'un réplica). `DeleteClient` → `forgetCAApp`.
+  API `/policies/conditional-access` (`sso.read` / `policies.write`, audit `ca_rule.*`, `ca_network.*`, `409 network_in_use`) ;
+  console `web/src/routes/conditional-access`. La console d'administration n'est pas concernée. Doc `docs/acces-conditionnel.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

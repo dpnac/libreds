@@ -13,7 +13,7 @@
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 	import CodeInput from '#lib/components/CodeInput.svelte';
 
-	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect';
+	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect' | 'card';
 
 	const challenge = page.url.searchParams.get('login_challenge') ?? '';
 	// Page of Mon espace to come back to after the sign-in (local paths only).
@@ -188,6 +188,20 @@
 				step = 'credentials';
 				return;
 			}
+			// Conditional access: a second factor first (the session went
+			// back to that stage; once done, the request is answered again),
+			// or a smart card sign-in.
+			if (e instanceof ApiError && e.code === 'step_up_required') {
+				const st = e.details?.stage;
+				step = st === 'mfa' || st === 'enroll' ? st : 'credentials';
+				info = errorMessage(e);
+				return;
+			}
+			if (e instanceof ApiError && e.code === 'certificate_required') {
+				info = errorMessage(e);
+				step = 'card';
+				return;
+			}
 			fail(e);
 		}
 	}
@@ -200,6 +214,8 @@
 			await fn();
 		} catch (e) {
 			error = errorMessage(e);
+			// A conditional access rule ended the pending sign-in.
+			if (e instanceof ApiError && (e.code === 'conditional_access_blocked' || e.code === 'certificate_required') && step !== 'credentials') step = 'credentials';
 		} finally {
 			busy = false;
 		}
@@ -264,7 +280,8 @@
 		password: 'Nouveau mot de passe',
 		enroll: 'Double authentification',
 		codes: 'Codes de secours',
-		redirect: 'Connexion'
+		redirect: 'Connexion',
+		card: 'Carte à puce exigée'
 	};
 	const passwordValid = $derived((typed !== '' || current !== '') && next !== '' && next === confirmPwd);
 </script>
@@ -315,6 +332,7 @@
 			</form>
 		{:else if step === 'mfa'}
 			<form class="stack" onsubmit={verify}>
+				{#if info}<div class="alert info">{info}</div>{/if}
 				<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
 				<CodeInput bind:value={code} recovery autofocus disabled={busy} label="Code de vérification" />
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
@@ -338,8 +356,19 @@
 				<button type="button" class="btn" onclick={cancel}>Annuler</button>
 			</form>
 		{:else if step === 'enroll'}
+			{#if info}<div class="alert info">{info}</div>{/if}
 			<p style="margin: 0">Votre organisation exige une double authentification. Configurez votre application maintenant.</p>
 			<TotpSetup onconfirmed={enrolled} oncancel={cancel} />
+		{:else if step === 'card'}
+			<div class="alert info">{info}</div>
+			{#if status.certificate_port}
+				<button type="button" class="btnp" disabled={certBusy} onclick={smartcard} aria-busy={certBusy}
+					>{certBusy ? 'Connexion…' : 'Se connecter avec une carte à puce'}</button
+				>
+			{:else}
+				<p class="muted small" style="margin: 0">La connexion par carte à puce n’est pas disponible sur ce serveur : contactez votre administrateur.</p>
+			{/if}
+			<button type="button" class="btn" onclick={cancel}>Retour</button>
 		{:else if step === 'codes'}
 			<RecoveryCodes {codes} username={login} />
 			<label class="row small"><input type="checkbox" bind:checked={kept} /> J’ai conservé mes codes de secours</label>

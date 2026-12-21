@@ -90,8 +90,8 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 	if software {
 		method = MethodSoftwareKey
 	}
-	tmp := UserSession{UserID: u.GUID, Methods: []string{method}}
-	stage, err := s.nextStage(ctx, u, tmp)
+	tmp := UserSession{UserID: u.GUID, Methods: []string{method}, IP: ip, CreatedAt: s.now()}
+	stage, ca, err := s.nextStage(ctx, u, tmp)
 	if err != nil {
 		return "", UserSession{}, err
 	}
@@ -103,7 +103,7 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
+		s.recordSignInCA(ctx, u, audit.Success, "", tmp.Methods, ca)
 	}
 	return token, sess, nil
 }

@@ -501,8 +501,8 @@ func (s *Service) SignInKerberos(ctx context.Context, header, ip, ua string) (st
 	if err := s.refuseService(ctx, u); err != nil {
 		return "", UserSession{}, err
 	}
-	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodKerberos}}
-	stage, err := s.nextStage(ctx, u, tmp)
+	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodKerberos}, IP: ip, CreatedAt: s.now()}
+	stage, ca, err := s.nextStage(ctx, u, tmp)
 	if err != nil {
 		return "", UserSession{}, err
 	}
@@ -514,7 +514,7 @@ func (s *Service) SignInKerberos(ctx context.Context, header, ip, ua string) (st
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
+		s.recordSignInCA(ctx, u, audit.Success, "", tmp.Methods, ca)
 	}
 	return token, sess, nil
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { api, type SignIn, type SignInSummary } from '#lib/api.ts';
-	import { describeAgent, errorMessage, failureReasons, formatDate, relative, signInMethods, signInSources } from '#lib/i18n.ts';
+	import { caActionsShort, describeAgent, errorMessage, failureReasons, formatDate, relative, signInMethods, signInSources } from '#lib/i18n.ts';
 
 	let list = $state<SignIn[]>([]);
 	let summary = $state<SignInSummary | null>(null);
@@ -67,6 +67,17 @@
 		if (!e.reason) return '';
 		const r = failureReasons[e.reason] ?? e.reason;
 		return e.session_ended ? r + ' · connexion interrompue' : r;
+	}
+
+	// The conditional access rules that applied: those in force first.
+	function rules(e: SignIn): { name: string; text: string; chip: string }[] {
+		return (e.conditional_access ?? []).map((r) => {
+			let text: string;
+			if (r.action === 'block') text = r.report ? 'Aurait bloqué (rapport)' : 'Bloquée';
+			else if (r.outcome === 'satisfied') text = `${caActionsShort[r.action] ?? r.action} : satisfaite`;
+			else text = `${caActionsShort[r.action] ?? r.action} : ${r.report ? 'aurait été exigée (rapport)' : 'exigée'}`;
+			return { name: r.name, text, chip: r.report ? '' : r.outcome === 'blocked' ? 'bad' : r.outcome === 'required' ? 'warn' : 'ok' };
+		});
 	}
 
 	function methods(e: SignIn): string {
@@ -154,7 +165,7 @@
 <section class="card" style="overflow-x: auto">
 	<table class="t">
 		<thead>
-			<tr><th>Quand</th><th>Compte</th><th class="hide-m">Où</th><th class="hide-m">Adresse IP · client</th><th>Résultat</th><th class="hide-m">Méthode</th></tr>
+			<tr><th>Quand</th><th>Compte</th><th class="hide-m">Où</th><th class="hide-m">Adresse IP · client</th><th>Résultat</th><th class="hide-m">Méthode</th><th class="hide-m">Accès conditionnel</th></tr>
 		</thead>
 		<tbody>
 			{#each list as e (e.id)}
@@ -177,9 +188,12 @@
 						{/if}
 					</td>
 					<td class="hide-m small">{methods(e) || '—'}</td>
+					<td class="hide-m small ca">
+						{#each rules(e) as r (r.name)}<div class="rule"><div>{r.name}</div><span class="chip {r.chip}">{r.text}</span></div>{:else}<span class="muted">—</span>{/each}
+					</td>
 				</tr>
 			{:else}
-				<tr><td colspan="6" class="muted">{loading ? 'Chargement…' : 'Aucune connexion pour ces critères.'}</td></tr>
+				<tr><td colspan="7" class="muted">{loading ? 'Chargement…' : 'Aucune connexion pour ces critères.'}</td></tr>
 			{/each}
 		</tbody>
 	</table>
@@ -201,6 +215,9 @@
 	.kpi .num { font-size: 28px; font-weight: 700; margin-top: 4px; }
 	.kpi .num.bad { color: var(--danger); }
 	.reason { margin-top: 2px; max-width: 260px; }
+	.ca { max-width: 300px; }
+	.ca .chip { white-space: normal; display: inline-block; margin: 2px 0 0; }
+	.ca .rule + .rule { margin-top: 6px; }
 	.only-m { display: none; }
 	@media (max-width: 760px) {
 		.only-m { display: block; }

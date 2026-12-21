@@ -169,7 +169,15 @@ const fieldLabels: Record<string, string> = {
 	max_hours: 'Durée maximale',
 	note: 'Commentaire',
 	rule_id: 'Règle',
-	grants: 'Accès'
+	grants: 'Accès',
+	cidrs: 'Plages d’adresses',
+	include_groups: 'Groupes concernés',
+	exclude_groups: 'Groupes exclus',
+	apps: 'Applications',
+	condition: 'Condition',
+	networks: 'Réseaux nommés',
+	action: 'Action',
+	state: 'État'
 };
 const fieldCodes: Record<string, string> = {
 	out_of_range: 'valeur hors limites',
@@ -207,6 +215,7 @@ const fieldCodes: Record<string, string> = {
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
 	shared_mailbox: 'une boîte partagée ne peut pas en ouvrir une autre',
 	duplicate: 'en double',
+	overlap: 'un même groupe ne peut pas être à la fois concerné et exclu',
 	exists:
 		'un ordinateur de ce nom existe déjà sans avoir été créé par LibreDS, ou le nom de service appartient à un autre compte de l’annuaire'
 };

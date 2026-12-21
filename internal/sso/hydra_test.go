@@ -24,6 +24,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/directory"
 	"github.com/dpnac/libreds/internal/testdb"
 )
@@ -253,6 +254,60 @@ func TestHydra(t *testing.T) {
 	}
 	if loc = follow(t, c, to); loc.Query().Get("code") == "" {
 		t.Fatalf("second callback = %s", loc)
+	}
+
+	// Conditional access for the application: a second factor first (the
+	// session goes back to set one up, then answers the same request);
+	// the consent records the rules' results. Then a refusal.
+	dir.add("e.roux", "Mot-de-passe-5", staff)
+	rule, err := s.CreateCARule(ctx, CARuleInput{
+		Name: ptr("Wiki : double authentification"), Condition: ptr(CAAlways), Action: ptr(CAMFA), Apps: &[]string{app.ID}, State: ptr(CAStateOn),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, esess, err := s.SignIn(ctx, "e.roux", "Mot-de-passe-5", "192.0.2.12", "test")
+	if err != nil || esess.Stage != StageFull {
+		t.Fatalf("sign-in for the rule = %v, %v", esess.Stage, err)
+	}
+	cca := browser(t, srv)
+	loc = follow(t, cca, "https://sso.example.test/oauth2/auth?"+q.Encode())
+	ech := loc.Query().Get("login_challenge")
+	if _, err := s.AcceptLogin(ctx, ech, &esess); !errors.Is(err, ErrStepUp) || esess.Stage != StageEnroll || esess.Token() == "" {
+		t.Fatalf("step-up = %v, stage %s", err, esess.Stage)
+	}
+	setup, err := s.EnrollBegin(ctx, esess, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	totp, err := auth.DecodeTOTPSecret(setup.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnrollConfirm(ctx, &esess, auth.GenerateTOTP(totp, time.Now())); err != nil || esess.Stage != StageFull {
+		t.Fatalf("enroll = %v, %v", esess.Stage, err)
+	}
+	if to, err = s.AcceptLogin(ctx, ech, &esess); err != nil {
+		t.Fatalf("after the second factor: %v", err)
+	}
+	loc = follow(t, cca, to)
+	if _, _, err = s.Consent(ctx, loc.Query().Get("consent_challenge")); err != nil {
+		t.Fatal(err)
+	}
+	var caRaw string
+	if err := pool.QueryRow(context.Background(), `SELECT details->'ca'->0->>'outcome' || '/' || (details->>'reason' IS NULL)::text
+FROM audit_events WHERE action = 'sso.app_access' AND target_name = 'e.roux' ORDER BY id DESC LIMIT 1`).Scan(&caRaw); err != nil || caRaw != "satisfied/true" {
+		t.Fatalf("access record = %q, %v", caRaw, err)
+	}
+	if _, err := s.UpdateCARule(ctx, rule.ID, CARuleInput{Action: ptr(CABlock)}); err != nil {
+		t.Fatal(err)
+	}
+	loc = follow(t, cca, "https://sso.example.test/oauth2/auth?"+q.Encode())
+	if _, err := s.AcceptLogin(ctx, loc.Query().Get("login_challenge"), &esess); !errors.Is(err, ErrCABlocked) {
+		t.Fatalf("blocked application: %v", err)
+	}
+	if err := s.DeleteCARule(ctx, rule.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// A user outside the application's groups is refused.

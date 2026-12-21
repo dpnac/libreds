@@ -76,8 +76,8 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 	if err := s.refuseService(ctx, u); err != nil {
 		return "", UserSession{}, err
 	}
-	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodPassword}}
-	stage, err := s.nextStage(ctx, u, tmp)
+	tmp := UserSession{UserID: u.GUID, Methods: []string{MethodPassword}, IP: ip, CreatedAt: s.now()}
+	stage, ca, err := s.nextStage(ctx, u, tmp)
 	if err != nil {
 		return "", UserSession{}, err
 	}
@@ -86,7 +86,7 @@ func (s *Service) SignIn(ctx context.Context, name, password, ip, ua string) (st
 		return "", UserSession{}, err
 	}
 	if stage == StageFull {
-		s.recordSignIn(ctx, u, audit.Success, "", tmp.Methods...)
+		s.recordSignInCA(ctx, u, audit.Success, "", tmp.Methods, ca)
 	}
 	return token, sess, nil
 }
@@ -109,6 +109,12 @@ func (s *Service) refuseService(ctx context.Context, u directory.User) error {
 // sign-in log reads it): a failure with its reason, a success with the
 // methods used.
 func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome audit.Outcome, reason string, methods ...string) {
+	s.recordSignInCA(ctx, u, outcome, reason, methods, nil)
+}
+
+// recordSignInCA records a sign-in with the results of the conditional
+// access rules that applied.
+func (s *Service) recordSignInCA(ctx context.Context, u directory.User, outcome audit.Outcome, reason string, methods []string, ca []CAResult) {
 	e := audit.Entry{Action: "sso.sign_in", TargetType: "user", TargetID: u.GUID, TargetName: u.Login, Outcome: outcome}
 	d := map[string]any{}
 	if reason != "" {
@@ -116,6 +122,9 @@ func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome au
 	}
 	if len(methods) > 0 {
 		d["methods"] = methods
+	}
+	if len(ca) > 0 {
+		d["ca"] = ca
 	}
 	if len(d) > 0 {
 		e.Details = d
@@ -125,10 +134,13 @@ func (s *Service) recordSignIn(ctx context.Context, u directory.User, outcome au
 
 // recordAppAccess writes an application's sign-in request answered for
 // a user: given (success) or refused, with the reason.
-func (s *Service) recordAppAccess(ctx context.Context, u directory.User, app AppInfo, outcome audit.Outcome, reason string) {
+func (s *Service) recordAppAccess(ctx context.Context, u directory.User, app AppInfo, outcome audit.Outcome, reason string, ca []CAResult) {
 	d := map[string]any{"client_id": app.ID, "app": app.Name}
 	if reason != "" {
 		d["reason"] = reason
+	}
+	if len(ca) > 0 {
+		d["ca"] = ca
 	}
 	s.recordUserEvent(ctx, u, audit.Entry{
 		Action: "sso.app_access", TargetType: "user", TargetID: u.GUID, TargetName: u.Login, Outcome: outcome, Details: d,
@@ -149,7 +161,7 @@ func (s *Service) recordAppRefusal(ctx context.Context, userID string, app AppIn
 	if errors.Is(err, ErrServiceAccount) {
 		reason = "service_account"
 	}
-	s.recordAppAccess(ctx, u, app, audit.Failure, reason)
+	s.recordAppAccess(ctx, u, app, audit.Failure, reason, nil)
 }
 
 func (s *Service) recordUserEvent(ctx context.Context, u directory.User, e audit.Entry) {
@@ -161,27 +173,38 @@ func (s *Service) recordUserEvent(ctx context.Context, u directory.User, e audit
 }
 
 // nextStage decides what a session still needs: the second factor, a
-// new password, setting up a second factor, or nothing.
-func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSession) (string, error) {
+// new password, setting up a second factor, or nothing. The conditional
+// access rules of Mon espace apply to every session (a full session
+// opens it): they can refuse it (recorded here), ask for a smart card,
+// or for a second factor. Their results go with the stage.
+func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSession) (string, []CAResult, error) {
+	d, err := s.evaluateCA(ctx, s.caRequestFor(ctx, u, AppAccount, sess))
+	if err != nil {
+		return "", nil, err
+	}
+	if reason, err := d.failure(); err != nil {
+		s.recordSignInCA(ctx, u, audit.Failure, reason, sess.Methods, d.results)
+		return "", d.results, err
+	}
 	mfa, err := s.MFA(ctx, u.GUID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if mfa.TOTP && !strongMethod(sess.Methods) {
-		return StageMFA, nil
+		return StageMFA, d.results, nil
 	}
 	if u.MustChangePassword {
-		return StagePassword, nil
+		return StagePassword, d.results, nil
 	}
 	st, err := s.Settings(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	// A smart card is a second factor: no authenticator app to set up.
-	if st.RequireMFA && !mfa.TOTP && !slices.Contains(sess.Methods, MethodCertificate) {
-		return StageEnroll, nil
+	if (st.RequireMFA || d.needMFA) && !mfa.TOTP && !slices.Contains(sess.Methods, MethodCertificate) {
+		return StageEnroll, d.results, nil
 	}
-	return StageFull, nil
+	return StageFull, d.results, nil
 }
 
 // advance moves a session to the stage that follows a completed step.
@@ -203,7 +226,10 @@ func (s *Service) advance(ctx context.Context, sess *UserSession, method string)
 	if method != "" && !slices.Contains(sess.Methods, method) {
 		sess.Methods = append(sess.Methods, method)
 	}
-	stage, err := s.nextStage(ctx, u, *sess)
+	stage, ca, err := s.nextStage(ctx, u, *sess)
+	if errors.Is(err, ErrCABlocked) || errors.Is(err, ErrCertificateRequired) {
+		_ = s.EndSession(ctx, *sess)
+	}
 	if err != nil {
 		return err
 	}
@@ -212,7 +238,7 @@ func (s *Service) advance(ctx context.Context, sess *UserSession, method string)
 		return err
 	}
 	if stage == StageFull && !wasFull {
-		s.recordSignIn(ctx, u, audit.Success, "", sess.Methods...)
+		s.recordSignInCA(ctx, u, audit.Success, "", sess.Methods, ca)
 	}
 	return nil
 }
@@ -460,6 +486,9 @@ func (s *Service) AcceptLogin(ctx context.Context, challenge string, sess *UserS
 		}
 		return "", ErrReauth
 	}
+	if to, err := s.applyCA(ctx, h, challenge, lr, sess); to != "" || err != nil {
+		return to, err
+	}
 	amr := slices.Clone(sess.Methods)
 	acr := "1"
 	if slices.Contains(amr, MethodCertificate) {
@@ -484,6 +513,56 @@ WHERE id = $1`, sess.ID, lr.SessionID, lr.Client.ClientID); err != nil {
 		s.log.Warn("sso: record application sign-in", "err", err)
 	}
 	return to, nil
+}
+
+// applyCA applies the conditional access rules of an application to a
+// signed-in session: a refusal, a smart card to use, or a second factor
+// to give first (the session goes back to the mfa or enroll stage, and
+// the sign-in page answers the request again once it is done). A silent
+// request goes back to the application instead. Nothing to do: "", nil.
+func (s *Service) applyCA(ctx context.Context, h *Admin, challenge string, lr LoginRequest, sess *UserSession) (string, error) {
+	u, err := s.dir.User(ctx, sess.UserID)
+	if err != nil {
+		return "", fmt.Errorf("load user: %w", err)
+	}
+	d, err := s.evaluateCA(ctx, s.caRequestFor(ctx, u, lr.Client.ClientID, *sess))
+	if err != nil {
+		return "", err
+	}
+	reason, cerr := d.failure()
+	if cerr == nil && !d.needMFA {
+		s.caPending.put(caKey(lr.SessionID, lr.Client.ClientID), d.results, s.now())
+		return "", nil
+	}
+	if cerr == nil {
+		reason = "ca_mfa_required"
+	}
+	s.recordAppAccess(ctx, u, s.appInfo(ctx, lr.Client.ClientID), audit.Failure, reason, d.results)
+	if silent(lr.RequestURL) {
+		if errors.Is(cerr, ErrCABlocked) {
+			return refuseSilent(ctx, h.RejectLogin, challenge)
+		}
+		to, err := h.RejectLogin(ctx, challenge, Rejection{Error: "interaction_required", Description: "The user must sign in again with a stronger method."})
+		if err != nil {
+			return "", challengeErr(err)
+		}
+		return to, nil
+	}
+	if cerr != nil {
+		return "", cerr
+	}
+	mfa, err := s.MFA(ctx, u.GUID)
+	if err != nil {
+		return "", err
+	}
+	stage := StageEnroll
+	if mfa.TOTP {
+		stage = StageMFA
+	}
+	if err := s.setStage(ctx, sess, stage, ""); err != nil {
+		return "", err
+	}
+	return "", ErrStepUp
 }
 
 // SilentParam marks an authorization request that came with prompt=none
@@ -605,7 +684,7 @@ func (s *Service) Consent(ctx context.Context, challenge string) (string, AppInf
 		return "", app, challengeErr(err)
 	}
 	s.TouchClient(ctx, cr.Client.ClientID)
-	s.recordAppAccess(ctx, u, app, audit.Success, "")
+	s.recordAppAccess(ctx, u, app, audit.Success, "", s.caPending.take(caKey(cr.LoginSessionID, cr.Client.ClientID)))
 	return to, app, nil
 }
 

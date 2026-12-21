@@ -89,6 +89,9 @@ type Service struct {
 	// certVerify names the account of a sign-in certificate (nil: no
 	// certificate sign-in).
 	certVerify CertificateVerifier
+	// caPending: the conditional access results of the login requests
+	// answered, recorded with the application access at consent.
+	caPending caChallenges
 
 	syncMu sync.Mutex
 }

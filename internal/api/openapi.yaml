@@ -1880,6 +1880,146 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /policies/conditional-access:
+    get:
+      tags: [policies]
+      operationId: getConditionalAccess
+      summary: List the conditional access rules and the named networks
+      description: |
+        Rules evaluated by the single sign-on at each sign-in (Mon espace, when a session becomes
+        full, and each application), after the password. The administration console is not concerned.
+        A refusal wins; then a smart card; then a second factor. Rules in report mode are only logged
+        (sign-in log, `conditional_access`).
+      x-permission: sso.read
+      responses:
+        "200":
+          description: Rules and networks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rules: { type: array, items: { $ref: "#/components/schemas/CARule" } }
+                  networks: { type: array, items: { $ref: "#/components/schemas/CANetwork" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /policies/conditional-access/rules:
+    post:
+      tags: [policies]
+      operationId: createCARule
+      summary: Add a conditional access rule
+      description: Audited (ca_rule.create).
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CARuleInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CARule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /policies/conditional-access/rules/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [policies]
+      operationId: updateCARule
+      summary: Change a conditional access rule
+      description: Audited (ca_rule.update). Sessions already open are not evaluated again; the next sign-in is.
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CARuleInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CARule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteCARule
+      summary: Remove a conditional access rule
+      description: Audited (ca_rule.delete).
+      x-permission: policies.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /policies/conditional-access/networks:
+    post:
+      tags: [policies]
+      operationId: createCANetwork
+      summary: Add a named network
+      description: Audited (ca_network.create).
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CANetworkInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CANetwork" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /policies/conditional-access/networks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      tags: [policies]
+      operationId: updateCANetwork
+      summary: Change a named network
+      description: Audited (ca_network.update).
+      x-permission: policies.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CANetworkInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CANetwork" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [policies]
+      operationId: deleteCANetwork
+      summary: Remove a named network
+      description: Audited (ca_network.delete). 409 network_in_use while a rule tests it.
+      x-permission: policies.write
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /elevations:
     get:
       tags: [policies]
@@ -5324,7 +5464,9 @@ paths:
       description: |
         Sets the `libreds_sso` cookie and returns the next stage. 401 invalid_credentials for an
         unknown account or a wrong password; 403 account_disabled or service_account (an
-        account of a service OU) only with the right password; 429 after repeated failures per account and address.
+        account of a service OU) only with the right password; 403 conditional_access_blocked
+        or certificate_required when a conditional access rule of Mon espace refuses the
+        sign-in or asks for a smart card; 429 after repeated failures per account and address.
       security: []
       requestBody:
         required: true
@@ -5584,6 +5726,11 @@ paths:
         that): the page asks for the password again (POST /sign-in, which
         replaces the browser's session), then answers. A silent request
         (prompt=none) goes back to the application with login_required.
+        Conditional access rules of the application: 403 conditional_access_blocked,
+        403 certificate_required (sign in with a smart card), or 409 step_up_required with
+        `details.stage` (mfa or enroll): the session went back to that stage (new cookie), the
+        page asks for the second factor then answers the request again. A silent request
+        goes back to the application with access_denied (refusal) or interaction_required.
       security: [{ userSession: [] }]
       x-user-stages: [full]
       requestBody:
@@ -7198,6 +7345,53 @@ components:
             Root authorities (PEM) the computer trusts: the console's internal CA (automatic TLS).
             The agent removes those it added once they leave the list.
           items: { type: string }
+    CARule:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        state: { type: string, enum: ["on", report, "off"], description: "report: evaluated and logged, never applied" }
+        include_groups: { type: array, items: { type: string }, description: Directory groups (nested membership); empty for every account }
+        exclude_groups: { type: array, items: { type: string }, description: Accounts never concerned (emergency accounts) }
+        apps:
+          type: array
+          items: { type: string }
+          description: Application client ids, `libreds:account` for Mon espace; empty for every application and Mon espace
+        condition: { type: string, enum: [always, outside_networks, inside_networks, new_ip, not_domain_device] }
+        networks: { type: array, items: { type: string }, description: Named networks (outside_networks, inside_networks) }
+        action: { type: string, enum: [mfa, smartcard, block] }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CARuleInput:
+      type: object
+      description: Fields left out keep their value (creation needs name, condition and action; a new rule starts in report mode).
+      properties:
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+        state: { type: string, enum: ["on", report, "off"] }
+        include_groups: { type: array, items: { type: string }, maxItems: 100 }
+        exclude_groups: { type: array, items: { type: string }, maxItems: 100 }
+        apps: { type: array, items: { type: string }, maxItems: 100 }
+        condition: { type: string, enum: [always, outside_networks, inside_networks, new_ip, not_domain_device] }
+        networks: { type: array, items: { type: string }, maxItems: 100 }
+        action: { type: string, enum: [mfa, smartcard, block] }
+    CANetwork:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        cidrs: { type: array, items: { type: string }, description: "Address ranges (CIDR), IPv4 and IPv6" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    CANetworkInput:
+      type: object
+      description: Fields left out keep their value (creation needs name and cidrs).
+      properties:
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+        cidrs: { type: array, items: { type: string }, maxItems: 100, description: CIDR blocks or single addresses }
     ElevationRule:
       type: object
       properties:
@@ -7876,6 +8070,19 @@ components:
         app_id: { type: string }
         app_name: { type: string }
         session_ended: { type: boolean }
+        conditional_access:
+          type: array
+          description: The conditional access rules that applied (single sign-on).
+          items: { $ref: "#/components/schemas/SignInRule" }
+
+    SignInRule:
+      type: object
+      properties:
+        rule: { type: string }
+        name: { type: string }
+        action: { type: string, enum: [mfa, smartcard, block] }
+        report: { type: boolean, description: Report mode, nothing applied }
+        outcome: { type: string, enum: [satisfied, required, blocked] }
 
     SignInSummary:
       type: object

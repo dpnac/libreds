@@ -51,6 +51,12 @@ func ssoError(err error) error {
 		return errorf(http.StatusForbidden, "service_account", "service accounts do not sign in to single sign-on")
 	case errors.Is(err, sso.ErrAppNotAllowed):
 		return errorf(http.StatusForbidden, "app_not_allowed", "this account may not use this application")
+	case errors.Is(err, sso.ErrCABlocked):
+		return errorf(http.StatusForbidden, "conditional_access_blocked", "a conditional access rule refuses this sign-in")
+	case errors.Is(err, sso.ErrCertificateRequired):
+		return errorf(http.StatusForbidden, "certificate_required", "a conditional access rule asks for a smart card sign-in")
+	case errors.Is(err, sso.ErrNetworkInUse):
+		return errorf(http.StatusConflict, "network_in_use", "a conditional access rule tests this network")
 	case errors.Is(err, sso.ErrChallenge):
 		return errorf(http.StatusGone, "sign_in_expired", "the sign-in request expired: start again from the application")
 	case errors.Is(err, sso.ErrStage):
@@ -678,7 +684,15 @@ func (s *Server) ssoAcceptLogin(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
-	to, err := s.sso.AcceptLogin(r.Context(), req.Challenge, userSessionFrom(r.Context()))
+	sess := userSessionFrom(r.Context())
+	to, err := s.sso.AcceptLogin(r.Context(), req.Challenge, sess)
+	if errors.Is(err, sso.ErrStepUp) {
+		// The session went back to the second factor stage: new cookie.
+		s.sendRotatedCookie(w, sess)
+		e := errorf(http.StatusConflict, "step_up_required", "a conditional access rule asks for a second factor")
+		e.Details = map[string]any{"stage": sess.Stage}
+		return e
+	}
 	if err != nil {
 		return ssoError(err)
 	}
