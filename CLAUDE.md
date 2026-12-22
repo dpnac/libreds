@@ -569,7 +569,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   127.0.0.1`) et `fsmo_transfer` (`samba-tool fsmo transfer --role=all`, vérifié par `fsmo show`) ; `dc.Service.Replicate` /
   `TransferFSMO` (`queueAction` : contrôleur actif, compagnon ≥ `dcproto.TopologyJobsVersion`, une seule en attente,
   `ErrUnknownPartner`, `ErrHoldsRoles`), audit `dc.replicate`, `dc.fsmo_transfer` ; FSMO avec `current_code`, refusé aux
-  comptes de service. SYSVOL reste servi par le primaire. Routes `/sites…` (`system.read` / `settings.write`),
+  comptes de service. SYSVOL reste servi par le primaire. Agent Linux : `putMode` + `sssdConfModeOK` (`sssd.conf` en
+  `0600` ou `0640` : l'unité de SSSD 2.10 fait `chmod -R g+r /etc/sssd` à chaque démarrage), fichiers réécrits et
+  redémarrages de SSSD notés dans le journal. Routes `/sites…` (`system.read` / `settings.write`),
   `/controllers/{id}/replicate|fsmo` ; console `web/src/routes/sites`. Doc `docs/sites.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi

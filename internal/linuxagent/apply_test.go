@@ -204,9 +204,16 @@ func TestApply(t *testing.T) {
 	}
 	ctx := context.Background()
 	st := &agent.State{}
+	r.fail = func(name string, args []string) bool {
+		return name == "systemctl" && slices.Contains(args, "is-enabled")
+	}
 	if err := a.Apply(ctx, st, testPolicy, true); err != nil {
 		t.Fatal(err)
 	}
+	if !r.ran("systemctl enable sssd") {
+		t.Errorf("SSSD not enabled: %v", r.calls)
+	}
+	r.fail = nil
 	if orig, _ := os.ReadFile(a.path(krb5Conf + origSuffix)); !strings.Contains(string(orig), "distribution file") {
 		t.Error("original krb5.conf not kept")
 	}
@@ -227,6 +234,27 @@ func TestApply(t *testing.T) {
 	if len(r.calls) != 0 {
 		t.Errorf("calls = %v", r.calls)
 	}
+	// SSSD 2.10 adds group read at each start: not a drift, no restart.
+	if err := os.Chmod(a.path(sssdConf), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("restarted for SSSD's own mode: %v", r.calls)
+	}
+	// Readable by others: repaired.
+	if err := os.Chmod(a.path(sssdConf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Apply(ctx, st, testPolicy, false); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(a.path(sssdConf)); err != nil || st.Mode().Perm() != 0o600 || !r.ran("systemctl restart sssd") {
+		t.Errorf("mode not repaired: %v %v %v", st, err, r.calls)
+	}
+	r.calls = nil
 	// Drift: a local edit is overwritten and SSSD restarted.
 	if err := os.WriteFile(a.path(sssdConf), []byte("[sssd]\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -234,7 +262,7 @@ func TestApply(t *testing.T) {
 	if err := a.Apply(ctx, st, testPolicy, false); err != nil {
 		t.Fatal(err)
 	}
-	if !r.ran("systemctl restart sssd") || r.ran("sss_cache -E") {
+	if !r.ran("systemctl restart sssd") || r.ran("sss_cache -E") || r.ran("systemctl enable sssd") {
 		t.Errorf("calls = %v", r.calls)
 	}
 	// Names change form: the cache is cleared.
@@ -455,5 +483,13 @@ func TestApplyTrust(t *testing.T) {
 	}
 	if _, err := os.Stat(a.path(filepath.Join(rhelCADir, filepath.Base(file)))); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSSSDConfModeOK(t *testing.T) {
+	for m, want := range map[os.FileMode]bool{0o600: true, 0o640: true, 0o644: false, 0o660: false, 0o400: false, 0o700: false, 0o604: false} {
+		if got := sssdConfModeOK(m); got != want {
+			t.Errorf("%04o: %v, want %v", m, got, want)
+		}
 	}
 }

@@ -51,14 +51,34 @@ func mkdirPublic(dir string) error {
 	return nil
 }
 
-// put writes a managed file when its content differs, keeping the
-// original once. It reports whether it changed the file.
+// put writes a managed file when its content or mode differs, keeping
+// the original once. It reports whether it changed the file.
 func (a *Linux) put(path string, data []byte, mode os.FileMode) (bool, error) {
+	return a.putMode(path, data, mode, func(m os.FileMode) bool { return m == mode })
+}
+
+// sssdConfModeOK accepts the modes SSSD gives its own configuration:
+// SSSD 2.10 (Debian 13) runs as the sssd user and its unit runs
+// "chown -R root:sssd /etc/sssd" and "chmod -R g+r /etc/sssd" at each
+// start. Rewriting 0640 back to 0600 would restart SSSD in a loop: only a
+// file others can read, or the group write, is repaired.
+func sssdConfModeOK(m os.FileMode) bool { return m&0o600 == 0o600 && m&^0o640 == 0 }
+
+// putMode is put with the modes accepted for a file in place.
+func (a *Linux) putMode(path string, data []byte, mode os.FileMode, modeOK func(os.FileMode) bool) (bool, error) {
 	p := a.path(path)
 	old, err := os.ReadFile(p)
-	if err == nil && bytes.Equal(old, data) {
-		if st, err := os.Stat(p); err == nil && st.Mode().Perm() == mode {
-			return false, nil
+	reason := "création"
+	if err == nil {
+		reason = "contenu modifié"
+		if bytes.Equal(old, data) {
+			st, serr := os.Stat(p)
+			if serr == nil && modeOK(st.Mode().Perm()) {
+				return false, nil
+			}
+			if serr == nil {
+				reason = fmt.Sprintf("droits %04o remplacés par %04o", st.Mode().Perm(), mode)
+			}
 		}
 	}
 	if err == nil && !bytes.HasPrefix(old, []byte(header)) {
@@ -71,7 +91,11 @@ func (a *Linux) put(path string, data []byte, mode os.FileMode) (bool, error) {
 	if err := mkdirPublic(filepath.Dir(p)); err != nil {
 		return false, err
 	}
-	return true, agent.WriteAtomic(p, data, mode)
+	if err := agent.WriteAtomic(p, data, mode); err != nil {
+		return false, err //nolint:wrapcheck // explicit.
+	}
+	a.Log.Info("fichier géré réécrit", "fichier", path, "raison", reason)
+	return true, nil
 }
 
 // Apply writes the configuration for a policy and restarts what changed.
@@ -112,7 +136,7 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 	}
 	conf := SSSDConf(p, host)
 	old, _ := os.ReadFile(a.path(sssdConf))
-	changed, err := a.put(sssdConf, []byte(conf), 0o600)
+	changed, err := a.putMode(sssdConf, []byte(conf), 0o600, sssdConfModeOK)
 	if err != nil {
 		return err
 	}
@@ -124,12 +148,21 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 			// Names change form: drop what SSSD cached under the old one.
 			_, _ = a.Run(ctx, "sss_cache", "-E")
 		}
-		_, err := a.Run(ctx, "systemctl", "enable", "sssd")
+		// enable only when needed: on Debian it goes through
+		// systemd-sysv-install, which reloads systemd (daemon-reload).
+		var err error
+		if _, qerr := a.Run(ctx, "systemctl", "is-enabled", "--quiet", "sssd"); qerr != nil {
+			if _, err = a.Run(ctx, "systemctl", "enable", "sssd"); err == nil {
+				a.Log.Info("SSSD activé dans systemd")
+			}
+		}
 		if err == nil {
 			_, err = a.Run(ctx, "systemctl", "restart", "sssd")
 		}
 		if a.sssdRestart = err != nil; err != nil {
 			errs = append(errs, fmt.Errorf("SSSD : %w", err))
+		} else {
+			a.Log.Info("SSSD redémarré", "raison", restartReason(changed, first))
 		}
 	}
 	if err := a.applySmartCardPAM(ctx, p.SmartCard != nil, scWasOn); err != nil {
@@ -142,6 +175,17 @@ func (a *Linux) Apply(ctx context.Context, st *agent.State, p agentproto.Policy,
 		errs = append(errs, fmt.Errorf("SSH : %w", err))
 	}
 	return errors.Join(errs...)
+}
+
+// restartReason says why SSSD is restarted, for the journal.
+func restartReason(changed, first bool) string {
+	switch {
+	case first:
+		return "jonction au domaine"
+	case changed:
+		return "sssd.conf réécrit"
+	}
+	return "nouvel essai après un échec"
 }
 
 // applyTrust installs the policy's root authorities in the system's trust

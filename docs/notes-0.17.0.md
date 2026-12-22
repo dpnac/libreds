@@ -18,6 +18,19 @@ Documentation : [sites.md](sites.md).
   « Transfert des rôles FSMO » dans l'historique.
 - Supervision : messages d'erreur des champs de l'export Graylog affichés en rouge.
 
+## Correction : SSSD redémarré chaque minute (Debian 13)
+
+- SSSD 2.10, livré avec Debian 13, tourne sous l'utilisateur `sssd` : à chaque démarrage, son unité
+  systemd ajoute la lecture par le groupe à `/etc/sssd` (`chown -R root:sssd`, `chmod -R g+r`).
+  `sssd.conf` passait ainsi en `0640` ; l'agent, qui attendait `0600`, le réécrivait à l'identique et
+  redémarrait SSSD, qui remettait `0640` : une boucle d'un redémarrage par minute.
+- L'agent accepte désormais `0600` et `0640` pour `sssd.conf` ; il ne corrige que des droits plus larges
+  (lecture par les autres, écriture par le groupe).
+- `systemctl enable sssd` n'est plus lancé avant chaque redémarrage, seulement si SSSD n'est pas activé : sous
+  Debian, il passe par `systemd-sysv-install`, qui recharge systemd (trois `daemon-reload` par cycle).
+- Le journal de l'agent indique chaque fichier géré réécrit avec la raison (création, contenu modifié,
+  droits remplacés) et chaque redémarrage de SSSD.
+
 ## Garde-fous
 
 - Un site qui contient des contrôleurs ou des sous-réseaux ne peut pas être supprimé.
