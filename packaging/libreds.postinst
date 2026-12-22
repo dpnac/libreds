@@ -11,7 +11,7 @@ previous="$2" # empty on first install
 if ! getent passwd libreds >/dev/null; then
 	adduser --system --group --home "$DATA" --no-create-home --quiet libreds
 fi
-install -d -o libreds -g libreds -m 0750 "$DATA" "$DATA/backups"
+install -d -o libreds -g libreds -m 0750 "$DATA" "$DATA/backups" "$DATA/update"
 if [ -f "$CONF" ]; then
 	chown root:libreds "$CONF"
 	chmod 0640 "$CONF"
@@ -37,6 +37,11 @@ fi
 if [ -d /run/systemd/system ]; then
 	systemctl daemon-reload
 	[ -n "$previous" ] || systemctl enable libreds.service >/dev/null
+	# Updates from the console: on a new install, and on the upgrade that
+	# brings them (an administrator may turn them off afterwards).
+	if [ -z "$previous" ] || dpkg --compare-versions "$previous" lt 0.18.0~; then
+		systemctl enable --now libreds-update.path >/dev/null 2>&1 || true
+	fi
 	[ "$start" = 0 ] || systemctl restart libreds.service
 fi
 

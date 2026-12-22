@@ -4,5 +4,7 @@ set -e
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
 	systemctl stop libreds.service || true
 	systemctl disable libreds.service >/dev/null || true
+	systemctl stop libreds-update.path || true
+	systemctl disable libreds-update.path >/dev/null 2>&1 || true
 fi
 exit 0

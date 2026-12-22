@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // Job kinds.
@@ -41,7 +42,22 @@ const (
 	// JobFSMOTransfer moves the five FSMO roles to the controller
 	// (samba-tool fsmo transfer --role=all); companions 0.17.0 and later.
 	JobFSMOTransfer = "fsmo_transfer"
+	// JobUpdate upgrades the LibreDS packages of the controller's host
+	// (UpdatePayload); companions 0.18.0 and later. The job only starts
+	// the update, in a unit of its own: Health.Update follows it.
+	JobUpdate = "update"
 )
+
+// UpdateJobsVersion is the first companion that runs JobUpdate.
+const UpdateJobsVersion = "0.18.0"
+
+// UpdatePayload is the payload of JobUpdate.
+type UpdatePayload struct {
+	// RunID numbers the update on the console.
+	RunID int64 `json:"run_id"`
+	// Version is the Debian version to install.
+	Version string `json:"version"`
+}
 
 // TopologyJobsVersion is the first companion that runs JobReplicate and
 // JobFSMOTransfer.
@@ -229,6 +245,8 @@ type Health struct {
 	// Facts refresh the ones sent at enrollment (versions after an
 	// upgrade); they are stored apart from the health.
 	Facts *Facts `json:"facts,omitempty"`
+	// Update is the last update of the host's LibreDS packages (JobUpdate).
+	Update *pkgupdate.Status `json:"update,omitempty"`
 }
 
 // ReplLink is one inbound replication link (samba-tool drs showrepl).

@@ -1,0 +1,11 @@
+[Unit]
+Description=LibreDS - updates asked from the console
+Documentation=https://libreds.dpnac.fr
+
+[Path]
+# Left by the console (user libreds); libreds-update.service takes it.
+PathExists=/var/lib/libreds/update/request.json
+Unit=libreds-update.service
+
+[Install]
+WantedBy=paths.target

@@ -67,6 +67,8 @@ type Agent struct {
 	Log     *slog.Logger
 
 	runner    Runner
+	// lastUpdate is the update status last seen (updateChanged).
+	lastUpdate string
 	hostname  func() (string, error)
 	addresses func() []string
 	prefixes  func() []netip.Prefix
@@ -409,6 +411,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			nextHealth = time.Now().Add(2 * time.Minute)
 		}
+		if a.updateChanged() {
+			// An update ended (or started): the console follows it.
+			nextHealth = time.Now()
+		}
 		if a.state.Sysvol != nil && time.Now().After(nextSysvol) {
 			if err := a.pullSysvol(ctx, nil); err != nil {
 				a.Log.Warn("SYSVOL pull failed", "err", err)
@@ -504,6 +510,11 @@ func (a *Agent) runJob(ctx context.Context, job dcproto.Job) (res dcproto.JobRes
 		}
 	case dcproto.JobFSMOTransfer:
 		err = a.transferFSMO(jctx, l)
+	case dcproto.JobUpdate:
+		var p dcproto.UpdatePayload
+		if err = json.Unmarshal(job.Payload, &p); err == nil {
+			err = a.startUpdate(jctx, l, p)
+		}
 	default:
 		err = fmt.Errorf("type de tâche inconnu : %s (mettez libreds-dc à jour)", job.Kind)
 	}

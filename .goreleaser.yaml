@@ -108,6 +108,10 @@ nfpms:
     contents:
       - src: packaging/libreds.service
         dst: /lib/systemd/system/libreds.service
+      - src: packaging/libreds-update.path
+        dst: /lib/systemd/system/libreds-update.path
+      - src: packaging/libreds-update.service
+        dst: /lib/systemd/system/libreds-update.service
       - src: packaging/libreds.example.yaml
         dst: /etc/libreds/libreds.yaml
         type: config|noreplace

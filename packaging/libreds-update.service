@@ -1,0 +1,18 @@
+[Unit]
+Description=LibreDS - install the update asked from the console
+Documentation=https://libreds.dpnac.fr
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# The only LibreDS unit of the console's host running as root: it upgrades
+# the LibreDS packages installed, to the version the console names (APT),
+# and nothing else. The console, which runs as libreds, can only ask.
+Type=oneshot
+ExecStart=/usr/bin/libreds update-run
+User=root
+UMask=0022
+# Its status, read by the console.
+StateDirectory=libreds-update
+StateDirectoryMode=0755
+TimeoutStartSec=1h

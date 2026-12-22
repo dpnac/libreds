@@ -71,6 +71,7 @@ Commands:
   backup         check (verify) or restore (restore) an encrypted backup
   auth-check     check a password with LibreDS for Dovecot (checkpassword) or PAM (pam_exec)
   mail-sync      apply the shared mailboxes to Dovecot (IMAP rights) and Postfix (senders map)
+  update-run     install the update asked from the console (root, libreds-update.service)
   version        print the version
 
 Run "libreds <command> -h" for the flags of a command.
@@ -105,6 +106,8 @@ func main() {
 		authCheckMain(ctx, args)
 	case "mail-sync":
 		mailSyncMain(ctx, args)
+	case "update-run":
+		err = runUpdate(ctx, args)
 	case "version", "-version", "--version":
 		fmt.Println(version)
 	case "help", "-h", "--help":

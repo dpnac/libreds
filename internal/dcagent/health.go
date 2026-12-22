@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // Health collects the controller's state.
@@ -154,6 +155,9 @@ func (a *Agent) reportHealth(ctx context.Context) error {
 	// Facts too: the companion and Samba versions change with upgrades.
 	f := a.facts(ctx)
 	h.Facts = &f
+	if st, err := pkgupdate.ReadStatus(a.Paths.UpdateStatus); err == nil {
+		h.Update = &st
+	}
 	_, err := a.call(ctx, "/dc/heartbeat", true, h, nil)
 	return err
 }

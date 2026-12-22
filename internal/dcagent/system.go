@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // Paths locate the files the companion reads and writes. Tests point them
@@ -47,6 +49,9 @@ type Paths struct {
 	// BackupDir holds the directory's backup while it is sent to the
 	// console (a fresh directory per backup, removed afterwards).
 	BackupDir string // /var/tmp
+	// UpdateStatus is the status of the last update of the LibreDS
+	// packages (JobUpdate).
+	UpdateStatus string // /var/lib/libreds-dc/update.json
 }
 
 // DefaultPaths are the Debian locations.
@@ -78,6 +83,7 @@ func DefaultPaths() Paths {
 		FreeRADIUS:   "/etc/freeradius/3.0",
 		RADIUSSocket: "/run/libreds-dc/radius.sock",
 		BackupDir:    "/var/tmp",
+		UpdateStatus: pkgupdate.CompanionStatusPath,
 	}
 }
 

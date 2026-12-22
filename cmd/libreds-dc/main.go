@@ -18,6 +18,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/dcagent"
 	"github.com/dpnac/libreds/internal/dcproto"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // version is set at build time (-X main.version=...).
@@ -34,6 +35,9 @@ const usage = `usage: libreds-dc <command>
             authorize a user (RADIUS / 802.1X)
   sysvol-connect HOST
             run by rsync on a replica: SYSVOL through TLS to the primary
+  update-run --id N --version V
+            upgrade the LibreDS packages of this host (started by the
+            companion in a unit of its own, asked from the console)
   version   print the version
 `
 
@@ -77,6 +81,10 @@ func main() {
 			if err == nil {
 				err = a.Run(ctx)
 			}
+		}
+	case "update-run":
+		if err = requireRoot(); err == nil {
+			err = updateRun(ctx, log, os.Args[2:])
 		}
 	case "health":
 		if err = requireRoot(); err == nil {
@@ -136,5 +144,20 @@ func enroll(ctx context.Context, a *dcagent.Agent, args []string) error {
 	}
 	fmt.Printf("Contrôleur enrôlé (%s). Démarrez le service :\n  sudo systemctl enable --now libreds-dc\n"+
 		"puis lancez l'installation depuis la console.\n", role)
+	return nil
+}
+
+func updateRun(ctx context.Context, log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("update-run", flag.ContinueOnError)
+	id := fs.String("id", "", "number of the update in the console")
+	ver := fs.String("version", "", "Debian version to install")
+	status := fs.String("status", pkgupdate.CompanionStatusPath, "status file")
+	if err := fs.Parse(args); err != nil {
+		return err //nolint:wrapcheck // flag already printed it.
+	}
+	u := &pkgupdate.Updater{Run: pkgupdate.ExecRunner, StatusPath: *status, Log: log}
+	if st := u.Install(ctx, pkgupdate.Request{ID: *id, Version: *ver}); st.State != pkgupdate.StateOK {
+		return errors.New(st.Error)
+	}
 	return nil
 }
