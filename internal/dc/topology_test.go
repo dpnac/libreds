@@ -70,3 +70,40 @@ UPDATE domain_controllers SET status = 'active', samba_bound = true, health = $2
 		t.Fatalf("inactive controller: %v", err)
 	}
 }
+
+func TestQueueUpdate(t *testing.T) {
+	s, ids := newService(t, "10.0.0.10")
+	ctx := context.Background()
+	dc2 := enroll(t, s, ids["dc2"], "dc2")
+	set := func(companion string) {
+		t.Helper()
+		if _, err := s.pool.Exec(ctx, `
+UPDATE domain_controllers SET status = 'active', samba_bound = true,
+    facts = jsonb_set(facts, '{companion_version}', to_jsonb($2::text)) WHERE id = $1`, dc2.ID, companion); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("0.17.0")
+	if err := s.QueueUpdate(ctx, dc2.ID, 4, "0.18.0"); !errors.Is(err, ErrCompanionOutdated) {
+		t.Fatalf("old companion: %v", err)
+	}
+	set("0.18.0")
+	c, _ := s.Get(ctx, dc2.ID)
+	if !SupportsUpdates(c) {
+		t.Error("SupportsUpdates")
+	}
+	if err := s.QueueUpdate(ctx, dc2.ID, 4, "0.18.1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.QueueUpdate(ctx, dc2.ID, 5, "0.18.1"); !errors.Is(err, ErrJobPending) {
+		t.Fatalf("second: %v", err)
+	}
+	var sealed []byte
+	if err := s.pool.QueryRow(ctx, `SELECT payload FROM dc_jobs WHERE controller_id = $1 AND kind = $2`, dc2.ID, dcproto.JobUpdate).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	body, err := s.box.Open(sealed, jobAD(dc2.ID, dcproto.JobUpdate))
+	if err != nil || string(body) != `{"run_id":4,"version":"0.18.1"}` {
+		t.Fatalf("payload = %s, %v", body, err)
+	}
+}

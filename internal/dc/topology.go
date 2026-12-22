@@ -41,13 +41,15 @@ func HoldsRoles(c Controller) bool {
 	return true
 }
 
-// supportsTopologyJobs: a development build (no version) is trusted.
-func supportsTopologyJobs(c Controller) bool {
-	return updates.Compare(dcproto.TopologyJobsVersion, c.Facts.Companion) != "outdated"
+// supports tells whether the companion runs jobs that came with version
+// since: a development build (no version) is trusted.
+func supports(c Controller, since string) bool {
+	return updates.Compare(since, c.Facts.Companion) != "outdated"
 }
 
-// queueAction checks the controller and queues a job once.
-func (s *Service) queueAction(ctx context.Context, id, kind string, check func(Controller) (any, error), entry func(Controller) audit.Entry) error {
+// queueAction checks the controller and queues a job once; entry, if not
+// nil, is recorded in the audit.
+func (s *Service) queueAction(ctx context.Context, id, kind, since string, check func(Controller) (any, error), entry func(Controller) audit.Entry) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped in the callback.
 		c, err := s.get(ctx, tx, id)
 		if err != nil {
@@ -59,7 +61,7 @@ func (s *Service) queueAction(ctx context.Context, id, kind string, check func(C
 		if c.Status != StatusActive {
 			return ErrState
 		}
-		if !supportsTopologyJobs(c) {
+		if !supports(c, since) {
 			return ErrCompanionOutdated
 		}
 		var busy bool
@@ -78,6 +80,9 @@ SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2 AND 
 		if err := s.enqueueJob(ctx, tx, c.ID, kind, payload); err != nil {
 			return err
 		}
+		if entry == nil {
+			return nil
+		}
 		return audit.Record(ctx, tx, entry(c)) //nolint:wrapcheck // audit wraps.
 	})
 }
@@ -87,7 +92,7 @@ SELECT EXISTS (SELECT 1 FROM dc_jobs WHERE controller_id = $1 AND kind = $2 AND 
 func (s *Service) Replicate(ctx context.Context, id, partner string) error {
 	partner = strings.TrimSpace(partner)
 	var ncs []string
-	return s.queueAction(ctx, id, dcproto.JobReplicate,
+	return s.queueAction(ctx, id, dcproto.JobReplicate, dcproto.TopologyJobsVersion,
 		func(c Controller) (any, error) {
 			for _, l := range c.Health.Replication {
 				if strings.EqualFold(l.Partner, partner) && !slices.Contains(ncs, l.NamingContext) {
@@ -109,7 +114,7 @@ func (s *Service) Replicate(ctx context.Context, id, partner string) error {
 // TransferFSMO moves the FSMO roles to a controller.
 func (s *Service) TransferFSMO(ctx context.Context, id string) error {
 	var from string
-	return s.queueAction(ctx, id, dcproto.JobFSMOTransfer,
+	return s.queueAction(ctx, id, dcproto.JobFSMOTransfer, dcproto.TopologyJobsVersion,
 		func(c Controller) (any, error) {
 			if HoldsRoles(c) {
 				return nil, ErrHoldsRoles
@@ -129,4 +134,15 @@ func (s *Service) TransferFSMO(ctx context.Context, id string) error {
 			return audit.Entry{Action: "dc.fsmo_transfer", TargetType: "domain_controller", TargetID: c.ID, TargetName: c.Hostname,
 				Details: map[string]any{"from": from}}
 		})
+}
+
+// SupportsUpdates tells whether the controller's companion runs the
+// update job.
+func SupportsUpdates(c Controller) bool { return supports(c, dcproto.UpdateJobsVersion) }
+
+// QueueUpdate asks the companion to upgrade the LibreDS packages of its
+// host (the update service records the audit).
+func (s *Service) QueueUpdate(ctx context.Context, id string, run int64, version string) error {
+	return s.queueAction(ctx, id, dcproto.JobUpdate, dcproto.UpdateJobsVersion,
+		func(Controller) (any, error) { return dcproto.UpdatePayload{RunID: run, Version: version}, nil }, nil)
 }

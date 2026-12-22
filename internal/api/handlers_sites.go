@@ -194,6 +194,25 @@ func (s *Server) transferFSMO(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(r, &req); err != nil {
 		return err
 	}
+	if err := s.requireInteractive(r); err != nil {
+		return err
+	}
+	if _, err := s.dc.Get(r.Context(), r.PathValue("id")); err != nil {
+		return dcError(err)
+	}
+	if err := s.confirmCode(w, r, req.CurrentCode); err != nil {
+		return err
+	}
+	if err := s.dc.TransferFSMO(r.Context(), r.PathValue("id")); err != nil {
+		return topologyError(err)
+	}
+	w.WriteHeader(http.StatusAccepted)
+	return nil
+}
+
+// requireInteractive refuses service accounts and administrators without
+// a second factor: the action is confirmed with a code.
+func (s *Server) requireInteractive(r *http.Request) error {
 	p := principalFrom(r.Context())
 	if p.service {
 		return errorf(http.StatusForbidden, "interactive_only", "an administrator must confirm this action")
@@ -201,10 +220,14 @@ func (s *Server) transferFSMO(w http.ResponseWriter, r *http.Request) error {
 	if !p.account.TOTPEnabled {
 		return errorf(http.StatusConflict, "totp_not_enabled", "enroll a TOTP authenticator first")
 	}
-	if _, err := s.dc.Get(r.Context(), r.PathValue("id")); err != nil {
-		return dcError(err)
-	}
-	_, err := s.auth.VerifyAccountCode(r.Context(), p.account.ID, req.CurrentCode)
+	return nil
+}
+
+// confirmCode checks a code of the administrator's second factor; too many
+// wrong codes end the session.
+func (s *Server) confirmCode(w http.ResponseWriter, r *http.Request, code string) error {
+	p := principalFrom(r.Context())
+	_, err := s.auth.VerifyAccountCode(r.Context(), p.account.ID, code)
 	switch {
 	case errors.Is(err, auth.ErrInvalidCode):
 		return errInvalidCurrentCode
@@ -214,12 +237,6 @@ func (s *Server) transferFSMO(w http.ResponseWriter, r *http.Request) error {
 		}
 		clearSessionCookie(w, s.cfg.SecureCookies())
 		return errTooManyCodes
-	case err != nil:
-		return err
 	}
-	if err := s.dc.TransferFSMO(r.Context(), r.PathValue("id")); err != nil {
-		return topologyError(err)
-	}
-	w.WriteHeader(http.StatusAccepted)
-	return nil
+	return err //nolint:wrapcheck // auth errors.
 }

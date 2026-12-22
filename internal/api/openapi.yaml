@@ -40,6 +40,11 @@ tags:
       Active Directory sites (where the controllers are), subnets (which networks each site serves:
       the computers use the controllers of their site) and site links (which sites replicate together,
       cost and interval); replication actions (replicate now, FSMO roles).
+  - name: updates
+    description: >
+      New versions of LibreDS installed from the console: the console's host through
+      libreds-update.service (the only root unit, LibreDS packages only), then each controller's host
+      through its companion; a backup first, one update at a time.
   - name: endpoints
     description: >
       Public host names served by the console with a certificate from an
@@ -6161,6 +6166,111 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /updates:
+    get:
+      tags: [updates]
+      operationId: getUpdates
+      summary: Versions, what can be updated, and the last updates
+      description: >
+        The console's version and the newest one published on its channel (`console`), each
+        controller's packages against the console (`controllers`, `blocked` names why one cannot be
+        updated now: local_controller, controller_inactive, controller_current, console_outdated,
+        companion_outdated, update_in_progress, no_update), the backup that would be made or reused,
+        and the 20 last updates. The primary console answers (404 elsewhere).
+      x-permission: system.read
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateOverview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /updates/check:
+    post:
+      tags: [updates]
+      operationId: checkUpdates
+      summary: Read the APT repository now
+      description: >
+        Checks for a new version now instead of within six hours, then answers like GET /updates.
+        404 when the check is off (updates.check). Audit update.check.
+      x-permission: settings.write
+      responses:
+        "200":
+          description: Overview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateOverview" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /updates/console:
+    post:
+      tags: [updates]
+      operationId: updateConsole
+      summary: Install the newest version on the console's host
+      description: >
+        Makes a backup first (or uses one of less than an hour, or the one under way), then asks
+        libreds-update.service to upgrade the LibreDS packages installed on the console's host to
+        `version`, which must be the newest published (409 version_changed, no_update). The console
+        restarts during the update; follow it with GET /updates. Without backups configured, 409
+        backup_not_configured unless `skip_backup` is true. Other errors: 409 updater_missing
+        (libreds-update.path not installed), update_in_progress. Needs a code of the caller's second
+        factor (`current_code`: 422 invalid_current_code, 409 totp_not_enabled; the 5th wrong code ends
+        the session: 401 too_many_codes); 403 interactive_only for a service account. Audit
+        update.start, then update.finish (actor system).
+      x-permission: updates.install
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInput" }
+      responses:
+        "202":
+          description: Update started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateRun" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /updates/controllers/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ControllerID" }
+    post:
+      tags: [updates]
+      operationId: updateController
+      summary: Install the console's version on a controller's host
+      description: >
+        Like POST /updates/console, for a controller's host: its companion (0.18.0 or later: 409
+        companion_outdated) upgrades the LibreDS packages to the console's version, which must be the
+        newest (409 console_outdated). The controller on the console's host is updated with the console
+        (409 local_controller); 409 controller_current, controller_inactive. `version` is not used.
+      x-permission: updates.install
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInput" }
+      responses:
+        "202":
+          description: Update started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UpdateRun" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /backups/runs/{id}:
     parameters:
       - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
@@ -7552,6 +7662,74 @@ components:
         secret_key: { type: string, writeOnly: true }
         reset_host_key: { type: boolean }
         new_key: { type: boolean }
+    UpdateInput:
+      type: object
+      required: [current_code]
+      properties:
+        version: { type: string, description: "Debian version (console: the newest published)" }
+        skip_backup: { type: boolean, description: Only when no backup is configured }
+        current_code: { type: string }
+    UpdateRun:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        target: { type: string, enum: [console, controller] }
+        controller_id: { type: string, format: uuid }
+        hostname: { type: string }
+        from_version: { type: string }
+        version: { type: string }
+        status: { type: string, enum: [backup, pending, running, ok, failed] }
+        backup_run: { type: integer, format: int64 }
+        backup_skipped: { type: boolean }
+        requested_by: { type: string }
+        created_at: { type: string, format: date-time }
+        sent_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        error: { type: string, description: In French, from the host or the console }
+        output: { type: string, description: End of what APT printed }
+        packages:
+          type: object
+          additionalProperties: { type: string }
+          description: LibreDS packages installed at the end, with their version
+    UpdateOverview:
+      type: object
+      properties:
+        console:
+          type: object
+          properties:
+            hostname: { type: string }
+            version: { type: string }
+            latest: { type: string }
+            available: { type: boolean }
+            checked_at: { type: string, format: date-time }
+            check_error: { type: string }
+            disabled: { type: boolean }
+            installer: { type: boolean, description: libreds-update.path is installed }
+            blocked: { type: string }
+        controllers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              hostname: { type: string }
+              role: { type: string }
+              local: { type: boolean }
+              companion_version: { type: string }
+              console_version: { type: string }
+              version_state: { type: string, enum: [current, outdated, ahead] }
+              blocked: { type: string }
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/UpdateRun" }
+        backup:
+          type: object
+          properties:
+            configured: { type: boolean }
+            last_ok: { type: string, format: date-time }
+            reused: { type: boolean, description: "The last backup is recent enough (an hour): no new one" }
+        target_version: { type: string, description: Version the controllers are updated to }
     BackupRun:
       type: object
       properties:

@@ -94,6 +94,9 @@ func (c *Checker) Run(ctx context.Context) {
 
 // Check reads the repository once.
 func (c *Checker) Check(ctx context.Context) {
+	if c == nil {
+		return
+	}
 	latest, err := c.latest(ctx)
 	now := time.Now()
 	c.mu.Lock()
@@ -257,4 +260,11 @@ func Compare(ref, v string) string {
 		return "ahead"
 	}
 	return "current"
+}
+
+// Parse tells whether s is a version LibreDS can compare (not a
+// development build).
+func Parse(s string) (string, bool) {
+	_, ok := parse(s)
+	return s, ok
 }

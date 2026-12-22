@@ -143,7 +143,11 @@ func (s *Service) RunByID(ctx context.Context, id int64) (RunInfo, error) {
 }
 
 // Start queues a backup now.
-func (s *Service) Start(ctx context.Context) (RunInfo, error) {
+func (s *Service) Start(ctx context.Context) (RunInfo, error) { return s.StartFor(ctx, "manual") }
+
+// StartFor queues a backup now: trigger is manual, or update (the backup
+// made before an update of LibreDS).
+func (s *Service) StartFor(ctx context.Context, trigger string) (RunInfo, error) {
 	st, err := s.Settings(ctx)
 	if err != nil {
 		return RunInfo{}, err
@@ -164,10 +168,14 @@ func (s *Service) Start(ctx context.Context) (RunInfo, error) {
 			return ErrBusy
 		}
 		by := audit.ActorFrom(ctx).Name
-		if err := tx.QueryRow(ctx, `INSERT INTO backup_runs (trigger, requested_by) VALUES ('manual', $1) RETURNING id`, by).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO backup_runs (trigger, requested_by) VALUES ($1, $2) RETURNING id`, trigger, by).Scan(&id); err != nil {
 			return fmt.Errorf("queue backup: %w", err)
 		}
-		return audit.Record(ctx, tx, audit.Entry{Action: "backup.start", TargetType: "backup", TargetID: strconv.FormatInt(id, 10)})
+		e := audit.Entry{Action: "backup.start", TargetType: "backup", TargetID: strconv.FormatInt(id, 10)}
+		if trigger != "manual" {
+			e.Details = map[string]any{"trigger": trigger}
+		}
+		return audit.Record(ctx, tx, e)
 	})
 	if err != nil {
 		return RunInfo{}, err //nolint:wrapcheck // wrapped inside.

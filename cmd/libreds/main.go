@@ -17,6 +17,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,6 +43,7 @@ import (
 	"github.com/dpnac/libreds/internal/health"
 	"github.com/dpnac/libreds/internal/mail"
 	"github.com/dpnac/libreds/internal/org"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 	"github.com/dpnac/libreds/internal/pubcert"
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
@@ -54,6 +56,7 @@ import (
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
+	"github.com/dpnac/libreds/internal/upgrade"
 	"github.com/dpnac/libreds/internal/webhooks"
 	"github.com/dpnac/libreds/web"
 )
@@ -472,11 +475,20 @@ func runServe(ctx context.Context, args []string) error {
 	if upd != nil {
 		healthSvc.Updates = upd.Status
 	}
+	// Updates installed from the console (primary): its own host through
+	// libreds-update.service, the controllers through their companion.
+	var upgrades *upgrade.Service
+	if rep == nil {
+		upgrades = upgrade.New(e.pool, backupSvc, dcSvc, upd, upgrade.Options{
+			Version: version, Hostname: shortHostname(),
+			RequestPath: filepath.Join(e.cfg.DataDir, pkgupdate.RequestFile),
+		}, log.With("component", "upgrade"))
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
-		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, GELF: gelfSvc, Health: healthSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd,
+		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, GELF: gelfSvc, Health: healthSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd, Upgrades: upgrades,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -531,6 +543,8 @@ func runServe(ctx context.Context, args []string) error {
 	}
 	if rep == nil {
 		go backupSvc.Run(ctx)
+		// Updates under way, followed across the restart they bring.
+		go upgrades.Run(ctx)
 		// Accounts changed outside LibreDS: their SSH keys follow.
 		go sshKeys.Run(ctx, dirSvc, 2*time.Minute, log.Warn)
 		// Elevations that ended, requests left unanswered: recorded.
@@ -836,4 +850,14 @@ func cliActor() audit.Actor {
 		name = inv
 	}
 	return audit.Actor{Name: "cli:" + name}
+}
+
+// shortHostname is this host's name, as the controllers are named.
+func shortHostname() string {
+	name, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	short, _, _ := strings.Cut(strings.ToLower(name), ".")
+	return short
 }

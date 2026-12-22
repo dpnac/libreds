@@ -47,6 +47,7 @@ import (
 	"github.com/dpnac/libreds/internal/sso"
 	"github.com/dpnac/libreds/internal/tasks"
 	"github.com/dpnac/libreds/internal/updates"
+	"github.com/dpnac/libreds/internal/upgrade"
 	"github.com/dpnac/libreds/internal/webhooks"
 )
 
@@ -112,6 +113,9 @@ type Options struct {
 	Backups *backup.Service
 	// Updates tells whether a newer version is published (nil: off).
 	Updates *updates.Checker
+	// Upgrades installs the new versions (primary only; nil: the update
+	// routes answer 404).
+	Upgrades *upgrade.Service
 	// AgentDir holds the agent installers and libreds-cli for Windows,
 	// served by the console (default /usr/share/libreds/agent).
 	AgentDir string
@@ -160,6 +164,7 @@ type Server struct {
 	smartcard  *smartcard.Service
 	mail       *mail.Service
 	backup     *backup.Service
+	upgrades   *upgrade.Service
 	agentMSI   *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -198,6 +203,7 @@ func New(o Options) (*Server, error) {
 		radius:     o.RADIUS,
 		mail:       o.Mail,
 		backup:     o.Backups,
+		upgrades:   o.Upgrades,
 		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
@@ -410,6 +416,10 @@ func (s *Server) routes() []route {
 		{method: "DELETE", path: "/backups/destinations/{id}", access: full, perm: rbac.BackupsWrite, handler: s.deleteBackupDestination},
 		{method: "POST", path: "/backups/destinations/{id}/test", access: full, perm: rbac.BackupsWrite, limited: true, handler: s.testBackupDestination},
 		{method: "POST", path: "/backups/run", access: full, perm: rbac.BackupsWrite, handler: s.startBackup},
+		{method: "GET", path: "/updates", access: full, perm: rbac.SystemRead, handler: s.getUpdates},
+		{method: "POST", path: "/updates/check", access: full, perm: rbac.SettingsWrite, limited: true, handler: s.checkUpdates},
+		{method: "POST", path: "/updates/console", access: full, perm: rbac.UpdatesInstall, limited: true, handler: s.updateConsole},
+		{method: "POST", path: "/updates/controllers/{id}", access: full, perm: rbac.UpdatesInstall, limited: true, handler: s.updateController},
 		{method: "GET", path: "/backups/runs/{id}", access: full, perm: rbac.SystemRead, handler: s.backupRun},
 		{method: "GET", path: "/backups/runs/{id}/download", access: full, perm: rbac.BackupsWrite, handler: s.downloadBackup},
 		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},

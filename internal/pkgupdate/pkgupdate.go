@@ -261,7 +261,7 @@ func WriteStatus(path string, st Status) error {
 		return fmt.Errorf("encode update status: %w", err)
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // read by the console (user libreds).
 		return fmt.Errorf("update status directory: %w", err)
 	}
 	f, err := os.CreateTemp(dir, ".status-*")

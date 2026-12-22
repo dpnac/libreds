@@ -68,6 +68,10 @@ const (
 	// (Graylog), which sends the audit and the sign-ins out of LibreDS.
 	// Only "*" grants it, like WebhooksWrite.
 	MonitoringExport Permission = "monitoring.export"
+	// UpdatesInstall installs a new version of LibreDS from the console
+	// (console and controllers, with a code of the second factor). Only "*"
+	// grants it, like BackupsWrite.
+	UpdatesInstall Permission = "updates.install"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.
