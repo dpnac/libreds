@@ -66,13 +66,13 @@ type Agent struct {
 	Version string
 	Log     *slog.Logger
 
-	runner    Runner
+	runner Runner
 	// lastUpdate is the update status last seen (updateChanged).
 	lastUpdate string
-	hostname  func() (string, error)
-	addresses func() []string
-	prefixes  func() []netip.Prefix
-	ldapsPort string
+	hostname   func() (string, error)
+	addresses  func() []string
+	prefixes   func() []netip.Prefix
+	ldapsPort  string
 	// sysvolRetry spaces the attempts of a replica's first SYSVOL copy,
 	// sent while the primary may still be opening its share.
 	sysvolRetry time.Duration
