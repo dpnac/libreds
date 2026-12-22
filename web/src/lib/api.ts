@@ -1060,7 +1060,7 @@ export interface BackupDestination {
 
 export interface BackupRun {
 	id: number;
-	trigger: 'schedule' | 'manual';
+	trigger: 'schedule' | 'manual' | 'update';
 	requested_by?: string;
 	status: 'queued' | 'running' | 'ok' | 'partial' | 'failed';
 	step?: string;
@@ -1471,4 +1471,52 @@ export interface WebhookDelivery {
 	duration_ms?: number;
 	created_at: string;
 	finished_at?: string;
+}
+
+// Updates installed from the console (GET /updates).
+export interface UpdateRun {
+	id: number;
+	target: 'console' | 'controller';
+	controller_id?: string;
+	hostname: string;
+	from_version?: string;
+	version: string;
+	status: 'backup' | 'pending' | 'running' | 'ok' | 'failed';
+	backup_run?: number;
+	backup_skipped: boolean;
+	requested_by?: string;
+	created_at: string;
+	sent_at?: string;
+	started_at?: string;
+	finished_at?: string;
+	error?: string;
+	output?: string;
+	packages: Record<string, string> | null;
+}
+
+export interface UpdateOverview {
+	console: {
+		hostname: string;
+		version: string;
+		latest?: string;
+		available: boolean;
+		checked_at?: string;
+		check_error?: string;
+		disabled?: boolean;
+		installer: boolean;
+		blocked?: string;
+	};
+	controllers: {
+		id: string;
+		hostname: string;
+		role: string;
+		local: boolean;
+		companion_version?: string;
+		console_version?: string;
+		version_state?: 'current' | 'outdated' | 'ahead';
+		blocked?: string;
+	}[];
+	runs: UpdateRun[];
+	backup: { configured: boolean; last_ok?: string; reused: boolean };
+	target_version?: string;
 }

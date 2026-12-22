@@ -573,6 +573,19 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `0600` ou `0640` : l'unité de SSSD 2.10 fait `chmod -R g+r /etc/sssd` à chaque démarrage), fichiers réécrits et
   redémarrages de SSSD notés dans le journal. Routes `/sites…` (`system.read` / `settings.write`),
   `/controllers/{id}/replicate|fsmo` ; console `web/src/routes/sites`. Doc `docs/sites.md`.
+- Mises à jour depuis la console (0.18.0, migration `0052`, table `update_runs`, index unique partiel : une ouverte) :
+  `internal/pkgupdate` (`Updater.Install` : `apt-get update`, `apt-cache show p=V`, `install --only-upgrade` des paquets
+  LibreDS installés à la version exacte, `--force-confold`, `dpkg-query` ; `Status` JSON 0644 ; `Request` `{id, version}`
+  lue sans suivre de lien puis effacée). Console : la console écrit `DataDir/update/request.json`, `libreds-update.path`
+  lance `libreds-update.service` (root, `libreds update-run`, statut `/var/lib/libreds-update/status.json`). Contrôleurs :
+  tâche `update` (`dcproto.UpdatePayload`, compagnon ≥ `dcproto.UpdateJobsVersion`), `systemd-run` de `libreds-dc
+  update-run` (unité séparée), statut `/var/lib/libreds-dc/update.json` renvoyé dans `Health.Update`. `internal/upgrade`
+  (primaire, toutes les 5 s) : sauvegarde (`backup.StartFor(ctx, "update")`, reprise d'une réussie < 1 h,
+  `backup_not_configured` sauf `skip_backup`) → `pending` → `running` → `ok`/`failed`, délais 5 min / 30 min / 90 min,
+  audit `update.start` / `update.finish` ; version des contrôleurs = celle de la console, qui doit être la dernière
+  (`console_outdated`), contrôleur local mis à jour avec la console. Permission `updates.install` (« * » seulement,
+  hors `Known`) + `current_code` (`requireInteractive`, `confirmCode` de `handlers_sites.go`). Console
+  `web/src/routes/updates`. Doc `docs/mises-a-jour.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

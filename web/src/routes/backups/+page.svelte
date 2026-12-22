@@ -488,7 +488,7 @@
 						<tr>
 							<td>
 								<b>{formatDate(r.started_at ?? r.created_at)}</b>
-								<div class="muted small">{r.trigger === 'manual' ? `manuelle${r.requested_by ? ' · ' + r.requested_by : ''}` : 'planifiée'}</div>
+								<div class="muted small">{r.trigger === 'manual' ? `manuelle${r.requested_by ? ' · ' + r.requested_by : ''}` : r.trigger === 'update' ? 'avant une mise à jour' : 'planifiée'}</div>
 							</td>
 							<td>{r.size ? formatBytes(r.size) : '—'}</td>
 							<td class="small">

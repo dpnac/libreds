@@ -81,7 +81,7 @@
 
 {#if sys}
 	<div class="grid-kpi">
-		<a class="card kpi" href={outdated && !sys.update?.available ? '/controllers' : '/monitoring'}
+		<a class="card kpi" href={sys.update?.available || outdated ? '/updates' : '/monitoring'}
 			><span class="muted small">Version</span><b>{sys.version}</b>{#if sys.update?.available}<span class="small upd"
 					>Version {sys.update.latest} disponible</span
 				>{:else if sys.update?.latest}<span class="muted small">à jour</span>{/if}{#if outdated}<span class="small upd"

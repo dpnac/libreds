@@ -20,7 +20,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dpnac/libreds/internal/updates"
@@ -316,7 +315,7 @@ const maxRequest = 4 << 10
 // is a small regular file.
 func TakeRequest(path string) (Request, error) {
 	var req Request
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return req, ErrNoRequest
 	}

@@ -303,7 +303,7 @@
 			<dd>
 				{sys.version}
 				{#if sys.update?.available}<span class="chip warn">Version {sys.update.latest} disponible</span>
-					<span class="muted small">— <span class="mono">sudo apt update && sudo apt upgrade</span> ·</span>
+					<span class="muted small">— <a href="/updates">mettre à jour</a> ·</span>
 				{:else if sys.update?.latest}<span class="chip ok">À jour</span>{/if}
 				{#if sys.update?.disabled}<span class="muted small">vérification des mises à jour désactivée</span>
 				{:else if sys.update?.error}<span class="muted small">vérification impossible ({sys.update.error})</span>

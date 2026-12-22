@@ -325,7 +325,7 @@ sudo apt update && sudo apt install libreds-dc`);
 							{:else if c.version_state === 'outdated'}<span class="chip warn">En retard sur la console {consoleVersion}</span>
 							{:else if c.version_state === 'ahead'}<span class="chip warn">Plus récent que la console {consoleVersion}</span>{/if}
 						</div>
-						{#if c.version_state === 'outdated'}<div class="muted">À lancer sur {c.hostname} : <span class="mono">sudo apt update && sudo apt upgrade</span></div>
+						{#if c.version_state === 'outdated'}<div class="muted"><a href="/updates">Mettre à jour depuis la console</a>, ou sur {c.hostname} : <span class="mono">sudo apt update && sudo apt upgrade</span></div>
 						{:else if c.version_state === 'ahead'}<div class="muted">Mettez à jour le contrôleur principal (et sa console) : <span class="mono">sudo apt update && sudo apt upgrade</span></div>{/if}
 					</dd>
 					<dt>Compagnon</dt><dd>vu {relative(c.last_seen_at)}{#if c.health.checked_at}{' · '}état vérifié {relative(c.health.checked_at)}{/if}</dd>

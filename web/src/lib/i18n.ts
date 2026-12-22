@@ -133,6 +133,14 @@ const errors: Record<string, string> = {
 	unknown_partner: 'Ce contrôleur ne réplique pas depuis ce partenaire.',
 	holds_roles: 'Ce contrôleur détient déjà les rôles FSMO.',
 	interactive_only: 'Cette action doit être confirmée par un administrateur dans la console.',
+	no_update: 'Aucune nouvelle version n’est publiée.',
+	version_changed: 'Une version plus récente vient d’être publiée : rechargez la page.',
+	update_in_progress: 'Une mise à jour est déjà en cours : attendez sa fin.',
+	updater_missing: 'Le service de mise à jour (libreds-update.path) n’est pas installé sur ce serveur.',
+	console_outdated: 'Mettez d’abord la console à jour : le dépôt ne propose que sa dernière version.',
+	controller_current: 'Ce contrôleur a déjà la version de la console.',
+	local_controller: 'Ce contrôleur est sur le serveur de la console : il est mis à jour avec elle.',
+	controller_inactive: 'Ce contrôleur n’est pas actif.',
 	not_available: 'Fonction indisponible sur cette console.'
 };
 
@@ -309,6 +317,9 @@ export const actionLabels: Record<string, string> = {
 	'backup.destination.delete': 'Destination de sauvegarde supprimée',
 	'backup.destination.test': 'Destination de sauvegarde testée',
 	'backup.start': 'Sauvegarde lancée',
+	'update.check': 'Recherche de mises à jour',
+	'update.start': 'Mise à jour lancée',
+	'update.finish': 'Mise à jour terminée',
 	'backup.run': 'Sauvegarde terminée',
 	'backup.download': 'Archive de sauvegarde téléchargée',
 	'backup.restore_test': 'Restauration testée',
