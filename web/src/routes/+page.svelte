@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { api, ApiError, type AuditEvent, type Controller, type SSOClient, type SSOSettings, type SystemInfo } from '#lib/api.ts';
+	import { api, ApiError, type AuditEvent, type Controller, type SecurityScore, type SSOClient, type SSOSettings, type SystemInfo } from '#lib/api.ts';
 	import { actionLabels, errorMessage, relative } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 
@@ -10,10 +10,14 @@
 	// Single sign-on (Ory Hydra): null while unknown, 'none' without the module.
 	let sso = $state<SSOSettings | 'none' | null>(null);
 	let apps = $state<number | null>(null);
+	let score = $state<SecurityScore | null>(null);
 
 	$effect(() => {
 		if (can('system.read')) {
 			api<SystemInfo>('GET', '/system').then((r) => (sys = r)).catch((e) => (error = errorMessage(e)));
+			api<SecurityScore>('GET', '/security-score')
+				.then((r) => (score = r))
+				.catch(() => (score = null));
 			api<{ controllers: Controller[] }>('GET', '/controllers')
 				.then((r) => (controllers = r.controllers))
 				.catch(() => (controllers = null));
@@ -93,6 +97,14 @@
 					class="small upd">{sys.database.pending_migrations.length} migration(s) en attente</span
 				>{:else}<span class="muted small">à jour</span>{/if}</a
 		>
+		{#if score}
+			{@const todo = score.checks.filter((c) => (c.status === 'fail' || c.status === 'partial') && !c.resolution).length}
+			<a class="card kpi" href="/security-score"
+				><span class="muted small">Score de sécurité</span><b class:bad={score.score < 50} class:mid={score.score >= 50 && score.score < 80}>{score.score} / 100</b><span
+					class="muted small">{todo ? `${todo} action(s) recommandée(s)` : 'aucune action'}</span
+				></a
+			>
+		{/if}
 		<a class="card kpi" href="/monitoring"><span class="muted small">Tâches en attente</span><b>{(sys.tasks.pending ?? 0) + (sys.tasks.running ?? 0)}</b><span class="muted small">file PostgreSQL</span></a>
 		<a class="card kpi" href="/monitoring?status=failed"
 			><span class="muted small">Tâches en échec</span><b class:bad={(sys.tasks.failed ?? 0) > 0}>{sys.tasks.failed ?? 0}</b><span class="muted small"
@@ -154,6 +166,7 @@
 	.kpi { display: flex; flex-direction: column; gap: 4px; padding: 18px; text-decoration: none; color: var(--text); }
 	.kpi b { font-size: 24px; }
 	.kpi b.bad { color: var(--danger); }
+	.kpi b.mid { color: var(--warn); }
 	.kpi .upd { color: var(--warn); font-weight: 600; }
 	.modules { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 	.mod { border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 6px; }

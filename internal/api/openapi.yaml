@@ -50,6 +50,12 @@ tags:
       GDPR / NIS2: the audit log sealed into a hash chain anchored by signed checkpoints (daily and
       before each purge), retention per log, and the requests of the persons (export, erasure) with
       their deadline.
+  - name: security-score
+    description: >
+      Security score: checks of the accounts (second factor, inactivity, administrators), the
+      computers (LAPS, agents, SSH passwords), the infrastructure (replica, updates, RADIUS) and the
+      operations (backups, log export, audit chain). Each check is worth its impact in points; the
+      score is the share earned. A snapshot is kept every day.
   - name: endpoints
     description: >
       Public host names served by the console with a certificate from an
@@ -6291,6 +6297,102 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /security-score:
+    get:
+      tags: [security-score]
+      operationId: getSecurityScore
+      summary: Security score and its checks
+      description: >
+        Computed at most a minute ago (refresh=true: now). A check is not_applicable when there is
+        nothing to check (no single sign-on, no computer…) and error when its data could not be read;
+        neither counts. The accounts and computers listed are only returned with the permission that
+        reads them (items_hidden otherwise): users.read, admins.read, devices.read, system.read.
+      x-permission: system.read
+      parameters:
+        - name: refresh
+          in: query
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: Score
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityScore" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /security-score/history:
+    get:
+      tags: [security-score]
+      operationId: securityScoreHistory
+      summary: Daily snapshots of the score
+      description: One snapshot a day (server date), the last 400 days kept.
+      x-permission: system.read
+      parameters:
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 400, default: 90 }
+      responses:
+        "200":
+          description: Snapshots, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days:
+                    type: array
+                    items: { $ref: "#/components/schemas/SecurityScoreDay" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /security-score/checks/{id}/resolution:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Check id (user_mfa, backups…)
+        schema: { type: string }
+    put:
+      tags: [security-score]
+      operationId: resolveSecurityCheck
+      summary: Settle a check
+      description: >
+        alternate: handled otherwise, the check earns its points; accepted: the risk is accepted, no
+        points, out of the list of actions. Reason required (500 characters at most). Audit
+        security_score.resolve.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, reason]
+              properties:
+                kind: { type: string, enum: [alternate, accepted] }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: Resolution
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SecurityCheckResolution" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [security-score]
+      operationId: unresolveSecurityCheck
+      summary: Forget how a check was settled
+      description: Audit security_score.unresolve (nothing when the check was not settled).
+      x-permission: settings.write
+      responses:
+        "204": { description: Forgotten }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /privacy/requests:
     get:
       tags: [compliance]
@@ -8210,6 +8312,64 @@ components:
           type: object
           description: Rows deleted by the last purge, per log
           additionalProperties: true
+    SecurityCheckResolution:
+      type: object
+      properties:
+        kind: { type: string, enum: [alternate, accepted] }
+        reason: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+    SecurityCheck:
+      type: object
+      properties:
+        id: { type: string }
+        category: { type: string, enum: [identities, admins, devices, infrastructure, operations] }
+        impact: { type: integer, description: Points the check is worth }
+        status: { type: string, enum: [pass, partial, fail, not_applicable, error] }
+        points: { type: number, description: Points earned }
+        affected: { type: integer }
+        total: { type: integer, description: Items checked (0 for a setting) }
+        items:
+          type: array
+          description: The first 50 items at fault
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              name: { type: string }
+              detail: { type: string }
+              at: { type: string, format: date-time }
+        items_hidden: { type: boolean }
+        details: { type: object, additionalProperties: true }
+        link: { type: string, description: Page of the console that corrects it }
+        resolution: { $ref: "#/components/schemas/SecurityCheckResolution" }
+        error: { type: string }
+    SecurityScore:
+      type: object
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100 }
+        points: { type: number }
+        max_points: { type: integer }
+        categories:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              points: { type: number }
+              max_points: { type: integer }
+        checks:
+          type: array
+          items: { $ref: "#/components/schemas/SecurityCheck" }
+        computed_at: { type: string, format: date-time }
+    SecurityScoreDay:
+      type: object
+      properties:
+        day: { type: string, format: date }
+        score: { type: integer }
+        points: { type: number }
+        max_points: { type: integer }
+        checks: { type: object, additionalProperties: { type: number } }
     RetentionInput:
       type: object
       properties:

@@ -616,6 +616,14 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   journaux et colonnes d'auteurs (`replacer` : mots entiers, ≥ 3 caractères ; `personalKeys` vidés pour les événements du
   compte). Alertes `audit_chain_broken`, `audit_unsealed`, `privacy_overdue`, `privacy_due_soon`. Console
   `web/src/routes/compliance`. Doc `docs/conformite.md`.
+- Score de sécurité (0.21.0, migration `0055`, tables `security_score_resolutions`, `security_score_history`) :
+  `internal/secscore` ; contrôles déclarés dans `definitions` (`checks.go` : id, catégorie, impact, lien, permission des
+  éléments), données lues une fois par calcul (`inputs`) ; statuts `pass|partial|fail|not_applicable|error`, les deux
+  derniers hors du total (`dc.ErrNotReady` → sans objet). Score = arrondi(100 × points / total). Rapport gardé 1 min
+  (`?refresh=true`), résolutions appliquées à chaque lecture (`alternate` = tous les points, `accepted` = aucun,
+  audit `security_score.resolve|unresolve`). `Run` (primaire, toutes les heures) : un relevé par jour, 400 jours.
+  API : éléments retirés (`items_hidden`) sans la permission de `ItemsPermission()`. Nouveau contrôle : entrée dans
+  `definitions`, textes dans `web/src/routes/security-score/texts.ts`, ligne dans `docs/score-securite.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

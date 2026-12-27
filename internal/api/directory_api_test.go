@@ -67,6 +67,9 @@ func (e *testEnv) useTestDirectory() {
 	if e.server.compliance != nil {
 		e.server.compliance.Dir = e.server.dir
 	}
+	if sc := e.server.secscore; sc != nil {
+		sc.Users, sc.Groups, sc.PasswordPolicy = e.server.dir.Users, e.server.dir.Groups, e.server.dir.DomainPasswordPolicy
+	}
 	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
 	box := e.server.devices.Box
 	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },

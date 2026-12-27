@@ -340,6 +340,8 @@ export const actionLabels: Record<string, string> = {
 	'privacy.export': 'Données d’une personne exportées',
 	'privacy.complete': 'Demande d’accès close',
 	'privacy.erase': 'Données d’une personne effacées',
+	'security_score.resolve': 'Point du score de sécurité traité',
+	'security_score.unresolve': 'Traitement d’un point du score annulé',
 	'backup.run': 'Sauvegarde terminée',
 	'backup.download': 'Archive de sauvegarde téléchargée',
 	'backup.restore_test': 'Restauration testée',

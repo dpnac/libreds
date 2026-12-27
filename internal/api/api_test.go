@@ -36,6 +36,7 @@ import (
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/samba"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/secscore"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sshkeys"
@@ -123,23 +124,28 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
 	complianceSvc := compliance.New(pool, box)
 	complianceSvc.Dir = dir
+	authSvc := auth.NewService(pool, box, cfg.Auth)
+	scoreSvc := secscore.New(pool)
+	scoreSvc.Users, scoreSvc.Groups, scoreSvc.PasswordPolicy = dir.Users, dir.Groups, dir.DomainPasswordPolicy
+	scoreSvc.ConsoleAccounts, scoreSvc.Controllers, scoreSvc.Version = authSvc.AccountsMFA, dcSvc.List, "0.21.0"
 	s, err := New(Options{
-		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
+		Config: cfg, Pool: pool, Auth: authSvc,
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
 		Dir: dir, AppPasswords: aps,
-		Devices:    devSvc,
-		SSH:        sshSvc,
-		SSHKeys:    keys,
-		Elevation:  elev,
-		AutoGroups: autoSvc,
-		RADIUS:     radiusSvc,
-		SmartCard:  scSvc,
-		Mail:       mail.New(pool, box),
-		Backups:    backupSvc,
-		Webhooks:   webhooks.New(pool, box),
-		GELF:       gelf.New(pool),
-		Health:     health.New(pool),
-		Compliance: complianceSvc,
+		Devices:       devSvc,
+		SSH:           sshSvc,
+		SSHKeys:       keys,
+		Elevation:     elev,
+		AutoGroups:    autoSvc,
+		RADIUS:        radiusSvc,
+		SmartCard:     scSvc,
+		Mail:          mail.New(pool, box),
+		Backups:       backupSvc,
+		Webhooks:      webhooks.New(pool, box),
+		GELF:          gelf.New(pool),
+		Health:        health.New(pool),
+		Compliance:    complianceSvc,
+		SecurityScore: scoreSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -23,7 +23,13 @@ export const phases: Record<number, string> = {
 };
 
 export const nav: NavGroup[] = [
-	{ label: 'Général', items: [{ path: '/', label: 'Vue d’ensemble', phase: 1 }] },
+	{
+		label: 'Général',
+		items: [
+			{ path: '/', label: 'Vue d’ensemble', phase: 1 },
+			{ path: '/security-score', label: 'Score de sécurité', phase: 1, perm: 'system.read' }
+		]
+	},
 	{
 		label: 'Identités',
 		items: [

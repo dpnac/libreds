@@ -1629,3 +1629,48 @@ export interface PrivacyRequest {
 	result?: { pseudonym: string; recycle_bin: boolean; deleted: Record<string, number>; replaced: Record<string, number> };
 	overdue: boolean;
 }
+
+// ------------------------------------------------------------- security score
+
+export type SecurityCategory = 'identities' | 'admins' | 'devices' | 'infrastructure' | 'operations';
+export type SecurityStatus = 'pass' | 'partial' | 'fail' | 'not_applicable' | 'error';
+
+export interface SecurityResolution {
+	kind: 'alternate' | 'accepted';
+	reason: string;
+	by: string;
+	at: string;
+}
+
+export interface SecurityCheck {
+	id: string;
+	category: SecurityCategory;
+	impact: number;
+	status: SecurityStatus;
+	points: number;
+	affected: number;
+	total: number;
+	items: { id?: string; name: string; detail?: string; at?: string }[];
+	items_hidden?: boolean;
+	details?: Record<string, unknown>;
+	link: string;
+	resolution?: SecurityResolution;
+	error?: string;
+}
+
+export interface SecurityScore {
+	score: number;
+	points: number;
+	max_points: number;
+	categories: { id: SecurityCategory; points: number; max_points: number }[];
+	checks: SecurityCheck[];
+	computed_at: string;
+}
+
+export interface SecurityScoreDay {
+	day: string;
+	score: number;
+	points: number;
+	max_points: number;
+	checks: Record<string, number>;
+}

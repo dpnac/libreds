@@ -42,6 +42,7 @@ import (
 	"github.com/dpnac/libreds/internal/radius"
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
+	"github.com/dpnac/libreds/internal/secscore"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
 	"github.com/dpnac/libreds/internal/sshkeys"
@@ -120,6 +121,8 @@ type Options struct {
 	// Compliance: audit chain, retention, requests of the persons (nil:
 	// not available).
 	Compliance *compliance.Service
+	// SecurityScore computes the security score (nil: none).
+	SecurityScore *secscore.Service
 	// AgentDir holds the agent installers and libreds-cli for Windows,
 	// served by the console (default /usr/share/libreds/agent).
 	AgentDir string
@@ -170,6 +173,7 @@ type Server struct {
 	backup     *backup.Service
 	upgrades   *upgrade.Service
 	compliance *compliance.Service
+	secscore   *secscore.Service
 	agentMSI   *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -210,6 +214,7 @@ func New(o Options) (*Server, error) {
 		backup:     o.Backups,
 		upgrades:   o.Upgrades,
 		compliance: o.Compliance,
+		secscore:   o.SecurityScore,
 		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
@@ -432,6 +437,10 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/compliance/verify", access: full, perm: rbac.AuditRead, limited: true, handler: s.verifyCompliance},
 		{method: "GET", path: "/compliance/anchors", access: full, perm: rbac.AuditRead, handler: s.listAnchors},
 		{method: "PUT", path: "/compliance/retention", access: full, perm: rbac.SettingsWrite, handler: s.updateRetention},
+		{method: "GET", path: "/security-score", access: full, perm: rbac.SystemRead, handler: s.getSecurityScore},
+		{method: "GET", path: "/security-score/history", access: full, perm: rbac.SystemRead, handler: s.securityScoreHistory},
+		{method: "PUT", path: "/security-score/checks/{id}/resolution", access: full, perm: rbac.SettingsWrite, handler: s.resolveSecurityCheck},
+		{method: "DELETE", path: "/security-score/checks/{id}/resolution", access: full, perm: rbac.SettingsWrite, handler: s.unresolveSecurityCheck},
 		{method: "GET", path: "/privacy/requests", access: full, perm: rbac.PrivacyManage, handler: s.listPrivacyRequests},
 		{method: "POST", path: "/privacy/requests", access: full, perm: rbac.PrivacyManage, handler: s.createPrivacyRequest},
 		{method: "GET", path: "/privacy/requests/{id}", access: full, perm: rbac.PrivacyManage, handler: s.getPrivacyRequest},

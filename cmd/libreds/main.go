@@ -50,6 +50,7 @@ import (
 	"github.com/dpnac/libreds/internal/rbac"
 	"github.com/dpnac/libreds/internal/replica"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/secscore"
 	"github.com/dpnac/libreds/internal/selftls"
 	"github.com/dpnac/libreds/internal/smartcard"
 	"github.com/dpnac/libreds/internal/sshca"
@@ -489,12 +490,21 @@ func runServe(ctx context.Context, args []string) error {
 	// requests of the persons (primary).
 	complianceSvc := compliance.New(e.pool, box)
 	complianceSvc.Dir = dirSvc
+	// Security score: checks of the accounts, the computers and the settings.
+	scoreSvc := secscore.New(e.pool)
+	scoreSvc.Users, scoreSvc.Groups, scoreSvc.PasswordPolicy = dirSvc.Users, dirSvc.Groups, dirSvc.DomainPasswordPolicy
+	scoreSvc.SSO, scoreSvc.MFA, scoreSvc.ConsoleAccounts = ssoSvc.Settings, ssoSvc.MFAOverview, authSvc.AccountsMFA
+	scoreSvc.Controllers, scoreSvc.Version = dcSvc.List, version
+	if upd != nil {
+		scoreSvc.Updates = upd.Status
+	}
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
 		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, GELF: gelfSvc, Health: healthSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd, Upgrades: upgrades,
 		Compliance:      complianceSvc,
+		SecurityScore:   scoreSvc,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -564,6 +574,8 @@ func runServe(ctx context.Context, args []string) error {
 		// Audit events sealed into the chain; anchors, retention and the
 		// verification once a day.
 		go complianceSvc.Run(ctx, 2*time.Second, log.Warn)
+		// A snapshot of the security score once a day, for its trend.
+		go scoreSvc.Run(ctx, time.Hour, log.Warn)
 		// Health alerts, the first check after the companions came back.
 		go healthSvc.Run(ctx, 2*time.Minute, time.Minute, log.Warn)
 	}
