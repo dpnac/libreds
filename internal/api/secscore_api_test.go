@@ -110,10 +110,8 @@ func TestSecurityScoreDirectory(t *testing.T) {
 	if before["status"] == "not_applicable" || before["status"] == "error" || before["details"].(map[string]any)["count"].(float64) < 1 {
 		t.Fatalf("admin_count = %v", before)
 	}
-	for _, id := range []string{"password_policy", "inactive_users"} {
-		if c := check(id); c["status"] == "error" || c["status"] == "not_applicable" {
-			t.Fatalf("%s = %v", id, c)
-		}
+	if c := check("password_policy"); c["status"] == "error" || c["status"] == "not_applicable" {
+		t.Fatalf("password_policy = %v", c)
 	}
 
 	var da map[string]any
@@ -129,6 +127,11 @@ func TestSecurityScoreDirectory(t *testing.T) {
 	t.Cleanup(func() { admin.do("DELETE", "/groups/"+grp["id"].(string), nil) })
 	u := admin.must(201, "POST", "/users", map[string]any{"given_name": "Iris", "family_name": "Score"})["user"].(map[string]any)
 	t.Cleanup(func() { admin.do("DELETE", "/users/"+u["id"].(string), nil) })
+	// A new person counts in the inactivity check (not inactive yet), even
+	// in a directory without any other account.
+	if c := check("inactive_users"); c["status"] == "error" || c["status"] == "not_applicable" || c["total"].(float64) < 1 {
+		t.Fatalf("inactive_users = %v", c)
+	}
 	admin.must(200, "POST", "/groups/"+grp["id"].(string)+"/members", map[string]any{"add": []string{u["dn"].(string)}})
 	admin.must(200, "POST", "/groups/"+da["id"].(string)+"/members", map[string]any{"add": []string{grp["dn"].(string)}})
 
