@@ -50,11 +50,25 @@ type MFAState struct {
 	// directory and signs in with the console's authenticator app and
 	// recovery codes (managed from the console).
 	Console bool `json:"console,omitempty"`
+	// Passkeys counts the passkeys of the current SSO address (each is
+	// a second factor, or a sign-in on its own).
+	Passkeys int `json:"passkeys"`
 }
 
 // MFA returns a user's second factor: the console's one for a console
 // administrator mirrored in the directory, else the user's own.
 func (s *Service) MFA(ctx context.Context, userID string) (MFAState, error) {
+	st, err := s.factors(ctx, userID)
+	if err != nil {
+		return MFAState{}, err
+	}
+	if st.Passkeys, err = s.usablePasskeys(ctx, userID); err != nil {
+		return MFAState{}, err
+	}
+	return st, nil
+}
+
+func (s *Service) factors(ctx context.Context, userID string) (MFAState, error) {
 	if s.linked != nil {
 		linked, codes, err := s.linked.LinkedMFA(ctx, userID)
 		if err != nil {
@@ -65,6 +79,20 @@ func (s *Service) MFA(ctx context.Context, userID string) (MFAState, error) {
 		}
 	}
 	return s.ownMFA(ctx, userID)
+}
+
+// usablePasskeys counts the passkeys of a user for the current SSO
+// address (none while passkeys are turned off).
+func (s *Service) usablePasskeys(ctx context.Context, userID string) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `
+SELECT count(*) FROM user_passkeys p, sso_settings st
+WHERE p.user_id = $1 AND st.passkeys AND st.issuer <> '' AND p.rp_id = split_part(split_part(st.issuer, '://', 2), ':', 1)`,
+		userID).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count passkeys: %w", err)
+	}
+	return n, nil
 }
 
 // ownMFA returns the second factor set up for the single sign-on.
@@ -167,7 +195,8 @@ func (s *Service) ConfirmTOTP(ctx context.Context, u directory.User, code string
 		}
 		if _, err := tx.Exec(ctx, `
 UPDATE user_mfa SET totp_secret = totp_pending, totp_pending = NULL, totp_enabled = true, totp_last_step = $2,
-       recovery_codes = COALESCE($3, recovery_codes), enabled_at = COALESCE(enabled_at, now()), updated_at = now()
+       recovery_codes = COALESCE($3, recovery_codes), enabled_at = COALESCE(enabled_at, now()),
+       failures = 0, locked_until = NULL, updated_at = now()
 WHERE user_id = $1`, u.GUID, step, hashes); err != nil {
 			return fmt.Errorf("enable totp: %w", err)
 		}

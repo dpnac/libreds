@@ -29,6 +29,7 @@ type Export struct {
 	AppPasswords    []json.RawMessage `json:"app_passwords"`
 	Sessions        []json.RawMessage `json:"sessions"`
 	MFA             []json.RawMessage `json:"mfa"`
+	Passkeys        []json.RawMessage `json:"passkeys"`
 	SSHKeys         []json.RawMessage `json:"ssh_keys"`
 	SSHCertificates []json.RawMessage `json:"ssh_certificates"`
 	SmartCards      []json.RawMessage `json:"smart_cards"`
@@ -87,6 +88,9 @@ WHERE t.user_id::text = $1 OR lower(t.user_login) = ANY($2) ORDER BY t.created_a
 WHERE t.user_id::text = $1 OR lower(t.user_login) = ANY($2) ORDER BY t.created_at DESC LIMIT $3`},
 		{"mfa", &e.MFA, `SELECT to_jsonb(t) - ` + secret + ` FROM user_mfa t
 WHERE t.user_id::text = $1 OR lower(t.user_login) = ANY($2) LIMIT $3`},
+		{"passkeys", &e.Passkeys, `SELECT jsonb_build_object('id', t.id, 'name', t.name, 'rp_id', t.rp_id, 'aaguid', t.aaguid,
+    'synced', t.synced, 'created_at', t.created_at, 'last_used_at', t.last_used_at) FROM user_passkeys t
+WHERE t.user_id::text = $1 OR lower(t.user_login) = ANY($2) ORDER BY t.created_at DESC LIMIT $3`},
 		{"ssh_keys", &e.SSHKeys, `SELECT to_jsonb(t) - ` + secret + ` FROM user_ssh_keys t
 WHERE t.user_id::text = $1 OR lower(t.user_login) = ANY($2) ORDER BY t.created_at DESC LIMIT $3`},
 		{"ssh_certificates", &e.SSHCertificates, `SELECT to_jsonb(t) - ` + secret + ` FROM ssh_user_certs t

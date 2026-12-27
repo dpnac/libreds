@@ -24,6 +24,7 @@ const (
 	StageEnroll   = "enroll"
 	StagePassword = "password"
 	StageFull     = "full"
+	// StageSetup: see tap.go.
 )
 
 // Authentication methods (OpenID Connect amr values).
@@ -275,6 +276,12 @@ func (s *Service) PurgeSessions(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE expires_at < now()`)
 	if err != nil {
 		return 0, fmt.Errorf("purge user sessions: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM webauthn_ceremonies WHERE expires_at < now()`); err != nil {
+		return tag.RowsAffected(), fmt.Errorf("purge passkey requests: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM temporary_access_passes WHERE expires_at < now()`); err != nil {
+		return tag.RowsAffected(), fmt.Errorf("purge temporary access passes: %w", err)
 	}
 	if err := s.PurgeSAML(ctx); err != nil {
 		return tag.RowsAffected(), err

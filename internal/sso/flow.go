@@ -188,14 +188,23 @@ func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSess
 		s.recordSignInCA(ctx, u, audit.Failure, reason, sess.Methods, d.results)
 		return "", d.results, err
 	}
+	// A temporary access pass only lets the user register a method.
+	if slices.Contains(sess.Methods, MethodTAP) {
+		return StageSetup, d.results, nil
+	}
 	mfa, err := s.MFA(ctx, u.GUID)
 	if err != nil {
 		return "", nil, err
 	}
-	if mfa.TOTP && !strongMethod(sess.Methods) {
+	factor := mfa.TOTP || mfa.Passkeys > 0
+	if factor && !strongMethod(sess.Methods) {
 		return StageMFA, d.results, nil
 	}
-	if u.MustChangePassword {
+	// A temporary password must be changed first, except after a passwordless
+	// passkey sign-in: the passkey replaces the password, which the user may
+	// not know.
+	passwordless := slices.Contains(sess.Methods, MethodPasskey) && !slices.Contains(sess.Methods, MethodPassword)
+	if u.MustChangePassword && !passwordless {
 		return StagePassword, d.results, nil
 	}
 	st, err := s.Settings(ctx)
@@ -203,7 +212,7 @@ func (s *Service) nextStage(ctx context.Context, u directory.User, sess UserSess
 		return "", nil, err
 	}
 	// A smart card is a second factor: no authenticator app to set up.
-	if (st.RequireMFA || d.needMFA) && !mfa.TOTP && !slices.Contains(sess.Methods, MethodCertificate) {
+	if (st.RequireMFA || d.needMFA) && !factor && !slices.Contains(sess.Methods, MethodCertificate) {
 		return StageEnroll, d.results, nil
 	}
 	return StageFull, d.results, nil
@@ -295,15 +304,19 @@ func (s *Service) SessionUser(ctx context.Context, sess UserSession) (directory.
 // set up is replaced only after one of its codes, or a recovery code,
 // proves the factor (current).
 func (s *Service) EnrollBegin(ctx context.Context, sess UserSession, current string) (TOTPSetup, error) {
-	if sess.Stage != StageEnroll && sess.Stage != StageFull {
+	if sess.Stage != StageEnroll && sess.Stage != StageFull && sess.Stage != StageSetup {
 		return TOTPSetup{}, ErrStage
 	}
 	u, err := s.SessionUser(ctx, sess)
 	if err != nil {
 		return TOTPSetup{}, err
 	}
-	if err := s.proveFactor(ctx, sess, current); err != nil {
-		return TOTPSetup{}, err
+	// A temporary access pass proves the user: the lost app is replaced
+	// without one of its codes.
+	if sess.Stage != StageSetup {
+		if err := s.proveFactor(ctx, sess, current); err != nil {
+			return TOTPSetup{}, err
+		}
 	}
 	return s.BeginTOTP(ctx, u)
 }
@@ -370,7 +383,7 @@ func (s *Service) proveFactor(ctx context.Context, sess UserSession, code string
 // EnrollConfirm confirms the authenticator app; at stage enroll, the
 // sign-in goes on.
 func (s *Service) EnrollConfirm(ctx context.Context, sess *UserSession, code string) ([]string, error) {
-	if sess.Stage != StageEnroll && sess.Stage != StageFull {
+	if sess.Stage != StageEnroll && sess.Stage != StageFull && sess.Stage != StageSetup {
 		return nil, ErrStage
 	}
 	u, err := s.SessionUser(ctx, *sess)

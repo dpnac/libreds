@@ -135,8 +135,10 @@ type Settings struct {
 	SessionHours int    `json:"session_hours"`
 	// ServiceOUs are the GUIDs of the OUs of service accounts: their
 	// members (sub-OUs included) never sign in to the single sign-on.
-	ServiceOUs []string  `json:"service_ous"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ServiceOUs []string `json:"service_ous"`
+	// Passkeys: users may register passkeys and sign in with them.
+	Passkeys  bool      `json:"passkeys"`
+	UpdatedAt time.Time `json:"updated_at"`
 	// Installed: the libreds-hydra package is present.
 	Installed bool `json:"installed"`
 	// Running: Hydra answers.
@@ -150,6 +152,7 @@ type SettingsUpdate struct {
 	RequireMFA   *bool     `json:"require_mfa"`
 	SessionHours *int      `json:"session_hours"`
 	ServiceOUs   *[]string `json:"service_ous"`
+	Passkeys     *bool     `json:"passkeys"`
 }
 
 type secrets struct {
@@ -166,11 +169,11 @@ func (s *Service) loadSettings(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, lock bool) (settingsRow, error) {
 	var r settingsRow
-	sql := `SELECT enabled, issuer, require_mfa, session_hours, service_ous, updated_at, secrets FROM sso_settings`
+	sql := `SELECT enabled, issuer, require_mfa, session_hours, service_ous, passkeys, updated_at, secrets FROM sso_settings`
 	if lock {
 		sql += ` FOR UPDATE`
 	}
-	err := q.QueryRow(ctx, sql).Scan(&r.Enabled, &r.Issuer, &r.RequireMFA, &r.SessionHours, &r.ServiceOUs, &r.UpdatedAt, &r.sealed)
+	err := q.QueryRow(ctx, sql).Scan(&r.Enabled, &r.Issuer, &r.RequireMFA, &r.SessionHours, &r.ServiceOUs, &r.Passkeys, &r.UpdatedAt, &r.sealed)
 	if err != nil {
 		return settingsRow{}, fmt.Errorf("load sso settings: %w", err)
 	}
@@ -256,6 +259,9 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsUpdate) (Settin
 		if in.SessionHours != nil {
 			next.SessionHours = *in.SessionHours
 		}
+		if in.Passkeys != nil {
+			next.Passkeys = *in.Passkeys
+		}
 		if in.ServiceOUs != nil {
 			next.ServiceOUs = *in.ServiceOUs
 			for _, id := range next.ServiceOUs {
@@ -278,8 +284,9 @@ func (s *Service) UpdateSettings(ctx context.Context, in SettingsUpdate) (Settin
 			}
 		}
 		if err := tx.QueryRow(ctx, `
-UPDATE sso_settings SET enabled = $1, issuer = $2, require_mfa = $3, session_hours = $4, secrets = $5, service_ous = $6, updated_at = now()
-RETURNING updated_at`, next.Enabled, next.Issuer, next.RequireMFA, next.SessionHours, next.sealed, next.ServiceOUs).Scan(&next.UpdatedAt); err != nil {
+UPDATE sso_settings SET enabled = $1, issuer = $2, require_mfa = $3, session_hours = $4, secrets = $5, service_ous = $6,
+       passkeys = $7, updated_at = now()
+RETURNING updated_at`, next.Enabled, next.Issuer, next.RequireMFA, next.SessionHours, next.sealed, next.ServiceOUs, next.Passkeys).Scan(&next.UpdatedAt); err != nil {
 			return fmt.Errorf("update sso settings: %w", err)
 		}
 		after = next.Settings

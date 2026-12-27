@@ -75,6 +75,7 @@
 	let sEnabled = $state(false);
 	let sIssuer = $state('');
 	let sMFA = $state(true);
+	let sPasskeys = $state(true);
 	let sHours = $state(8);
 	let sServiceOUs = $state<string[]>([]);
 	let sError = $state('');
@@ -84,12 +85,14 @@
 		sEnabled = settings.enabled;
 		sIssuer = settings.issuer || (typeof window !== 'undefined' ? window.location.origin : '');
 		sMFA = settings.require_mfa;
+		sPasskeys = settings.passkeys ?? true;
 		sHours = settings.session_hours;
 		sServiceOUs = [...(settings.service_ous ?? [])];
 	}
 	const settingsDirty = $derived(
 		!!settings &&
 			(sEnabled !== settings.enabled || sIssuer.trim() !== settings.issuer || sMFA !== settings.require_mfa ||
+				sPasskeys !== (settings.passkeys ?? true) ||
 				sHours !== settings.session_hours ||
 				sServiceOUs.join(',') !== (settings.service_ous ?? []).join(','))
 	);
@@ -102,6 +105,7 @@
 				enabled: sEnabled,
 				issuer: sIssuer.trim(),
 				require_mfa: sMFA,
+				passkeys: sPasskeys,
 				session_hours: Number(sHours),
 				service_ous: sServiceOUs
 			});
@@ -416,6 +420,9 @@
 		<div class="row" style="gap: 20px; align-items: flex-end">
 			<label class="row"><input type="checkbox" bind:checked={sEnabled} disabled={!write} /> Activer le SSO</label>
 			<label class="row"><input type="checkbox" bind:checked={sMFA} disabled={!write} /> Double authentification obligatoire</label>
+			<label class="row" title="Connexion sans mot de passe et double authentification par passkey (empreinte, visage, code PIN de l’appareil). Elles ne fonctionnent qu’à l’adresse de l’émetteur."
+				><input type="checkbox" bind:checked={sPasskeys} disabled={!write} /> Passkeys</label
+			>
 		</div>
 		<div class="row" style="gap: 16px; align-items: flex-start">
 			<label class="field" style="flex: 2 1 320px"

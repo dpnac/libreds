@@ -13,8 +13,23 @@
 	import RecoveryCodes from '#lib/components/RecoveryCodes.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 	import CodeInput from '#lib/components/CodeInput.svelte';
+	import { cancelled, getPasskey, passkeysSupported, registerPasskey } from '#lib/webauthn.ts';
+	import type { PasskeyOptions } from '#lib/api.ts';
 
-	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect' | 'card';
+	type Step =
+		| 'loading'
+		| 'disabled'
+		| 'fatal'
+		| 'credentials'
+		| 'tap'
+		| 'mfa'
+		| 'password'
+		| 'enroll'
+		| 'setup'
+		| 'setup-done'
+		| 'codes'
+		| 'redirect'
+		| 'card';
 
 	const challenge = page.url.searchParams.get('login_challenge') ?? '';
 	const samlRequest = page.url.searchParams.get('saml') ?? '';
@@ -43,6 +58,102 @@
 	let codes = $state<string[]>([]);
 	let kept = $state(false);
 	let stageAfterCodes = $state<Stage>('full');
+	let factors = $state<{ totp: boolean; passkeys: number; console?: boolean }>({ totp: false, passkeys: 0 });
+
+	// Passkeys work only at the SSO address (relying party = its host name).
+	const passkeysHere = $derived(
+		!!status.passkeys && passkeysSupported() && (!status.passkey_origin || status.passkey_origin === window.location.origin)
+	);
+	const passkeyElsewhere = $derived(!!status.passkeys && !!status.passkey_origin && status.passkey_origin !== window.location.origin);
+
+	// Sign-in with a passkey (no user name: the device offers the
+	// passkeys of this address).
+	let pkBusy = $state(false);
+	async function passkeySignIn() {
+		error = '';
+		info = '';
+		pkBusy = true;
+		try {
+			const o = await api<PasskeyOptions>('POST', '/sign-in/passkey/options');
+			const r = await api<UserStage>('POST', '/sign-in/passkey', await getPasskey(o));
+			try {
+				login = (await api<UserSignIn>('GET', '/sign-in/session')).login;
+			} catch {
+				// The stage is enough to go on.
+			}
+			await proceed(r.stage);
+		} catch (e) {
+			if (!cancelled(e)) error = errorMessage(e);
+		} finally {
+			pkBusy = false;
+		}
+	}
+
+	// Second factor with a passkey.
+	function passkeyMFA() {
+		run(async () => {
+			try {
+				const o = await api<PasskeyOptions>('POST', '/sign-in/mfa/passkey/options');
+				const r = await api<UserStage>('POST', '/sign-in/mfa/passkey', await getPasskey(o));
+				await proceed(r.stage);
+			} catch (e) {
+				if (!cancelled(e)) throw e;
+			}
+		});
+	}
+
+	// Temporary access pass: the user name and the code given by an
+	// administrator, then only a passkey or an authenticator app to set up.
+	let tapCode = $state('');
+	function tapSignIn(e: SubmitEvent) {
+		e.preventDefault();
+		run(async () => {
+			const r = await api<UserStage>('POST', '/sign-in/temporary-access-pass', { username, code: tapCode });
+			tapCode = '';
+			login = username;
+			await proceed(r.stage);
+		});
+	}
+
+	// Registering a passkey (stages enroll and setup).
+	let pkName = $state(defaultPasskeyName());
+	function defaultPasskeyName(): string {
+		if (typeof navigator === 'undefined') return 'Passkey';
+		const ua = navigator.userAgent;
+		if (/iPhone|iPad/.test(ua)) return 'iPhone ou iPad';
+		if (/Android/.test(ua)) return 'Téléphone Android';
+		if (/Mac OS X/.test(ua)) return 'Mac';
+		if (/Windows/.test(ua)) return 'PC Windows';
+		if (/Linux/.test(ua)) return 'Ordinateur Linux';
+		return 'Passkey';
+	}
+	let setupTotp = $state(false);
+	function addPasskey() {
+		run(async () => {
+			try {
+				const r = await registerPasskey(pkName.trim() || 'Passkey');
+				if (r.stage === 'setup') {
+					factors = { ...factors, passkeys: factors.passkeys + 1 };
+					step = 'setup-done';
+				} else await proceed(r.stage as Stage);
+			} catch (e) {
+				if (!cancelled(e)) throw e;
+			}
+		});
+	}
+	function setupConfirmed(r: { recovery_codes: string[]; stage: string }) {
+		setupTotp = false;
+		factors = { ...factors, totp: true };
+		if (r.recovery_codes?.length) enrolled(r);
+		else step = 'setup-done';
+	}
+	// End of the temporary access: the session closes, the user signs in
+	// with what was just set up.
+	async function finishSetup() {
+		await api('POST', '/sign-in/sign-out').catch(() => {});
+		step = 'credentials';
+		info = factors.passkeys > 0 ? 'Connectez-vous maintenant avec votre passkey.' : 'Connectez-vous maintenant avec votre mot de passe et votre application.';
+	}
 
 	$effect(() => {
 		start();
@@ -176,6 +287,14 @@
 
 	async function proceed(stage: Stage) {
 		error = '';
+		if (stage === 'mfa' || stage === 'setup') {
+			try {
+				const f = (await api<UserSignIn>('GET', '/sign-in/session')).factors;
+				if (f) factors = f;
+			} catch {
+				// Offer the code at least.
+			}
+		}
 		if (stage !== 'full') {
 			step = stage;
 			return;
@@ -277,7 +396,7 @@
 
 	async function cancel() {
 		await api('POST', '/sign-in/sign-out').catch(() => {});
-		typed = password = code = '';
+		typed = password = code = tapCode = '';
 		error = '';
 		step = 'credentials';
 	}
@@ -287,9 +406,12 @@
 		disabled: 'Connexion',
 		fatal: 'Connexion impossible',
 		credentials: 'Connexion',
+		tap: 'Passe d’accès temporaire',
 		mfa: 'Vérification en deux étapes',
 		password: 'Nouveau mot de passe',
 		enroll: 'Double authentification',
+		setup: 'Configurer votre connexion',
+		'setup-done': 'Connexion configurée',
 		codes: 'Codes de secours',
 		redirect: 'Connexion',
 		card: 'Carte à puce exigée'
@@ -297,10 +419,21 @@
 	const passwordValid = $derived((typed !== '' || current !== '') && next !== '' && next === confirmPwd);
 </script>
 
+{#snippet passkeyForm()}
+	<div class="stack pk">
+		<label class="field">Nom de la passkey<input class="inp" bind:value={pkName} maxlength="64" required /></label>
+		<p class="muted small" style="margin: 0">
+			Une passkey remplace le mot de passe et le code : votre appareil la déverrouille par empreinte, visage ou code PIN.
+		</p>
+		{#if error}<div class="alert error" role="alert">{error}</div>{/if}
+		<button type="button" class="btnp" disabled={busy || !pkName.trim()} onclick={addPasskey} aria-busy={busy}>Créer une passkey</button>
+	</div>
+{/snippet}
+
 <svelte:head><title>{app ? `Connexion à ${app.name}` : 'Connexion'} — {status.organization || 'LibreDS'}</title></svelte:head>
 
 <div class="auth-wrap">
-	<div class="card auth-card" class:wide={step === 'enroll' || step === 'codes'}>
+	<div class="card auth-card" class:wide={step === 'enroll' || step === 'codes' || (step === 'setup' && setupTotp)}>
 		<Logo />
 		<div>
 			{#if status.organization}<div class="muted small">{status.organization}{status.domain ? ` · ${status.domain}` : ''}</div>{/if}
@@ -325,8 +458,13 @@
 				{#if info}<div class="alert {status.kerberos ? 'info' : 'ok'}">{info}</div>{/if}
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
 				<button type="submit" class="btnp" disabled={busy || krbBusy}>Se connecter</button>
-				{#if status.kerberos || status.certificate_port}
+				{#if status.kerberos || status.certificate_port || passkeysHere}
 					<div class="muted small" style="text-align: center">ou</div>
+				{/if}
+				{#if passkeysHere}
+					<button type="button" class="btn" disabled={busy || krbBusy || pkBusy} onclick={passkeySignIn} aria-busy={pkBusy}
+						>{pkBusy ? 'Connexion…' : 'Se connecter avec une passkey'}</button
+					>
 				{/if}
 				{#if status.certificate_port}
 					<button type="button" class="btn" disabled={busy || krbBusy || certBusy} onclick={smartcard} aria-busy={certBusy}
@@ -340,14 +478,51 @@
 					<p class="muted small" style="margin: 0">Pour un ordinateur du domaine : votre session Windows ou Linux vous connecte sans mot de passe.</p>
 				{/if}
 				<p class="muted small welcome">{branding.value.help_text || 'Mot de passe oublié ? Contactez votre administrateur.'}</p>
+				<button type="button" class="linkbtn small" onclick={() => ((step = 'tap'), (error = ''), (info = ''))}
+					>J’ai un passe d’accès temporaire</button
+				>
+			</form>
+		{:else if step === 'tap'}
+			<form class="stack" onsubmit={tapSignIn}>
+				<p class="muted" style="margin: 0">
+					Votre administrateur vous a donné un code à usage unique pour configurer votre connexion (passkey ou application
+					d’authentification), sans mot de passe.
+				</p>
+				<label class="field"
+					>Identifiant<input class="inp" bind:value={username} autocomplete="username" required placeholder="identifiant ou adresse e-mail" /></label
+				>
+				<label class="field"
+					>Passe d’accès<input
+						class="inp mono"
+						bind:value={tapCode}
+						autocomplete="one-time-code"
+						required
+						placeholder="XXXX-XXXX-XXXX-XXXX"
+						spellcheck="false"
+						autocapitalize="characters"
+					/></label
+				>
+				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
+				<button type="submit" class="btnp" disabled={busy}>Continuer</button>
+				<button type="button" class="btn" onclick={() => ((step = 'credentials'), (error = ''))}>Retour</button>
 			</form>
 		{:else if step === 'mfa'}
 			<form class="stack" onsubmit={verify}>
 				{#if info}<div class="alert info">{info}</div>{/if}
-				<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
-				<CodeInput bind:value={code} recovery autofocus disabled={busy} label="Code de vérification" />
+				{#if factors.passkeys > 0 && passkeysHere}
+					<button type="button" class={factors.totp || factors.console ? 'btn' : 'btnp'} disabled={busy} onclick={passkeyMFA}
+						>Utiliser ma passkey</button
+					>
+				{/if}
+				{#if factors.totp || factors.console || factors.passkeys === 0}
+					{#if factors.passkeys > 0 && passkeysHere}<div class="muted small" style="text-align: center">ou</div>{/if}
+					<p class="muted" style="margin: 0">Saisissez le code de votre application d’authentification, ou un code de secours.</p>
+					<CodeInput bind:value={code} recovery autofocus={!(factors.passkeys > 0 && passkeysHere)} disabled={busy} label="Code de vérification" />
+				{:else if passkeyElsewhere}
+					<div class="alert info">Vos passkeys fonctionnent sur <b>{status.passkey_origin}</b> : connectez-vous depuis cette adresse.</div>
+				{/if}
 				{#if error}<div class="alert error" role="alert">{error}</div>{/if}
-				<button type="submit" class="btnp" disabled={busy}>Valider</button>
+				{#if factors.totp || factors.console || factors.passkeys === 0}<button type="submit" class="btnp" disabled={busy}>Valider</button>{/if}
 				<button type="button" class="btn" onclick={cancel}>Retour</button>
 			</form>
 		{:else if step === 'password'}
@@ -368,8 +543,39 @@
 			</form>
 		{:else if step === 'enroll'}
 			{#if info}<div class="alert info">{info}</div>{/if}
-			<p style="margin: 0">Votre organisation exige une double authentification. Configurez votre application maintenant.</p>
-			<TotpSetup onconfirmed={enrolled} oncancel={cancel} />
+			<p style="margin: 0">Votre organisation exige une double authentification. Configurez-la maintenant.</p>
+			{#if passkeysHere && !setupTotp}
+				{@render passkeyForm()}
+				<button type="button" class="linkbtn small" onclick={() => (setupTotp = true)}>Utiliser plutôt une application d’authentification</button>
+				<button type="button" class="btn" onclick={cancel}>Annuler</button>
+			{:else}
+				<TotpSetup onconfirmed={enrolled} oncancel={cancel} />
+			{/if}
+		{:else if step === 'setup'}
+			<p style="margin: 0">
+				Bienvenue <b>{login}</b>. Ce passe d’accès sert seulement à configurer votre connexion : ajoutez une passkey (cet appareil,
+				votre téléphone ou une clé de sécurité) ou une application d’authentification.
+			</p>
+			{#if setupTotp}
+				<TotpSetup onconfirmed={setupConfirmed} oncancel={() => (setupTotp = false)} />
+			{:else}
+				{#if passkeysHere}
+					{@render passkeyForm()}
+				{:else if passkeyElsewhere}
+					<div class="alert info">Les passkeys s’enregistrent sur <b>{status.passkey_origin}</b>.</div>
+				{/if}
+				<button type="button" class={passkeysHere ? 'btn' : 'btnp'} onclick={() => (setupTotp = true)}>Configurer une application d’authentification</button>
+				<button type="button" class="btn" onclick={cancel}>Annuler</button>
+			{/if}
+		{:else if step === 'setup-done'}
+			<div class="alert ok">
+				{factors.passkeys > 0 ? 'Votre passkey est enregistrée.' : 'Votre application d’authentification est configurée.'}
+				Le passe d’accès est maintenant utilisé.
+			</div>
+			<button type="button" class="btnp" onclick={finishSetup}>Me connecter</button>
+			{#if passkeysHere}
+				<button type="button" class="btn" onclick={() => (step = 'setup')}>Ajouter une autre passkey ou une application</button>
+			{/if}
 		{:else if step === 'card'}
 			<div class="alert info">{info}</div>
 			{#if status.certificate_port}
@@ -383,8 +589,19 @@
 		{:else if step === 'codes'}
 			<RecoveryCodes {codes} username={login} />
 			<label class="row small"><input type="checkbox" bind:checked={kept} /> J’ai conservé mes codes de secours</label>
-			<button type="button" class="btnp" disabled={!kept} onclick={() => proceed(stageAfterCodes)}>Continuer</button>
+			<button
+				type="button"
+				class="btnp"
+				disabled={!kept}
+				onclick={() => (stageAfterCodes === 'setup' ? (step = 'setup-done') : proceed(stageAfterCodes))}>Continuer</button
+			>
 		{/if}
 	</div>
 	<BrandFooter />
 </div>
+
+<style>
+	.linkbtn { background: none; border: 0; color: var(--primary); cursor: pointer; padding: 0; text-align: center; }
+	.linkbtn:hover { text-decoration: underline; }
+	.mono { font-family: ui-monospace, monospace; letter-spacing: 0.06em; }
+</style>

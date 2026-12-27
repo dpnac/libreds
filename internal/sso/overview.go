@@ -27,15 +27,18 @@ type UserMFA struct {
 	RecoveryCodes int        `json:"recovery_codes"`
 	EnabledAt     *time.Time `json:"enabled_at,omitempty"`
 	LockedUntil   *time.Time `json:"locked_until,omitempty"`
+	// Passkeys counts the passkeys of the current SSO address.
+	Passkeys int `json:"passkeys"`
 	// Cards counts the active smart cards by kind (piv, token, file).
 	Cards        map[string]int `json:"cards"`
 	LastSignInAt *time.Time     `json:"last_sign_in_at,omitempty"`
 }
 
 // Strong reports whether the user has a second factor: an authenticator
-// app, or a smart card or token (a .p12 file is one factor only).
+// app, a passkey, or a smart card or token (a .p12 file is one factor
+// only).
 func (u UserMFA) Strong() bool {
-	return u.TOTP || u.Cards["piv"] > 0 || u.Cards["token"] > 0
+	return u.TOTP || u.Passkeys > 0 || u.Cards["piv"] > 0 || u.Cards["token"] > 0
 }
 
 // linkedLister lists the directory accounts using the console's second
@@ -95,6 +98,28 @@ func (s *Service) MFAOverview(ctx context.Context, users []directory.User) ([]Us
 		return nil, fmt.Errorf("count smart cards: %w", err)
 	}
 
+	passkeys := map[string]int{}
+	rows, err = s.pool.Query(ctx, `
+SELECT lower(p.user_id::text), count(*) FROM user_passkeys p, sso_settings st
+WHERE st.passkeys AND st.issuer <> '' AND p.rp_id = split_part(split_part(st.issuer, '://', 2), ':', 1) GROUP BY 1`)
+	if err != nil {
+		return nil, fmt.Errorf("count passkeys: %w", err)
+	}
+	for rows.Next() {
+		var (
+			id string
+			n  int
+		)
+		if err := rows.Scan(&id, &n); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("count passkeys: %w", err)
+		}
+		passkeys[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count passkeys: %w", err)
+	}
+
 	last := map[string]time.Time{}
 	rows, err = s.pool.Query(ctx, `
 SELECT lower(target_id), max(occurred_at) FROM audit_events
@@ -148,6 +173,7 @@ WHERE action = 'sso.sign_in' AND outcome = 'success' GROUP BY 1`)
 		if o, ok := owns[id]; ok && o.locked != nil && o.locked.After(s.now()) {
 			m.LockedUntil = o.locked
 		}
+		m.Passkeys = passkeys[id]
 		for k, n := range cards[id] {
 			m.Cards[k] = n
 		}

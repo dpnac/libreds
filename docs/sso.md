@@ -200,6 +200,11 @@ retrouve le formulaire. Les tickets refusés sont limités par adresse ; les con
 réussies, et celles d'un compte désactivé, sont dans l'audit (`sso.sign_in`).
 Permissions : `sso.read` pour voir l'état, `sso.write` pour le reste (audit `sso.kerberos.*`).
 
+### Passkeys et passe d'accès temporaire (0.22.0)
+
+Connexion sans mot de passe par passkey (aussi second facteur), et code à usage unique donné par un
+administrateur pour configurer la double authentification : voir [passkeys.md](passkeys.md).
+
 ### Connexion par carte à puce (0.8.3)
 
 Quand les [cartes à puce](cartes-a-puce.md) sont activées, la page de connexion propose **« Se connecter

@@ -330,6 +330,10 @@ func (s *Server) ssoStatus(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		resp["kerberos"] = st.Enabled && k.Enabled
+		resp["passkeys"] = st.Enabled && st.Passkeys && st.Issuer != ""
+		if st.Enabled && st.Passkeys && st.Issuer != "" {
+			resp["passkey_origin"] = st.Issuer
+		}
 		if st.Enabled && s.certPort != 0 && s.sso.CertificateSignIn() && s.smartcard != nil {
 			ca, err := s.smartcard.LoginCA(r.Context())
 			if err != nil {
@@ -567,6 +571,13 @@ func (s *Server) userSession(w http.ResponseWriter, r *http.Request) error {
 		resp["given_name"] = u.GivenName
 		resp["family_name"] = u.FamilyName
 		resp["must_change_password"] = u.MustChangePassword
+	}
+	// The second factors offered at stage mfa; what is set up already at
+	// stage setup.
+	if sess.Stage == sso.StageMFA || sess.Stage == sso.StageSetup {
+		if mfa, err := s.sso.MFA(r.Context(), sess.UserID); err == nil {
+			resp["factors"] = map[string]any{"totp": mfa.TOTP, "passkeys": mfa.Passkeys, "console": mfa.Console}
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 	return nil

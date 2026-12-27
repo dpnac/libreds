@@ -112,7 +112,7 @@ func (s *Service) SignInCertificate(ctx context.Context, cert *x509.Certificate,
 func strongMethod(methods []string) bool {
 	for _, m := range methods {
 		switch m {
-		case MethodOTP, MethodRecovery, MethodCertificate:
+		case MethodOTP, MethodRecovery, MethodCertificate, MethodPasskey, MethodTAP:
 			return true
 		}
 	}

@@ -68,7 +68,7 @@ avec approbation, mots de passe) · SSO (clients OIDC/SAML, URLs multiples de re
 comptes de service client credentials) · points d'entrée (Let's Encrypt / CA interne / auto-signé) ·
 SMTP · rôles d'administration délégués · journal des connexions · audit · supervision + export GELF ·
 sauvegardes testées · API & webhooks signés · personnalisation de la page de connexion ·
-self-service (mot de passe, mot de passe oublié par e-mail, TOTP, passkeys, sessions, élévation) ·
+self-service (mot de passe, mot de passe oublié par e-mail, TOTP, passkeys, passe d'accès temporaire, sessions, élévation) ·
 recherche Ctrl+K.
 
 Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
@@ -624,6 +624,21 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   audit `security_score.resolve|unresolve`). `Run` (primaire, toutes les heures) : un relevé par jour, 400 jours.
   API : éléments retirés (`items_hidden`) sans la permission de `ItemsPermission()`. Nouveau contrôle : entrée dans
   `definitions`, textes dans `web/src/routes/security-score/texts.ts`, ligne dans `docs/score-securite.md`.
+- Passkeys et passe d'accès temporaire (0.22.0, migration `0056` : `sso_settings.passkeys`, tables `user_passkeys`,
+  `webauthn_ceremonies`, `temporary_access_passes`, étape `setup` dans la contrainte de `user_sessions`) :
+  `internal/sso/passkeys.go` (`go-webauthn`, BSD-3) ; RP ID = nom d'hôte de l'émetteur, seule origine = l'émetteur
+  (`Passkey.Usable` compare `rp_id`, `usablePasskeys` aussi pour `MFA()`) ; clé découvrable et UV exigées, pas
+  d'attestation ; `userHandle` = octets du GUID ; cérémonies (`register|mfa|login`) en base 5 min, prises par
+  `DELETE … RETURNING` (session vérifiée), 5000 connexions en attente au plus (`ErrBusy`) ; compteur revenu en arrière
+  → refus `passkey_cloned` ; 10 passkeys par compte. Méthodes `passkey` et `tap` fortes (`strongMethod`) ; `nextStage` :
+  `tap` → `StageSetup`, facteur = TOTP ou passkey, mot de passe temporaire à changer sauf passkey sans `pwd`.
+  Inscription depuis une session non forte avec TOTP → `ProveCode(current_code)`. `internal/sso/tap.go` : code
+  `XXXX-XXXX-XXXX-XXXX` (alphabet sans 0/O/1/I/L), SHA-256(`libreds-tap:` + GUID + code normalisé), un par compte, 1–8 h,
+  début ≤ 30 jours, 5 essais puis retrait (audit `user.tap.revoke`, `too_many_codes`) ; session `setup` = min(fin du
+  passe, 1 h), seulement `/sign-in/totp*` et `/sign-in/passkeys*` (`userSetup`), TOTP remplacé sans code et verrou levé.
+  API : `handlers_passkeys.go` (`users.mfa` + `guardPrivileged` ; refus des comptes intégrés, de service, boîtes
+  partagées `409 tap_refused`). Tests : authentificateur logiciel `internal/webauthntest` (ES256, attestation `none`).
+  Console : `#lib/webauthn.ts`, `routes/compte/Passkeys.svelte`, `routes/users/UserPasskeys.svelte`. Doc `docs/passkeys.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

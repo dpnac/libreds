@@ -7,6 +7,7 @@
 	import { byDN, aliasesDiffer, dirErrorText, parseAliases, isSystem, importError, ouPath, ouTree, rdnValue, sameDN, userInitials, userStatus } from '#lib/directory.ts';
 	import Modal from '#lib/components/Modal.svelte';
 	import UserSmartCards from './UserSmartCards.svelte';
+	import UserPasskeys from './UserPasskeys.svelte';
 	import UserAttributes from './UserAttributes.svelte';
 	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
@@ -677,8 +678,9 @@
 					<div class="stack" style="gap: 8px">
 						<b class="small">Authentification unique (SSO)</b>
 						<div class="row small" style="gap: 8px">
-							<span class="chip {userMFA.totp ? 'ok' : ''}">{userMFA.console ? 'Double authentification de la console' : userMFA.totp ? 'Double authentification active' : 'Pas de double authentification'}</span>
+							{#if userMFA.totp || !userMFA.passkeys}<span class="chip {userMFA.totp ? 'ok' : ''}">{userMFA.console ? 'Double authentification de la console' : userMFA.totp ? 'Application d’authentification' : 'Pas de double authentification'}</span>{/if}
 							{#if userMFA.totp}<span class="muted">{userMFA.recovery_codes} code{userMFA.recovery_codes > 1 ? 's' : ''} de secours</span>{/if}
+							{#if userMFA.passkeys}<span class="chip ok">{userMFA.passkeys} passkey{userMFA.passkeys > 1 ? 's' : ''}</span>{/if}
 						</div>
 						{#each userSessions as s (s.id)}
 							<div class="muted small">
@@ -691,6 +693,7 @@
 							{#if can('users.password') && userSessions.length}<button type="button" class="btn sm" onclick={() => revokeSSOSessions(u)}>Fermer les sessions</button>{/if}
 							{#if can('users.mfa') && userMFA.totp && !userMFA.console}<button type="button" class="btn sm" onclick={() => resetSSOMFA(u)}>Réinitialiser la double authentification</button>{/if}
 						</div>
+						<UserPasskeys user={u} onchange={() => loadSSO(u.id)} />
 					</div>
 				{/if}
 

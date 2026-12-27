@@ -550,6 +550,11 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/users/{id}/sso", access: full, perm: rbac.UsersRead, handler: s.userSSO},
 		{method: "DELETE", path: "/users/{id}/sso/sessions", access: full, perm: rbac.UsersPassword, handler: s.revokeUserSessions},
 		{method: "DELETE", path: "/users/{id}/sso/mfa", access: full, perm: rbac.UsersMFA, handler: s.resetUserMFA},
+		{method: "GET", path: "/users/{id}/passkeys", access: full, perm: rbac.UsersRead, handler: s.listUserPasskeys},
+		{method: "DELETE", path: "/users/{id}/passkeys/{pid}", access: full, perm: rbac.UsersMFA, handler: s.deleteUserPasskey},
+		{method: "GET", path: "/users/{id}/temporary-access-pass", access: full, perm: rbac.UsersRead, handler: s.userTAP},
+		{method: "POST", path: "/users/{id}/temporary-access-pass", access: full, perm: rbac.UsersMFA, handler: s.createUserTAP},
+		{method: "DELETE", path: "/users/{id}/temporary-access-pass", access: full, perm: rbac.UsersMFA, handler: s.revokeUserTAP},
 
 		// Look of the sign-in pages, Mon espace and the console.
 		{method: "GET", path: "/ssh/settings", access: full, perm: rbac.DevicesRead, handler: s.sshSettings},
@@ -610,11 +615,18 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/sign-in/kerberos", access: public, limited: true, handler: s.userSignInKerberos},
 		// Limited in the handler: refusals come back to the sign-in page.
 		{method: "GET", path: "/sign-in/certificate", access: public, handler: s.userSignInCertificate},
+		{method: "POST", path: "/sign-in/passkey/options", access: public, limited: true, handler: s.userPasskeyOptions},
+		{method: "POST", path: "/sign-in/passkey", access: public, limited: true, handler: s.userSignInPasskey},
+		{method: "POST", path: "/sign-in/temporary-access-pass", access: public, limited: true, handler: s.userSignInTAP},
 		{method: "GET", path: "/sign-in/session", access: user, userStages: userAllStages, handler: s.userSession},
 		{method: "POST", path: "/sign-in/sign-out", access: user, userStages: userAllStages, handler: s.userSignOut},
 		{method: "POST", path: "/sign-in/mfa", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFA},
-		{method: "POST", path: "/sign-in/totp", access: user, userStages: []string{sso.StageEnroll, sso.StageFull}, handler: s.userBeginTOTP},
-		{method: "POST", path: "/sign-in/totp/confirm", access: user, userStages: []string{sso.StageEnroll, sso.StageFull}, limited: true, handler: s.userConfirmTOTP},
+		{method: "POST", path: "/sign-in/mfa/passkey/options", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFAPasskeyOptions},
+		{method: "POST", path: "/sign-in/mfa/passkey", access: user, userStages: []string{sso.StageMFA}, limited: true, handler: s.userMFAPasskey},
+		{method: "POST", path: "/sign-in/totp", access: user, userStages: userSetup, handler: s.userBeginTOTP},
+		{method: "POST", path: "/sign-in/totp/confirm", access: user, userStages: userSetup, limited: true, handler: s.userConfirmTOTP},
+		{method: "POST", path: "/sign-in/passkeys/options", access: user, userStages: userSetup, limited: true, handler: s.userPasskeyRegisterOptions},
+		{method: "POST", path: "/sign-in/passkeys", access: user, userStages: userSetup, limited: true, handler: s.userPasskeyRegister},
 		{method: "POST", path: "/sign-in/password", access: user, userStages: []string{sso.StagePassword, sso.StageFull}, limited: true, handler: s.userChangePassword},
 		{method: "GET", path: "/sign-in/login", access: public, handler: s.ssoLoginInfo},
 		{method: "POST", path: "/sign-in/login", access: user, userStages: []string{sso.StageFull}, handler: s.ssoAcceptLogin},
@@ -647,6 +659,9 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/account/ssh-keys", access: user, userStages: userFull, handler: s.accountAddSSHKey},
 		{method: "PATCH", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountUpdateSSHKey},
 		{method: "DELETE", path: "/account/ssh-keys/{id}", access: user, userStages: userFull, handler: s.accountDeleteSSHKey},
+		{method: "GET", path: "/account/passkeys", access: user, userStages: userFull, handler: s.accountPasskeys},
+		{method: "PATCH", path: "/account/passkeys/{id}", access: user, userStages: userFull, handler: s.accountRenamePasskey},
+		{method: "DELETE", path: "/account/passkeys/{id}", access: user, userStages: userFull, handler: s.accountDeletePasskey},
 		{method: "GET", path: "/account/elevations", access: user, userStages: userFull, handler: s.accountElevations},
 		{method: "POST", path: "/account/elevations", access: user, userStages: userFull, handler: s.accountAskElevation},
 		{method: "POST", path: "/account/elevations/{id}/cancel", access: user, userStages: userFull, handler: s.accountCancelElevation},
@@ -660,8 +675,11 @@ func (s *Server) routes() []route {
 var allStages = []auth.Stage{auth.StageMFA, auth.StageEnroll, auth.StagePassword, auth.StageFull}
 
 var (
-	userAllStages = []string{sso.StageMFA, sso.StageEnroll, sso.StagePassword, sso.StageFull}
+	userAllStages = []string{sso.StageMFA, sso.StageEnroll, sso.StagePassword, sso.StageSetup, sso.StageFull}
 	userFull      = []string{sso.StageFull}
+	// userSetup: registering a second factor (sign-in, temporary access
+	// pass, Mon espace).
+	userSetup = []string{sso.StageEnroll, sso.StageSetup, sso.StageFull}
 )
 
 // Handler returns the root HTTP handler.

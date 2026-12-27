@@ -4636,6 +4636,7 @@ paths:
                 issuer: { type: string, example: "https://sso.example.test" }
                 require_mfa: { type: boolean }
                 session_hours: { type: integer, minimum: 1, maximum: 720 }
+                passkeys: { type: boolean, description: Users may register passkeys and sign in with them }
                 service_ous:
                   type: array
                   maxItems: 50
@@ -4949,6 +4950,114 @@ paths:
       tags: [sso]
       operationId: resetUserMfa
       summary: Remove a user's second factor (set up again at the next sign-in)
+      x-permission: users.mfa
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /users/{id}/passkeys:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    get:
+      tags: [sso]
+      operationId: listUserPasskeys
+      summary: Passkeys of a user
+      x-permission: users.read
+      responses:
+        "200":
+          description: Passkeys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  passkeys: { type: array, items: { $ref: "#/components/schemas/Passkey" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /users/{id}/passkeys/{pid}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+      - { name: pid, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [sso]
+      operationId: deleteUserPasskey
+      summary: Remove a passkey of a user (lost device)
+      description: A privileged account (linked console administrator, administration groups) needs admins.write.
+      x-permission: users.mfa
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /users/{id}/temporary-access-pass:
+    parameters:
+      - $ref: "#/components/parameters/ObjectID"
+    get:
+      tags: [sso]
+      operationId: getUserTemporaryAccessPass
+      summary: The temporary access pass of a user (never its code)
+      x-permission: users.read
+      responses:
+        "200":
+          description: The pass, or null when the user has none valid now or later
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pass:
+                    nullable: true
+                    allOf: [{ $ref: "#/components/schemas/TemporaryAccessPass" }]
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sso]
+      operationId: createUserTemporaryAccessPass
+      summary: Give a user a temporary access pass (replaces the former one)
+      description: |
+        A code of 16 letters and digits (XXXX-XXXX-XXXX-XXXX), returned once and kept hashed. With
+        their user name and this code, the user signs in to the single sign-on at stage setup: they
+        may only register a passkey or an authenticator app (no application, no Mon espace). The pass
+        is used once, valid 1 to 8 hours from starts_at (now by default, at most 30 days ahead); 5
+        wrong codes remove it. 409 tap_refused for a disabled, expired, built-in or service account
+        or a shared mailbox; a privileged account needs admins.write. Recorded as user.tap.create.
+      x-permission: users.mfa
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hours]
+              properties:
+                hours: { type: integer, minimum: 1, maximum: 8 }
+                starts_at: { type: string, format: date-time }
+      responses:
+        "201":
+          description: The pass and its code (shown once)
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: "#/components/schemas/TemporaryAccessPass" }
+                  - type: object
+                    properties:
+                      code: { type: string, example: "K7QM-3XRT-9WPF-H2ND" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [sso]
+      operationId: revokeUserTemporaryAccessPass
+      summary: Remove the temporary access pass of a user
       x-permission: users.mfa
       responses:
         "204": { description: Removed }
@@ -6849,6 +6958,12 @@ paths:
                 properties:
                   enabled: { type: boolean }
                   kerberos: { type: boolean, description: The Kerberos sign-in is on. }
+                  passkeys: { type: boolean, description: Passkeys are on. }
+                  passkey_origin:
+                    type: string
+                    description: |
+                      The only address where passkeys work (the SSO address): the relying party is
+                      its host name.
                   certificate_port:
                     type: integer
                     description: |
@@ -6936,13 +7051,203 @@ paths:
         "303":
           description: Back to the sign-in page (session cookie set, or cert_error)
         "400": { $ref: "#/components/responses/Error" }
+  /sign-in/passkey/options:
+    post:
+      tags: [sign-in]
+      operationId: signInPasskeyOptions
+      summary: Start a sign-in with a passkey (no user name)
+      description: |
+        Returns the options for navigator.credentials.get (publicKey, WebAuthn JSON with base64url
+        values) and the ceremony id to send back, valid 5 minutes and used once. The user must be
+        verified by the device (PIN or biometrics). 409 passkeys_disabled when passkeys are off;
+        429 when too many sign-ins are in progress.
+      security: []
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyOptions" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sign-in/passkey:
+    post:
+      tags: [sign-in]
+      operationId: signInPasskey
+      summary: Sign in with a passkey
+      description: |
+        The answer of navigator.credentials.get. A passkey stands for the password and the second
+        factor (amr `passkey`, `mfa`); a temporary password is not asked to be changed. Checked: the
+        origin (the SSO address only), the signature, user verification, the signature counter (a
+        counter that went back is refused: copied key). 422 passkey_failed, 410 passkey_expired; 403
+        account_disabled, service_account, conditional_access_blocked or certificate_required.
+        Refusals are limited per address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeyAnswer" }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sign-in/temporary-access-pass:
+    post:
+      tags: [sign-in]
+      operationId: signInTemporaryAccessPass
+      summary: Sign in with a temporary access pass
+      description: |
+        Opens a session at stage setup (an hour at most, and not after the pass): the user may only
+        register a passkey or an authenticator app. The pass is used up. 401 invalid_tap for an
+        unknown account or a wrong or used code (counted per account and address like passwords; 5
+        wrong codes remove the pass); 403 tap_not_started for the right code before its start, and
+        account_disabled, service_account, conditional_access_blocked or certificate_required.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, code]
+              properties:
+                username: { type: string, description: Login, UPN or e-mail address }
+                code: { type: string, format: password, description: "Dashes, spaces and case do not matter" }
+      responses:
+        "200":
+          description: Signed in at stage setup
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /sign-in/mfa/passkey/options:
+    post:
+      tags: [sign-in]
+      operationId: signInMfaPasskeyOptions
+      summary: Start the second factor with a passkey
+      description: 409 no_passkey when the account has no passkey of the SSO address.
+      security: [{ userSession: [] }]
+      x-user-stages: [mfa]
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyOptions" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /sign-in/mfa/passkey:
+    post:
+      tags: [sign-in]
+      operationId: signInMfaPasskey
+      summary: Give the second factor with a passkey
+      security: [{ userSession: [] }]
+      x-user-stages: [mfa]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeyAnswer" }
+      responses:
+        "200":
+          description: Next stage
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserStage" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sign-in/passkeys/options:
+    post:
+      tags: [sign-in]
+      operationId: signInPasskeyRegisterOptions
+      summary: Start registering a passkey
+      description: |
+        Options for navigator.credentials.create (discoverable credential, user verification
+        required, no attestation; the passkeys already registered are excluded). From Mon espace, a
+        session opened without a strong method needs a code of the authenticator app when the user
+        has one (current_code, 422 invalid_current_code). 409 too_many_passkeys (10 per account).
+      security: [{ userSession: [] }]
+      x-user-stages: [enroll, setup, full]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current_code: { type: string }
+      responses:
+        "200":
+          description: Options
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyOptions" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /sign-in/passkeys:
+    post:
+      tags: [sign-in]
+      operationId: signInPasskeyRegister
+      summary: Register a passkey
+      description: |
+        The answer of navigator.credentials.create and a name (1 to 64 characters). At stage enroll
+        the sign-in goes on (the passkey is the second factor); at stage setup the session stays
+        there and the user signs in with the passkey. 409 passkey_exists, 422 passkey_failed (another
+        origin, user not verified...). Recorded as user.passkey.add.
+      security: [{ userSession: [] }]
+      x-user-stages: [enroll, setup, full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/PasskeyAnswer" }
+                - type: object
+                  required: [name]
+                  properties:
+                    name: { type: string, maxLength: 64 }
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  passkey: { $ref: "#/components/schemas/Passkey" }
+                  stage: { type: string }
+                  expires_at: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /sign-in/session:
     get:
       tags: [sign-in]
       operationId: signInSession
       summary: Current sign-in session
       security: [{ userSession: [] }]
-      x-user-stages: [mfa, enroll, password, full]
+      x-user-stages: [mfa, enroll, password, setup, full]
       responses:
         "200":
           description: Session
@@ -6958,6 +7263,13 @@ paths:
                   given_name: { type: string }
                   family_name: { type: string }
                   must_change_password: { type: boolean }
+                  factors:
+                    type: object
+                    description: At stages mfa and setup, the second factors of the account.
+                    properties:
+                      totp: { type: boolean }
+                      passkeys: { type: integer }
+                      console: { type: boolean }
         "401": { $ref: "#/components/responses/Error" }
   /sign-in/sign-out:
     post:
@@ -6965,7 +7277,7 @@ paths:
       operationId: signOut
       summary: End the sign-in session of this browser
       security: [{ userSession: [] }]
-      x-user-stages: [mfa, enroll, password, full]
+      x-user-stages: [mfa, enroll, password, setup, full]
       description: |
         When the session signed in to SAML applications that have a single
         logout service, 200 with where to send the browser: each
@@ -7076,7 +7388,7 @@ paths:
         Replacing an app already set up needs a code of it or a recovery code (current_code);
         the body is optional otherwise.
       security: [{ userSession: [] }]
-      x-user-stages: [enroll, full]
+      x-user-stages: [enroll, setup, full]
       requestBody:
         required: false
         content:
@@ -7106,9 +7418,12 @@ paths:
       tags: [sign-in]
       operationId: signInConfirmTotp
       summary: Confirm the authenticator app with a code
-      description: Recovery codes are returned (once) when the user had none.
+      description: |
+        Recovery codes are returned (once) when the user had none. At stage setup (temporary
+        access pass) the app replaces the former one without a code of it, the lockout of the
+        second factor ends, and the session stays at stage setup.
       security: [{ userSession: [] }]
-      x-user-stages: [enroll, full]
+      x-user-stages: [enroll, setup, full]
       requestBody:
         required: true
         content:
@@ -7737,6 +8052,62 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /account/passkeys:
+    get:
+      tags: [account]
+      operationId: accountPasskeys
+      summary: My passkeys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "200":
+          description: Passkeys, whether passkeys are on and their address
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  passkeys: { type: array, items: { $ref: "#/components/schemas/Passkey" } }
+                  enabled: { type: boolean }
+                  origin: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+  /account/passkeys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [account]
+      operationId: accountRenamePasskey
+      summary: Rename one of my passkeys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 64 }
+      responses:
+        "200":
+          description: Renamed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [account]
+      operationId: accountDeletePasskey
+      summary: Remove one of my passkeys
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /account/elevations:
     get:
       tags: [account]
@@ -7966,6 +8337,7 @@ components:
         issuer: { type: string }
         require_mfa: { type: boolean }
         session_hours: { type: integer }
+        passkeys: { type: boolean, description: Users may register passkeys and sign in with them }
         service_ous:
           type: array
           items: { type: string, format: uuid }
@@ -8370,6 +8742,44 @@ components:
         points: { type: number }
         max_points: { type: integer }
         checks: { type: object, additionalProperties: { type: number } }
+    Passkey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        aaguid: { type: string, description: Model of the authenticator (empty if not told) }
+        synced: { type: boolean, description: May be copied between devices (password manager, phone account) }
+        rp_id: { type: string, description: Host name of the SSO address it was registered on }
+        usable: { type: boolean, description: Belongs to the current SSO address }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    PasskeyOptions:
+      type: object
+      properties:
+        ceremony: { type: string, description: Id to send back with the answer }
+        options:
+          type: object
+          additionalProperties: true
+          description: 'WebAuthn options ({"publicKey": ...}), binary values in base64url'
+    PasskeyAnswer:
+      type: object
+      required: [ceremony, credential]
+      properties:
+        ceremony: { type: string }
+        credential:
+          type: object
+          additionalProperties: true
+          description: The PublicKeyCredential as JSON (id, rawId, type, response, clientExtensionResults)
+    TemporaryAccessPass:
+      type: object
+      properties:
+        user_id: { type: string }
+        login: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        starts_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        active: { type: boolean, description: Valid now (else not started yet) }
     RetentionInput:
       type: object
       properties:
@@ -8456,6 +8866,7 @@ components:
         app_passwords: { type: array, items: { type: object, additionalProperties: true } }
         sessions: { type: array, items: { type: object, additionalProperties: true } }
         mfa: { type: array, items: { type: object, additionalProperties: true } }
+        passkeys: { type: array, items: { type: object, additionalProperties: true } }
         ssh_keys: { type: array, items: { type: object, additionalProperties: true } }
         ssh_certificates: { type: array, items: { type: object, additionalProperties: true } }
         smart_cards: { type: array, items: { type: object, additionalProperties: true } }
@@ -8794,7 +9205,7 @@ components:
     UserStage:
       type: object
       properties:
-        stage: { type: string, enum: [mfa, enroll, password, full] }
+        stage: { type: string, enum: [mfa, enroll, password, setup, full] }
         expires_at: { type: string, format: date-time }
     UserMFA:
       type: object
@@ -8810,6 +9221,7 @@ components:
             one of its recovery codes (one second factor for both), managed
             from the console. Setting up another authenticator app or
             replacing the recovery codes here answers 409 console_mfa.
+        passkeys: { type: integer, description: Passkeys of the current SSO address (each is a second factor) }
     UserSession:
       type: object
       properties:
@@ -10237,6 +10649,7 @@ components:
         recovery_codes: { type: integer }
         enabled_at: { type: string, format: date-time }
         locked_until: { type: string, format: date-time }
+        passkeys: { type: integer, description: Passkeys of the current SSO address }
         cards: { type: object, additionalProperties: { type: integer }, description: Active smart cards by kind (piv, token, file) }
         last_sign_in_at: { type: string, format: date-time }
 

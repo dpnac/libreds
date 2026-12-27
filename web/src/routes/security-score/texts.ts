@@ -25,7 +25,7 @@ export const checkTexts: Record<string, CheckText> = {
 	user_mfa: {
 		title: 'Second facteur des utilisateurs',
 		risk: 'Un mot de passe deviné ou hameçonné suffit à ouvrir les applications d’un compte sans second facteur.',
-		fix: 'Demandez aux utilisateurs d’enregistrer un second facteur (TOTP, carte à puce) depuis Mon espace, ou exigez-le dans le SSO.',
+		fix: 'Demandez aux utilisateurs d’enregistrer un second facteur (passkey, TOTP, carte à puce) depuis Mon espace, ou donnez-leur un passe d’accès temporaire, ou exigez-le dans le SSO.',
 		items: 'Comptes sans second facteur',
 		action: 'Voir la vue MFA'
 	},

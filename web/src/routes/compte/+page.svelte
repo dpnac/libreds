@@ -14,6 +14,7 @@
 	import CurrentCode from '#lib/components/CurrentCode.svelte';
 	import TotpSetup from '#lib/components/TotpSetup.svelte';
 	import SmartCards from './SmartCards.svelte';
+	import Passkeys from './Passkeys.svelte';
 	import Elevation from './Elevation.svelte';
 	import SSHKeys from '#lib/components/SSHKeys.svelte';
 
@@ -300,7 +301,11 @@
 						<dt>Identifiant</dt><dd class="mono">{user.login}</dd>
 						<dt>E-mail</dt><dd>{user.mail || '—'}</dd>
 						{#if user.title || user.department}<dt>Fonction</dt><dd>{[user.title, user.department].filter(Boolean).join(' · ')}</dd>{/if}
-						<dt>Double authentification</dt><dd>{account.mfa.totp ? 'activée' : 'non configurée'}</dd>
+						<dt>Double authentification</dt><dd
+							>{[account.mfa.totp ? 'application' : '', account.mfa.passkeys ? `${account.mfa.passkeys} passkey${account.mfa.passkeys > 1 ? 's' : ''}` : '']
+								.filter(Boolean)
+								.join(' · ') || 'non configurée'}</dd
+						>
 						<dt>Mots de passe d’application</dt><dd>{account.app_passwords}</dd>
 					</dl>
 					{#if account.groups.length}
@@ -383,6 +388,8 @@
 						{#if codes.length}<RecoveryCodes {codes} username={user.login} />{/if}
 					{/if}
 				</section>
+
+				<Passkeys onchange={loadAccount} />
 
 				<section class="card pad stack wide" aria-label="Mots de passe d’application" id="app-passwords">
 					<div class="row" style="justify-content: space-between">

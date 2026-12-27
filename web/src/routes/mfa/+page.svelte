@@ -21,7 +21,7 @@
 
 	// A second factor: an authenticator app, a PIV card or a token (a .p12
 	// file is one factor only, like a password).
-	const strong = (u: UserMFA) => u.totp || (u.cards.piv ?? 0) > 0 || (u.cards.token ?? 0) > 0;
+	const strong = (u: UserMFA) => u.totp || (u.passkeys ?? 0) > 0 || (u.cards.piv ?? 0) > 0 || (u.cards.token ?? 0) > 0;
 	// Accounts that sign in to the single sign-on: enabled, not service accounts.
 	const counted = (u: UserMFA) => u.enabled && !u.service;
 	const locked = (iso?: string) => !!iso && new Date(iso).getTime() > Date.now();
@@ -180,6 +180,7 @@
 									{#if u.totp}
 										<span class="chip ok" title={u.enabled_at ? 'Depuis le ' + formatDate(u.enabled_at) : ''}>TOTP{u.console ? ' (console)' : ''}</span>
 									{/if}
+									{#if u.passkeys}<span class="chip ok">{u.passkeys > 1 ? u.passkeys + ' × ' : ''}passkey</span>{/if}
 									{#each cards(u) as [kind, n] (kind)}
 										<span class="chip" class:ok={kind !== 'file'}>{n > 1 ? n + ' × ' : ''}{kind === 'file' ? 'fichier .p12' : kind === 'piv' ? 'carte PIV' : smartcardKinds[kind] ?? kind}</span>
 									{/each}

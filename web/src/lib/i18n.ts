@@ -103,6 +103,15 @@ const errors: Record<string, string> = {
 	account_disabled: 'Ce compte est désactivé.',
 	invalid_current_password: 'Le mot de passe actuel est incorrect.',
 	invalid_current_code: 'Code incorrect : saisissez un code de votre application d’authentification ou un code de secours.',
+	passkeys_disabled: 'Les passkeys ne sont pas activées.',
+	passkey_failed: 'Cette passkey n’a pas été acceptée (inconnue, retirée, ou créée pour une autre adresse).',
+	passkey_expired: 'La demande a expiré : recommencez.',
+	passkey_exists: 'Cette passkey est déjà enregistrée.',
+	too_many_passkeys: 'Ce compte a déjà le nombre maximal de passkeys (10) : retirez-en une d’abord.',
+	no_passkey: 'Aucune passkey n’est enregistrée pour ce compte.',
+	invalid_tap: 'Identifiant ou passe d’accès incorrect, ou passe déjà utilisé.',
+	tap_not_started: 'Ce passe d’accès n’est pas encore valable : réessayez à partir de l’heure indiquée par votre administrateur.',
+	tap_refused: 'Ce compte ne peut pas recevoir de passe d’accès (désactivé, expiré, intégré, de service ou boîte partagée).',
 	logout_confirmation_required: 'Confirmez la déconnexion.',
 	account_not_ready: 'Terminez d’abord la configuration de ce compte sur la console principale (double authentification, mot de passe).',
 	smartcards_disabled: 'Les cartes à puce ne sont pas activées.',
@@ -361,7 +370,12 @@ export const actionLabels: Record<string, string> = {
 	'sso.session.revoke_others': 'Autres sessions SSO fermées',
 	'user.mfa.enable': 'Double authentification activée (utilisateur)',
 	'user.mfa.recovery_codes': 'Nouveaux codes de secours (utilisateur)',
-	'user.mfa.reset': 'Double authentification réinitialisée (utilisateur)'
+	'user.mfa.reset': 'Double authentification réinitialisée (utilisateur)',
+	'user.passkey.add': 'Passkey enregistrée',
+	'user.passkey.rename': 'Passkey renommée',
+	'user.passkey.delete': 'Passkey retirée',
+	'user.tap.create': 'Passe d’accès temporaire créé',
+	'user.tap.revoke': 'Passe d’accès temporaire retiré'
 };
 
 // DNS provider kinds (ids from GET /endpoints): help, then the label,
@@ -427,7 +441,11 @@ export const failureReasons: Record<string, string> = {
 	app_not_allowed: 'application non autorisée pour ce compte',
 	conditional_access: 'bloquée par l’accès conditionnel',
 	ca_certificate_required: 'carte à puce exigée (accès conditionnel)',
-	ca_mfa_required: 'double authentification demandée (accès conditionnel)'
+	ca_mfa_required: 'double authentification demandée (accès conditionnel)',
+	passkey_failed: 'passkey refusée',
+	passkey_cloned: 'passkey refusée (compteur revenu en arrière : clé copiée ?)',
+	invalid_tap: 'passe d’accès incorrect',
+	tap_not_started: 'passe d’accès pas encore valable'
 };
 
 /** Automatic membership: attributes, operators, states, sync errors. */
@@ -528,7 +546,9 @@ export const signInMethods: Record<string, string> = {
 	recovery: 'Code de secours',
 	wia: 'Kerberos (session Windows/Linux)',
 	sc: 'Carte à puce',
-	swk: 'Fichier .p12'
+	swk: 'Fichier .p12',
+	passkey: 'Passkey',
+	tap: 'Passe d’accès temporaire'
 };
 
 /** Browser and system of a user agent, in short ("Firefox · Windows"). */

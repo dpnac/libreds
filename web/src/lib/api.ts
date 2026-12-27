@@ -69,7 +69,7 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 	return data as T;
 }
 
-export type Stage = 'mfa' | 'enroll' | 'password' | 'full';
+export type Stage = 'mfa' | 'enroll' | 'password' | 'setup' | 'full';
 
 export interface Account {
 	id: string;
@@ -202,6 +202,8 @@ export interface UserMFA {
 	recovery_codes: number;
 	enabled_at?: string;
 	locked_until?: string;
+	/** Passkeys of the current SSO address. */
+	passkeys?: number;
 	cards: Record<string, number>;
 	last_sign_in_at?: string;
 }
@@ -813,6 +815,8 @@ export interface SSOSettings {
 	issuer: string;
 	require_mfa: boolean;
 	session_hours: number;
+	/** Users may register passkeys and sign in with them. */
+	passkeys: boolean;
 	/** GUIDs of the OUs of service accounts: no SSO sign-in, no second factor. */
 	service_ous: string[];
 	updated_at: string;
@@ -896,6 +900,9 @@ export interface SSOStatus {
 	kerberos?: boolean;
 	/** Port of the smart card sign-in listener (same host name). */
 	certificate_port?: number;
+	/** Passkeys are on; they work only at passkey_origin. */
+	passkeys?: boolean;
+	passkey_origin?: string;
 	organization?: string;
 	domain?: string;
 }
@@ -911,6 +918,8 @@ export interface UserSignIn extends UserStage {
 	given_name?: string;
 	family_name?: string;
 	must_change_password?: boolean;
+	/** At stages mfa and setup: the second factors of the account. */
+	factors?: { totp: boolean; passkeys: number; console?: boolean };
 }
 
 export interface UserMFA {
@@ -919,6 +928,40 @@ export interface UserMFA {
 	enabled_at?: string;
 	/** Second factor of the linked console administrator account. */
 	console?: boolean;
+	/** Passkeys of the current SSO address. */
+	passkeys?: number;
+}
+
+/** A passkey (WebAuthn credential) of a directory user. */
+export interface Passkey {
+	id: string;
+	name: string;
+	aaguid: string;
+	/** May be copied between devices (password manager, phone account). */
+	synced: boolean;
+	rp_id: string;
+	/** Belongs to the current SSO address. */
+	usable: boolean;
+	created_at: string;
+	last_used_at?: string;
+}
+
+/** Options of a WebAuthn ceremony, and its id to send back. */
+export interface PasskeyOptions {
+	ceremony: string;
+	options: { publicKey: Record<string, unknown> };
+}
+
+/** Temporary access pass of a user (its code only at creation). */
+export interface TemporaryAccessPass {
+	user_id: string;
+	login: string;
+	created_by: string;
+	created_at: string;
+	starts_at: string;
+	expires_at: string;
+	active: boolean;
+	code?: string;
 }
 
 export interface UserSession {
