@@ -31,6 +31,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
+	"github.com/dpnac/libreds/internal/compliance"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/dc"
@@ -484,11 +485,16 @@ func runServe(ctx context.Context, args []string) error {
 			RequestPath: filepath.Join(e.cfg.DataDir, pkgupdate.RequestFile),
 		}, log.With("component", "upgrade"))
 	}
+	// Compliance: the audit chain sealed and anchored, retention and the
+	// requests of the persons (primary).
+	complianceSvc := compliance.New(e.pool, box)
+	complianceSvc.Dir = dirSvc
 	srv, err := api.New(api.Options{
 		Config: e.cfg, Pool: e.pool, Auth: authSvc, DC: dcSvc, Dir: dirSvc, Queue: queue, Log: log,
 		Version: version, Console: web.FS(), CAFingerprint: caFingerprint, ConsoleCovers: consoleCovers, Links: links,
 		Replica: rep, Endpoints: epSvc, AppPasswords: appPasswords,
 		Devices: devSvc, SSH: sshSvc, SSHKeys: sshKeys, Elevation: elevSvc, AutoGroups: autoSvc, Webhooks: hookSvc, GELF: gelfSvc, Health: healthSvc, RADIUS: radiusSvc, SmartCard: scSvc, Mail: mailSvc, Backups: backupSvc, SSO: ssoSvc, SSOProxy: ssoProxy, SSOHosts: ssoHosts, Updates: upd, Upgrades: upgrades,
+		Compliance:      complianceSvc,
 		CertificatePort: certPort(e.cfg, tlsCfg),
 	})
 	if err != nil {
@@ -555,6 +561,9 @@ func runServe(ctx context.Context, args []string) error {
 		go hookSvc.Run(ctx, 2*time.Second, log.Warn)
 		// Events to the GELF server.
 		go gelfSvc.Run(ctx, 2*time.Second)
+		// Audit events sealed into the chain; anchors, retention and the
+		// verification once a day.
+		go complianceSvc.Run(ctx, 2*time.Second, log.Warn)
 		// Health alerts, the first check after the companions came back.
 		go healthSvc.Run(ctx, 2*time.Minute, time.Minute, log.Warn)
 	}

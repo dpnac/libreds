@@ -72,6 +72,11 @@ const (
 	// (console and controllers, with a code of the second factor). Only "*"
 	// grants it, like BackupsWrite.
 	UpdatesInstall Permission = "updates.install"
+	// PrivacyManage handles the requests of the persons (GDPR): their
+	// names, an export of their data, the erasure of what LibreDS keeps
+	// about them (with a code of the second factor). Only "*" grants it,
+	// like BackupsWrite.
+	PrivacyManage Permission = "privacy.manage"
 	// UsersMFA resets the second factor of a directory user.
 	UsersMFA Permission = "users.mfa"
 	// Single sign-on: applications, service accounts and SSO settings.

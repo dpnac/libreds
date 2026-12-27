@@ -1547,3 +1547,85 @@ export interface UpdateOverview {
 	backup: { configured: boolean; last_ok?: string; reused: boolean };
 	target_version?: string;
 }
+
+// ------------------------------------------------------------- compliance
+
+export interface AuditAnchor {
+	id: number;
+	kind: 'daily' | 'purge';
+	seq: number;
+	hash: string;
+	signed_at: string;
+	signature: string;
+	purged?: number;
+}
+
+export interface AuditProblem {
+	kind: 'gap' | 'altered' | 'broken' | 'anchor_mismatch' | 'anchor_signature' | 'head_mismatch' | 'unsealed' | 'unexplained_erasure';
+	seq?: number;
+	event_id?: number;
+	count?: number;
+}
+
+export interface AuditVerification {
+	ok: boolean;
+	checked: number;
+	from_seq: number;
+	to_seq: number;
+	pseudonymized: number;
+	anchors: number;
+	problems: AuditProblem[] | null;
+	problem_count: number;
+	started_at: string;
+	finished_at: string;
+}
+
+export interface Retention {
+	audit_days: number;
+	network_days: number;
+	delivery_days: number;
+	updated_at: string;
+	updated_by?: string;
+	last_purge_at?: string;
+	last_purge?: Record<string, unknown>;
+}
+
+export interface ComplianceOverview {
+	chain: {
+		head_seq: number;
+		first_seq: number;
+		pending: number;
+		public_key: string;
+		fingerprint: string;
+		last_anchor?: AuditAnchor;
+		start_anchor?: AuditAnchor;
+		verifying: boolean;
+		verified_at?: string;
+		verification?: AuditVerification;
+	};
+	retention: Retention;
+	requests: { open: number; due_soon: number; overdue: number };
+}
+
+export interface PrivacyRequest {
+	id: string;
+	kind: 'export' | 'erase';
+	status: 'open' | 'done' | 'rejected';
+	subject: string;
+	subject_id?: string;
+	identifiers: string[];
+	pseudonym?: string;
+	received_at: string;
+	due_at: string;
+	extended: boolean;
+	extension_reason?: string;
+	notes?: string;
+	created_at: string;
+	created_by?: string;
+	exported_at?: string;
+	closed_at?: string;
+	closed_by?: string;
+	reason?: string;
+	result?: { pseudonym: string; recycle_bin: boolean; deleted: Record<string, number>; replaced: Record<string, number> };
+	overdue: boolean;
+}

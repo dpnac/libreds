@@ -26,6 +26,7 @@ const (
 	domainSSO          = "sso"
 	domainExport       = "export"
 	domainUpdates      = "updates"
+	domainCompliance   = "compliance"
 )
 
 func (s *Service) controllers(ctx context.Context) ([]Alert, error) {
@@ -367,4 +368,52 @@ func (s *Service) updates(context.Context) ([]Alert, error) {
 	}
 	return []Alert{newAlert("update_available", "", Info, domainUpdates, "LibreDS "+st.Latest+" is available",
 		map[string]any{"current": st.Current, "latest": st.Latest})}, nil
+}
+
+// sealLate: audit events waiting this long for their seal mean the
+// sealing stopped.
+const sealLate = 15 * time.Minute
+
+// compliance: the last verification of the audit chain, events left
+// outside it, requests of the persons near or past their deadline.
+func (s *Service) compliance(ctx context.Context) ([]Alert, error) {
+	var out []Alert
+	var ok *bool
+	var problems *int
+	var verifiedAt *time.Time
+	var late int64
+	var open, soon, overdue int
+	now := s.now()
+	err := s.pool.QueryRow(ctx, `
+SELECT (c.verify_result->>'ok')::boolean, (c.verify_result->>'problem_count')::integer, c.verified_at,
+    (SELECT count(*) FROM audit_pending p JOIN audit_events e ON e.id = p.event_id WHERE e.occurred_at < $1),
+    (SELECT count(*) FROM privacy_requests WHERE status = 'open'),
+    (SELECT count(*) FROM privacy_requests WHERE status = 'open' AND due_at >= $2 AND due_at < $3),
+    (SELECT count(*) FROM privacy_requests WHERE status = 'open' AND due_at < $2)
+FROM audit_chain c`, now.Add(-sealLate), now, now.Add(7*24*time.Hour)).
+		Scan(&ok, &problems, &verifiedAt, &late, &open, &soon, &overdue)
+	if err != nil {
+		return nil, fmt.Errorf("compliance: %w", err)
+	}
+	if ok != nil && !*ok {
+		n := 0
+		if problems != nil {
+			n = *problems
+		}
+		out = append(out, newAlert("audit_chain_broken", "", Critical, domainCompliance,
+			"the audit trail failed its verification", map[string]any{"problems": n, "verified_at": verifiedAt}))
+	}
+	if late > 0 {
+		out = append(out, newAlert("audit_unsealed", "", Warning, domainCompliance,
+			"audit events are waiting to be sealed", map[string]any{"count": late}))
+	}
+	if overdue > 0 {
+		out = append(out, newAlert("privacy_overdue", "", Warning, domainCompliance,
+			"requests of persons are past their deadline", map[string]any{"count": overdue}))
+	}
+	if soon > 0 {
+		out = append(out, newAlert("privacy_due_soon", "", Info, domainCompliance,
+			"requests of persons are due within a week", map[string]any{"count": soon, "open": open}))
+	}
+	return out, nil
 }

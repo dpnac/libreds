@@ -202,3 +202,38 @@ func TestSync(t *testing.T) {
 		}
 	}
 }
+
+func TestCompliance(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	s := New(pool)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	if as, err := s.compliance(ctx); err != nil || len(as) != 0 {
+		t.Fatalf("empty: %v %v", keys(as), err)
+	}
+	for _, q := range []string{
+		`INSERT INTO audit_events (occurred_at, actor_name, action, outcome) VALUES (now() - interval '1 hour', 'admin', 'dns.create', 'success')`,
+		`UPDATE audit_chain SET verify_result = '{"ok": false, "problem_count": 2}', verified_at = now()`,
+		`INSERT INTO privacy_requests (kind, subject, identifiers, received_at, due_at) VALUES
+		 ('export', 'a', '{abc}', now() - interval '40 days', now() - interval '9 days'),
+		 ('erase', 'b', '{bcd}', now() - interval '27 days', now() + interval '3 days'),
+		 ('erase', 'c', '{cde}', now(), now() + interval '1 month')`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	as, err := s.compliance(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := keys(as); !slices.Equal(got, []string{"audit_chain_broken", "audit_unsealed", "privacy_due_soon", "privacy_overdue"}) {
+		t.Fatalf("alerts %v", got)
+	}
+	for _, a := range as {
+		if a.Key == "privacy_due_soon" && (a.Details["count"] != 1 || a.Details["open"] != 3) {
+			t.Errorf("due soon %v", a.Details)
+		}
+	}
+}

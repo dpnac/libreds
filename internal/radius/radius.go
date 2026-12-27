@@ -38,8 +38,6 @@ import (
 )
 
 const (
-	// eventRetention is how long authentications are kept.
-	eventRetention = 90 * 24 * time.Hour
 	// maxEvents is the most events taken from one report.
 	maxEvents = 1000
 	// certRenew: a server certificate expiring sooner is replaced.
@@ -212,13 +210,10 @@ type Service struct {
 	// EAP-TLS accepts (smartcard.Service.RADIUSCertificates); nil: none.
 	Certificates func(ctx context.Context) (string, []dcproto.RADIUSCertificate, error)
 
-	mu        sync.Mutex
-	cachedAt  time.Time
-	users     []directory.User
-	groups    []directory.Group
-	lastPurge time.Time
-	// lastTPurge: the TACACS+ events' (tacacs.go).
-	lastTPurge time.Time
+	mu       sync.Mutex
+	cachedAt time.Time
+	users    []directory.User
+	groups   []directory.Group
 }
 
 // New returns a Service.
@@ -1062,23 +1057,7 @@ func (s *Service) record(ctx context.Context, c Controller, rep *dcproto.RADIUSR
 			return fmt.Errorf("record RADIUS events: %w", err)
 		}
 	}
-	return s.purge(ctx)
-}
-
-// purge deletes old events, at most hourly.
-func (s *Service) purge(ctx context.Context) error {
-	s.mu.Lock()
-	due := s.now().Sub(s.lastPurge) > time.Hour
-	if due {
-		s.lastPurge = s.now()
-	}
-	s.mu.Unlock()
-	if !due {
-		return nil
-	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM radius_events WHERE at < $1`, s.now().Add(-eventRetention)); err != nil {
-		return fmt.Errorf("purge RADIUS events: %w", err)
-	}
+	// Kept as long as the retention settings say (internal/compliance).
 	return nil
 }
 

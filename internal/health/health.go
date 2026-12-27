@@ -97,8 +97,6 @@ const (
 	deviceSilent = 72 * time.Hour
 	// webhookFailures: consecutive failures before an alert.
 	webhookFailures = 3
-	// keepResolved: resolved alerts listed and kept.
-	keepResolved = 7 * 24 * time.Hour
 	// maxNames listed in an aggregated alert.
 	maxNames = 20
 )
@@ -109,7 +107,7 @@ func (s *Service) Check(ctx context.Context) ([]Alert, error) {
 	var errs []error
 	for _, check := range []func(context.Context) ([]Alert, error){
 		s.controllers, s.certificates, s.backups, s.tasks, s.mail, s.webhooks, s.devices, s.radius,
-		s.singleSignOn, s.export, s.updates,
+		s.singleSignOn, s.export, s.updates, s.compliance,
 	} {
 		as, err := check(ctx)
 		if err != nil {
@@ -194,10 +192,8 @@ ON CONFLICT (key) DO UPDATE SET kind = $2, subject = $3, severity = $4, domain =
 			a.ResolvedAt = &now
 			resolved = append(resolved, a)
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM health_alerts WHERE resolved_at < $1`, now.Add(-keepResolved))
-		if err != nil {
-			return fmt.Errorf("prune health alerts: %w", err)
-		}
+		// Resolved alerts are kept as long as the retention settings say
+		// (internal/compliance).
 		return nil
 	})
 	if err != nil {

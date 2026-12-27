@@ -381,15 +381,6 @@ func TestService(t *testing.T) {
 	if _, err := s.Get(ctx, all.Webhook.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted: %v", err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE webhook_deliveries SET finished_at = now() - interval '31 days'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Prune(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if ds := deliveries(t, s, users.Webhook.ID); len(ds) != 0 {
-		t.Fatalf("pruned: %v", ds)
-	}
 	var audits []string
 	rows, _ := s.pool.Query(ctx, `SELECT action || ':' || outcome || ':' || target_name FROM audit_events WHERE action LIKE 'webhook.%' ORDER BY id`)
 	for rows.Next() {

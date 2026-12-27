@@ -90,6 +90,7 @@ export const nav: NavGroup[] = [
 			{ path: '/api-webhooks', label: 'API & webhooks', phase: 1 },
 			{ path: '/branding', label: 'Personnalisation', phase: 1, perm: 'system.read' },
 			{ path: '/audit', label: 'Journal d’audit', phase: 1, perm: 'audit.read' },
+			{ path: '/compliance', label: 'Conformité (RGPD, NIS2)', phase: 1, perm: 'audit.read' },
 			{ path: '/settings', label: 'Paramètres', phase: 1, perm: 'system.read' }
 		]
 	},

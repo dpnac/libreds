@@ -21,6 +21,7 @@ import (
 	"github.com/dpnac/libreds/internal/auth"
 	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
+	"github.com/dpnac/libreds/internal/compliance"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
@@ -120,6 +121,8 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 	dir.SetManagedGroups(autoSvc)
 	backupSvc := backup.New(pool, box, backup.Paths{DataDir: cfg.DataDir, ConfigDir: t.TempDir()}, log)
 	backupSvc.TestFolderRoots = []string{filepath.Join(cfg.DataDir, "..")}
+	complianceSvc := compliance.New(pool, box)
+	complianceSvc.Dir = dir
 	s, err := New(Options{
 		Config: cfg, Pool: pool, Auth: auth.NewService(pool, box, cfg.Auth),
 		DC: dcSvc, Queue: queue, Log: log, Version: "test", Endpoints: ep,
@@ -136,6 +139,7 @@ func newEnv(t *testing.T, useTLS bool) *testEnv {
 		Webhooks:   webhooks.New(pool, box),
 		GELF:       gelf.New(pool),
 		Health:     health.New(pool),
+		Compliance: complianceSvc,
 	})
 	if err != nil {
 		t.Fatal(err)

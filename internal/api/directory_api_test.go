@@ -64,6 +64,9 @@ func (e *testEnv) useTestDirectory() {
 		dir := e.server.dir
 		e.server.smartcard.Dir = func(context.Context) (smartcard.Directory, error) { return dir, nil }
 	}
+	if e.server.compliance != nil {
+		e.server.compliance.Dir = e.server.dir
+	}
 	domain := os.Getenv("LIBREDS_TEST_SAMBA_DOMAIN")
 	box := e.server.devices.Box
 	e.server.devices = devices.New(e.pool, func(context.Context) (devices.Directory, error) { return d, nil },

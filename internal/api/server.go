@@ -29,6 +29,7 @@ import (
 	"github.com/dpnac/libreds/internal/autogroups"
 	"github.com/dpnac/libreds/internal/backup"
 	"github.com/dpnac/libreds/internal/branding"
+	"github.com/dpnac/libreds/internal/compliance"
 	"github.com/dpnac/libreds/internal/config"
 	"github.com/dpnac/libreds/internal/dc"
 	"github.com/dpnac/libreds/internal/devices"
@@ -116,6 +117,9 @@ type Options struct {
 	// Upgrades installs the new versions (primary only; nil: the update
 	// routes answer 404).
 	Upgrades *upgrade.Service
+	// Compliance: audit chain, retention, requests of the persons (nil:
+	// not available).
+	Compliance *compliance.Service
 	// AgentDir holds the agent installers and libreds-cli for Windows,
 	// served by the console (default /usr/share/libreds/agent).
 	AgentDir string
@@ -165,6 +169,7 @@ type Server struct {
 	mail       *mail.Service
 	backup     *backup.Service
 	upgrades   *upgrade.Service
+	compliance *compliance.Service
 	agentMSI   *agentFile
 	// cliWindows: libreds-cli for Windows, offered in Mon espace.
 	cliWindows *agentFile
@@ -204,6 +209,7 @@ func New(o Options) (*Server, error) {
 		mail:       o.Mail,
 		backup:     o.Backups,
 		upgrades:   o.Upgrades,
+		compliance: o.Compliance,
 		smartcard:  o.SmartCard,
 		agentMSI:   newAgentFile(o.AgentDir, "libreds-agent-windows-amd64.msi"),
 		cliWindows: newAgentFile(o.AgentDir, "libreds-cli-windows-amd64.exe"),
@@ -420,6 +426,21 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/updates/check", access: full, perm: rbac.SettingsWrite, limited: true, handler: s.checkUpdates},
 		{method: "POST", path: "/updates/console", access: full, perm: rbac.UpdatesInstall, limited: true, handler: s.updateConsole},
 		{method: "POST", path: "/updates/controllers/{id}", access: full, perm: rbac.UpdatesInstall, limited: true, handler: s.updateController},
+
+		// Compliance: audit chain, retention, requests of the persons.
+		{method: "GET", path: "/compliance", access: full, perm: rbac.AuditRead, handler: s.getCompliance},
+		{method: "POST", path: "/compliance/verify", access: full, perm: rbac.AuditRead, limited: true, handler: s.verifyCompliance},
+		{method: "GET", path: "/compliance/anchors", access: full, perm: rbac.AuditRead, handler: s.listAnchors},
+		{method: "PUT", path: "/compliance/retention", access: full, perm: rbac.SettingsWrite, handler: s.updateRetention},
+		{method: "GET", path: "/privacy/requests", access: full, perm: rbac.PrivacyManage, handler: s.listPrivacyRequests},
+		{method: "POST", path: "/privacy/requests", access: full, perm: rbac.PrivacyManage, handler: s.createPrivacyRequest},
+		{method: "GET", path: "/privacy/requests/{id}", access: full, perm: rbac.PrivacyManage, handler: s.getPrivacyRequest},
+		{method: "PATCH", path: "/privacy/requests/{id}", access: full, perm: rbac.PrivacyManage, handler: s.updatePrivacyRequest},
+		{method: "POST", path: "/privacy/requests/{id}/extend", access: full, perm: rbac.PrivacyManage, handler: s.extendPrivacyRequest},
+		{method: "POST", path: "/privacy/requests/{id}/reject", access: full, perm: rbac.PrivacyManage, handler: s.rejectPrivacyRequest},
+		{method: "POST", path: "/privacy/requests/{id}/complete", access: full, perm: rbac.PrivacyManage, handler: s.completePrivacyRequest},
+		{method: "POST", path: "/privacy/requests/{id}/export", access: full, perm: rbac.PrivacyManage, limited: true, handler: s.exportPrivacyRequest},
+		{method: "POST", path: "/privacy/requests/{id}/erase", access: full, perm: rbac.PrivacyManage, limited: true, handler: s.erasePrivacyRequest},
 		{method: "GET", path: "/backups/runs/{id}", access: full, perm: rbac.SystemRead, handler: s.backupRun},
 		{method: "GET", path: "/backups/runs/{id}/download", access: full, perm: rbac.BackupsWrite, handler: s.downloadBackup},
 		{method: "GET", path: "/endpoints", access: full, perm: rbac.SystemRead, handler: s.listEndpoints},

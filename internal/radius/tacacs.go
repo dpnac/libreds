@@ -841,22 +841,7 @@ func (s *Service) recordTACACS(ctx context.Context, c Controller, rep *dcproto.T
 			return fmt.Errorf("record TACACS+ events: %w", err)
 		}
 	}
-	return s.purgeTACACS(ctx)
-}
-
-func (s *Service) purgeTACACS(ctx context.Context) error {
-	s.mu.Lock()
-	due := s.now().Sub(s.lastTPurge) > time.Hour
-	if due {
-		s.lastTPurge = s.now()
-	}
-	s.mu.Unlock()
-	if !due {
-		return nil
-	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM tacacs_events WHERE at < $1`, s.now().Add(-eventRetention)); err != nil {
-		return fmt.Errorf("purge TACACS+ events: %w", err)
-	}
+	// Kept as long as the retention settings say (internal/compliance).
 	return nil
 }
 

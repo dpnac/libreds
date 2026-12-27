@@ -600,6 +600,22 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   les participants avec service de déconnexion dans `saml_logouts` (jeton haché) → `/saml/logout?t=` → `StartLogout`.
   `PurgeSessions` purge aussi requêtes et déconnexions expirées. Test réel : `TestSAMLAPI` (fournisseur de service
   `crewjam/saml` simulé). Console : `web/src/routes/sso` (`saml.ts` lit les métadonnées). Doc `docs/sso-saml.md`.
+- Conformité RGPD / NIS2 (0.20.0, migration `0054`, tables `audit_chain` à une ligne, `audit_pending`, `audit_seals`,
+  `audit_anchors`, `retention_settings` à une ligne, `privacy_requests`) : `internal/compliance`. Chaîne : déclencheur
+  `audit_events_pending` → `Seal` (primaire, 2 s, `FOR UPDATE` sur `audit_chain`) ; maillon = SHA-256 (domaine, précédent,
+  numéro, champs techniques, `pii_hash`) ; `pii_hash` = SHA-256 salé des champs nominatifs (salt NULL + `erased_by` après
+  effacement). `audit_events_immutable` refuse UPDATE/DELETE sauf `set_config('libreds.audit_pseudonymize'|'libreds.audit_purge',
+  'on', true)` : ne jamais modifier `audit_events` autrement. Ancrages Ed25519 (clé scellée, données associées `audit-anchor`,
+  message `AnchorMessage`) : quotidien = événement `audit.anchor` (GELF, webhooks), purge = point de départ de `Verify`.
+  `Run` : scellement, puis chaque jour purge (après `purge_after`), ancrage, vérification (`StartVerify`, résultat dans
+  `audit_chain.verify_result`). Conservation (`Purge`) : `audit_days` (audit, demandes closes), `network_days` (RADIUS,
+  TACACS+), `delivery_days` (webhooks, GELF, alertes résolues, mises à jour, sauvegardes) ; plus de purge dans les modules.
+  Demandes (`privacy.manage`, « * » seulement, hors `Known`) : échéance 1 mois, une prolongation à 3 ; `ExportData` ;
+  `Erase` (compte absent de l'annuaire, identifiants libres, pas de compte de la console ; `current_code`) supprime les
+  données propres, oublie la corbeille, remplace les identifiants par `pseudonym` (HMAC, clé `audit-pseudonym`) dans les
+  journaux et colonnes d'auteurs (`replacer` : mots entiers, ≥ 3 caractères ; `personalKeys` vidés pour les événements du
+  compte). Alertes `audit_chain_broken`, `audit_unsealed`, `privacy_overdue`, `privacy_due_soon`. Console
+  `web/src/routes/compliance`. Doc `docs/conformite.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

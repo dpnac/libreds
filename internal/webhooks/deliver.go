@@ -39,8 +39,6 @@ const (
 	maxAttempts = 8
 	// claimBatch: deliveries taken at each round.
 	claimBatch = 50
-	// keepFinished: how long sent and failed deliveries are listed.
-	keepFinished = 30 * 24 * time.Hour
 )
 
 // backoff[n] is the wait after the n+1-th failed attempt.
@@ -525,22 +523,11 @@ WHERE id = $1`, hook, status, a.Error)
 	})
 }
 
-// Prune deletes the deliveries finished more than 30 days ago.
-func (s *Service) Prune(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM webhook_deliveries WHERE state <> 'pending' AND finished_at < now() - make_interval(secs => $1)`,
-		keepFinished.Seconds())
-	if err != nil {
-		return fmt.Errorf("prune deliveries: %w", err)
-	}
-	return nil
-}
-
-// Run sends the deliveries every interval until ctx ends, and prunes the
-// old ones every hour.
+// Run sends the deliveries every interval until ctx ends. The finished
+// ones are kept as long as the retention settings say (internal/compliance).
 func (s *Service) Run(ctx context.Context, interval time.Duration, warn func(msg string, args ...any)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	var pruned time.Time
 	for {
 		for {
 			n, err := s.DeliverDue(ctx)
@@ -551,12 +538,6 @@ func (s *Service) Run(ctx context.Context, interval time.Duration, warn func(msg
 			if n < claimBatch || ctx.Err() != nil {
 				break
 			}
-		}
-		if time.Since(pruned) > time.Hour {
-			if err := s.Prune(ctx); err != nil {
-				warn("webhook deliveries not pruned", "err", err)
-			}
-			pruned = time.Now()
 		}
 		select {
 		case <-ctx.Done():

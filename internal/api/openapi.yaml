@@ -45,6 +45,11 @@ tags:
       New versions of LibreDS installed from the console: the console's host through
       libreds-update.service (the only root unit, LibreDS packages only), then each controller's host
       through its companion; a backup first, one update at a time.
+  - name: compliance
+    description: >
+      GDPR / NIS2: the audit log sealed into a hash chain anchored by signed checkpoints (daily and
+      before each purge), retention per log, and the requests of the persons (export, erasure) with
+      their deadline.
   - name: endpoints
     description: >
       Public host names served by the console with a certificate from an
@@ -6188,6 +6193,331 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /compliance:
+    get:
+      tags: [compliance]
+      operationId: getCompliance
+      summary: State of the audit chain, retention and requests of the persons
+      description: >
+        The chain (links since the start, first one kept, events not sealed yet, public key of the
+        anchors in PEM with its fingerprint, last daily anchor, last purge anchor where the
+        verification starts, last verification), the retention and the open requests (due within
+        7 days, overdue).
+      x-permission: audit.read
+      responses:
+        "200":
+          description: Compliance overview
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ComplianceOverview" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /compliance/verify:
+    post:
+      tags: [compliance]
+      operationId: verifyCompliance
+      summary: Verify the whole audit chain
+      description: >
+        Starts a verification in the background (409 verification_running if one is under way); the
+        result is in GET /compliance (`chain.verification`). It runs by itself once a day. Problems:
+        gap (an event deleted), altered (an event changed), broken (a link changed), anchor_mismatch,
+        anchor_signature, head_mismatch (the last events deleted), unsealed, unexplained_erasure.
+      x-permission: audit.read
+      responses:
+        "202":
+          description: Verification started
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  verifying: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /compliance/anchors:
+    get:
+      tags: [compliance]
+      operationId: listAnchors
+      summary: Signed anchors of the audit chain
+      description: >
+        The 200 latest anchors. The signed message is
+        "libreds-audit-anchor-v1\n<kind>\n<seq>\n<hash>\n<signed_at RFC 3339 UTC>\n" (Ed25519, key of
+        GET /compliance); daily anchors are also recorded as audit.anchor events, sent to GELF and
+        the webhooks.
+      x-permission: audit.read
+      responses:
+        "200":
+          description: Anchors, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  anchors:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditAnchor" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /compliance/retention:
+    put:
+      tags: [compliance]
+      operationId: updateRetention
+      summary: Change the retention of the logs
+      description: >
+        Days kept (absent: unchanged): audit_days (audit and sign-ins, closed requests of the
+        persons; 90–3650), network_days (RADIUS and TACACS+, 7–3650), delivery_days (webhook
+        deliveries, GELF queue, resolved health alerts, updates, backup history; 7–3650). 422 validation_failed with
+        `range`. Purged once a day; audit retention.update, then retention.purge.
+      x-permission: settings.write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionInput" }
+      responses:
+        "200":
+          description: Retention
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Retention" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /privacy/requests:
+    get:
+      tags: [compliance]
+      operationId: listPrivacyRequests
+      summary: Requests of the persons
+      x-permission: privacy.manage
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, done, rejected] }
+      responses:
+        "200":
+          description: Requests, open first by deadline
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requests:
+                    type: array
+                    items: { $ref: "#/components/schemas/PrivacyRequest" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [compliance]
+      operationId: createPrivacyRequest
+      summary: Record a request of a person
+      description: >
+        `export` (right of access) or `erase` (right to erasure). `subject_id`: objectGUID of the
+        account (present for an export, deleted for an erasure: `still_present`, `not_found`), whose
+        logins, addresses and names are added to `identifiers` (30 at most, 3 to 256 characters). Due
+        one month after `received_at` (default now, at most one year ago). Audit privacy.create.
+      x-permission: privacy.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrivacyRequestInput" }
+      responses:
+        "201":
+          description: Request created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    get:
+      tags: [compliance]
+      operationId: getPrivacyRequest
+      summary: A request of a person
+      x-permission: privacy.manage
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [compliance]
+      operationId: updatePrivacyRequest
+      summary: Change the subject, identifiers or notes of an open request
+      description: >
+        `kind`, `subject_id` and `received_at` cannot change (422 `read_only`); 409 request_closed.
+        Audit privacy.update.
+      x-permission: privacy.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrivacyRequestInput" }
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}/extend:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    post:
+      tags: [compliance]
+      operationId: extendPrivacyRequest
+      summary: Extend the deadline to three months
+      description: Once (409 already_extended), with a reason. Audit privacy.extend.
+      x-permission: privacy.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrivacyReason" }
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}/reject:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    post:
+      tags: [compliance]
+      operationId: rejectPrivacyRequest
+      summary: Close a request without acting on it
+      description: With a reason (identity not verified, request unfounded…). Audit privacy.reject.
+      x-permission: privacy.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PrivacyReason" }
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}/complete:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    post:
+      tags: [compliance]
+      operationId: completePrivacyRequest
+      summary: Close an export once the data was given
+      description: Export requests only (409 wrong_kind), after an export (409 not_exported). Audit privacy.complete.
+      x-permission: privacy.manage
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}/export:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    post:
+      tags: [compliance]
+      operationId: exportPrivacyRequest
+      summary: Data LibreDS keeps about the person
+      description: >
+        A JSON file (attachment) for an open export request: the directory account (attributes and
+        groups) if it is present, app passwords, sessions, second factors, SSH keys and certificates,
+        smart cards, elevations (never a secret), audit events, RADIUS and TACACS+ events naming the
+        identifiers (10 000 rows at most per part: `truncated`). Audit privacy.export.
+      x-permission: privacy.manage
+      responses:
+        "200":
+          description: Export
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyExport" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /privacy/requests/{id}/erase:
+    parameters:
+      - { $ref: "#/components/parameters/PrivacyRequestID" }
+    post:
+      tags: [compliance]
+      operationId: erasePrivacyRequest
+      summary: Erase what LibreDS keeps about a person
+      description: >
+        For an erase request whose account was deleted from the directory (409 subject_present) and
+        whose identifiers no other account nor console account bears (409 identifier_in_use with
+        `details.identifier` and `details.login`, console_account). Deletes the person's own data (app
+        passwords, sessions, second factors, SSH keys, smart cards: certificates revoked) and the copy
+        of the recycle bin, then replaces the identifiers by a stable pseudonym in the logs (audit,
+        RADIUS, TACACS+, alerts, names of actors); the chain stays verifiable (its links cover a hash
+        of these fields). The request ends done, its subject replaced by the pseudonym. Needs a code
+        of the caller's second factor (`current_code`); 403 interactive_only for a service account.
+        Audit privacy.erase (pseudonym and counts only).
+      x-permission: privacy.manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CurrentCode" }
+      responses:
+        "200":
+          description: Request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PrivacyRequest" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /updates:
     get:
       tags: [updates]
@@ -7416,6 +7746,11 @@ components:
           scopes: {}
 
   parameters:
+    PrivacyRequestID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ControllerID:
       name: id
       in: path
@@ -7822,6 +8157,153 @@ components:
         secret_key: { type: string, writeOnly: true }
         reset_host_key: { type: boolean }
         new_key: { type: boolean }
+    CurrentCode:
+      type: object
+      required: [current_code]
+      properties:
+        current_code: { type: string, description: Code of the caller's authenticator app or a recovery code }
+    AuditAnchor:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [daily, purge] }
+        seq: { type: integer, format: int64, description: Last link covered }
+        hash: { type: string, description: Hash of that link (hexadecimal) }
+        signed_at: { type: string, format: date-time }
+        signature: { type: string, format: byte, description: Ed25519 signature (base64) }
+        purged: { type: integer, format: int64, description: Events purged up to this anchor (purge anchors) }
+    AuditProblem:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum: [gap, altered, broken, anchor_mismatch, anchor_signature, head_mismatch, unsealed, unexplained_erasure]
+        seq: { type: integer, format: int64 }
+        event_id: { type: integer, format: int64 }
+        count: { type: integer, format: int64 }
+    AuditVerification:
+      type: object
+      properties:
+        ok: { type: boolean }
+        checked: { type: integer, format: int64 }
+        from_seq: { type: integer, format: int64 }
+        to_seq: { type: integer, format: int64 }
+        pseudonymized: { type: integer, format: int64, description: Links of events pseudonymized by an erasure }
+        anchors: { type: integer }
+        problems:
+          type: array
+          description: The first 50
+          items: { $ref: "#/components/schemas/AuditProblem" }
+        problem_count: { type: integer }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    Retention:
+      type: object
+      properties:
+        audit_days: { type: integer }
+        network_days: { type: integer }
+        delivery_days: { type: integer }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+        last_purge_at: { type: string, format: date-time }
+        last_purge:
+          type: object
+          description: Rows deleted by the last purge, per log
+          additionalProperties: true
+    RetentionInput:
+      type: object
+      properties:
+        audit_days: { type: integer, minimum: 90, maximum: 3650 }
+        network_days: { type: integer, minimum: 7, maximum: 3650 }
+        delivery_days: { type: integer, minimum: 7, maximum: 3650 }
+    ComplianceOverview:
+      type: object
+      properties:
+        chain:
+          type: object
+          properties:
+            head_seq: { type: integer, format: int64 }
+            first_seq: { type: integer, format: int64 }
+            pending: { type: integer, format: int64 }
+            public_key: { type: string, description: Ed25519 public key of the anchors (PEM) }
+            fingerprint: { type: string }
+            last_anchor: { $ref: "#/components/schemas/AuditAnchor" }
+            start_anchor: { $ref: "#/components/schemas/AuditAnchor" }
+            verifying: { type: boolean }
+            verified_at: { type: string, format: date-time }
+            verification: { $ref: "#/components/schemas/AuditVerification" }
+        retention: { $ref: "#/components/schemas/Retention" }
+        requests:
+          type: object
+          properties:
+            open: { type: integer }
+            due_soon: { type: integer }
+            overdue: { type: integer }
+    PrivacyRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [export, erase] }
+        status: { type: string, enum: [open, done, rejected] }
+        subject: { type: string }
+        subject_id: { type: string }
+        identifiers: { type: array, items: { type: string } }
+        pseudonym: { type: string }
+        received_at: { type: string, format: date-time }
+        due_at: { type: string, format: date-time }
+        extended: { type: boolean }
+        extension_reason: { type: string }
+        notes: { type: string }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        exported_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        closed_by: { type: string }
+        reason: { type: string }
+        result:
+          type: object
+          description: "Erasure: pseudonym, recycle_bin, rows deleted and replaced per table"
+          additionalProperties: true
+        overdue: { type: boolean }
+    PrivacyRequestInput:
+      type: object
+      properties:
+        kind: { type: string, enum: [export, erase] }
+        subject_id: { type: string, description: objectGUID of the account }
+        subject: { type: string }
+        identifiers: { type: array, maxItems: 30, items: { type: string } }
+        received_at: { type: string, format: date-time }
+        notes: { type: string, maxLength: 4000 }
+    PrivacyReason:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 1000 }
+    PrivacyExport:
+      type: object
+      properties:
+        format: { type: string, enum: [libreds-export-v1] }
+        generated_at: { type: string, format: date-time }
+        request_id: { type: string, format: uuid }
+        received_at: { type: string, format: date-time }
+        subject: { type: string }
+        identifiers: { type: array, items: { type: string } }
+        account:
+          type: object
+          properties:
+            attributes: { type: array, items: { $ref: "#/components/schemas/DirectoryAttribute" } }
+            groups: { type: array, items: { type: string } }
+        app_passwords: { type: array, items: { type: object, additionalProperties: true } }
+        sessions: { type: array, items: { type: object, additionalProperties: true } }
+        mfa: { type: array, items: { type: object, additionalProperties: true } }
+        ssh_keys: { type: array, items: { type: object, additionalProperties: true } }
+        ssh_certificates: { type: array, items: { type: object, additionalProperties: true } }
+        smart_cards: { type: array, items: { type: object, additionalProperties: true } }
+        elevations: { type: array, items: { type: object, additionalProperties: true } }
+        audit: { type: array, items: { type: object, additionalProperties: true } }
+        radius: { type: array, items: { type: object, additionalProperties: true } }
+        tacacs: { type: array, items: { type: object, additionalProperties: true } }
+        truncated: { type: array, items: { type: string } }
     UpdateInput:
       type: object
       required: [current_code]

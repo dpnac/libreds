@@ -143,7 +143,15 @@ const errors: Record<string, string> = {
 	controller_current: 'Ce contrôleur a déjà la version de la console.',
 	local_controller: 'Ce contrôleur est sur le serveur de la console : il est mis à jour avec elle.',
 	controller_inactive: 'Ce contrôleur n’est pas actif.',
-	not_available: 'Fonction indisponible sur cette console.'
+	not_available: 'Fonction indisponible sur cette console.',
+	verification_running: 'Une vérification du journal est déjà en cours.',
+	request_closed: 'Cette demande est close.',
+	wrong_kind: 'Action impossible pour ce type de demande.',
+	already_extended: 'Le délai a déjà été prolongé une fois.',
+	not_exported: 'Exportez d’abord les données de la personne.',
+	subject_present: 'Le compte existe encore dans l’annuaire : supprimez-le d’abord.',
+	console_account: 'Un compte d’administration de la console porte ces identifiants : supprimez-le d’abord.',
+	identifier_in_use: 'Un identifiant de la demande appartient à un autre compte de l’annuaire.'
 };
 
 export function errorMessage(err: unknown): string {
@@ -322,6 +330,16 @@ export const actionLabels: Record<string, string> = {
 	'update.check': 'Recherche de mises à jour',
 	'update.start': 'Mise à jour lancée',
 	'update.finish': 'Mise à jour terminée',
+	'audit.anchor': 'Point d’ancrage du journal signé',
+	'retention.update': 'Durées de conservation modifiées',
+	'retention.purge': 'Journaux expirés purgés',
+	'privacy.create': 'Demande de personne enregistrée',
+	'privacy.update': 'Demande de personne modifiée',
+	'privacy.extend': 'Délai d’une demande prolongé',
+	'privacy.reject': 'Demande de personne refusée',
+	'privacy.export': 'Données d’une personne exportées',
+	'privacy.complete': 'Demande d’accès close',
+	'privacy.erase': 'Données d’une personne effacées',
 	'backup.run': 'Sauvegarde terminée',
 	'backup.download': 'Archive de sauvegarde téléchargée',
 	'backup.restore_test': 'Restauration testée',
@@ -796,7 +814,8 @@ export const alertDomains: Record<string, string> = {
 	network: 'RADIUS / TACACS+',
 	sso: 'SSO',
 	export: 'Export',
-	updates: 'Mises à jour'
+	updates: 'Mises à jour',
+	compliance: 'Conformité'
 };
 
 export const alertSeverities: Record<string, [string, string]> = {
@@ -838,6 +857,10 @@ export function alertText(a: { kind: string; subject?: string; message: string; 
 		case 'gelf_failing': return `Export Graylog en échec : ${gelfErrors[String(d.error ?? '')] ?? String(d.error ?? '')}`;
 		case 'gelf_dropped': return `${n('dropped')} événement(s) non exporté(s) : file d’attente pleine`;
 		case 'update_available': return `LibreDS ${String(d.latest ?? '')} est disponible`;
+		case 'audit_chain_broken': return `Journal d’audit : la vérification a trouvé ${n('problems')} anomalie(s)`;
+		case 'audit_unsealed': return `${n('count')} événement(s) d’audit attendent d’être scellés depuis plus de 15 min`;
+		case 'privacy_overdue': return `${n('count')} demande(s) de personnes en retard`;
+		case 'privacy_due_soon': return `${n('count')} demande(s) de personnes à traiter sous 7 jours`;
 	}
 	return a.message;
 }
