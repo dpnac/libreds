@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Sign-in of directory users: Mon espace and the applications of the
-	// single sign-on (Hydra sends the browser here with a login_challenge).
+	// single sign-on (Hydra sends the browser here with a login_challenge,
+	// the SAML identity provider with saml=<request>).
 	import { goto, replaceState } from '$app/navigation';
 	import { page } from '$app/state';
 	import { api, ApiError, type SSOStatus, type Stage, type UserSignIn, type UserStage } from '#lib/api.ts';
@@ -16,6 +17,7 @@
 	type Step = 'loading' | 'disabled' | 'fatal' | 'credentials' | 'mfa' | 'password' | 'enroll' | 'codes' | 'redirect' | 'card';
 
 	const challenge = page.url.searchParams.get('login_challenge') ?? '';
+	const samlRequest = page.url.searchParams.get('saml') ?? '';
 	// Page of Mon espace to come back to after the sign-in (local paths only).
 	const back = (() => {
 		const r = page.url.searchParams.get('retour') ?? '';
@@ -140,6 +142,13 @@
 				fail(e);
 				return;
 			}
+		} else if (samlRequest) {
+			try {
+				app = (await api<{ app: { id: string; name: string } }>('GET', '/sign-in/saml?request=' + encodeURIComponent(samlRequest))).app;
+			} catch (e) {
+				fail(e);
+				return;
+			}
 		}
 		if (certError) {
 			// Shown once: a reload does not bring it back.
@@ -171,13 +180,15 @@
 			step = stage;
 			return;
 		}
-		if (!challenge) {
+		if (!challenge && !samlRequest) {
 			goto(back, { replaceState: true });
 			return;
 		}
 		step = 'redirect';
 		try {
-			const r = await api<{ redirect_to: string }>('POST', '/sign-in/login', { challenge });
+			const r = challenge
+				? await api<{ redirect_to: string }>('POST', '/sign-in/login', { challenge })
+				: await api<{ redirect_to: string }>('POST', '/sign-in/saml', { request: samlRequest });
 			window.location.assign(r.redirect_to);
 		} catch (e) {
 			// The application asks to sign in again (prompt=login, max_age):
@@ -303,7 +314,7 @@
 			<div class="alert info">L’authentification unique n’est pas activée sur ce serveur. Contactez votre administrateur.</div>
 		{:else if step === 'fatal'}
 			<div class="alert error" role="alert">{error}</div>
-			{#if !challenge}<button type="button" class="btn" onclick={() => window.location.reload()}>Réessayer</button>{/if}
+			{#if !challenge && !samlRequest}<button type="button" class="btn" onclick={() => window.location.reload()}>Réessayer</button>{/if}
 		{:else if step === 'credentials'}
 			<form class="stack" onsubmit={signIn}>
 				{#if branding.value.welcome_text}<p class="welcome">{branding.value.welcome_text}</p>{/if}

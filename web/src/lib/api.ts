@@ -780,7 +780,33 @@ export interface EligibleRule {
 
 // ------------------------------------------------------------ single sign-on
 
-export type ClientKind = 'web' | 'spa' | 'service';
+export type ClientKind = 'web' | 'spa' | 'service' | 'saml';
+
+/** SAML settings of an application (kind saml). */
+export interface SAMLConfig {
+	entity_id: string;
+	slo_url: string;
+	slo_binding: 'redirect' | 'post';
+	certificate: string;
+	certificate_subject?: string;
+	certificate_expires?: string;
+	name_id: 'email' | 'persistent' | 'login' | 'upn';
+	attributes: 'basic' | 'oid' | 'claims';
+	signing: 'both' | 'assertion' | 'response';
+	encrypt: boolean;
+	signed_requests: boolean;
+}
+
+/** The SAML identity provider of LibreDS. */
+export interface SAMLIdentityProvider {
+	entity_id: string;
+	metadata_url: string;
+	sso_url: string;
+	slo_url: string;
+	certificate: string;
+	sha256: string;
+	expires: string;
+}
 
 export interface SSOSettings {
 	enabled: boolean;
@@ -825,6 +851,7 @@ export interface SSOClient {
 	id: string;
 	name: string;
 	kind: ClientKind;
+	saml?: SAMLConfig;
 	redirect_uris: string[];
 	post_logout_uris: string[];
 	backchannel_logout_uri: string;

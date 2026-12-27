@@ -586,6 +586,20 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   (`console_outdated`), contrôleur local mis à jour avec la console. Permission `updates.install` (« * » seulement,
   hors `Known`) + `current_code` (`requireInteractive`, `confirmCode` de `handlers_sites.go`). Console
   `web/src/routes/updates`. Doc `docs/mises-a-jour.md`.
+- Applications SAML 2.0 (0.19.0, migration `0053`, tables `saml_clients` (une ligne par client `kind = 'saml'`, jamais
+  dans Hydra : `inHydra`), `saml_idp` à une ligne, `saml_requests`, `saml_participants`, `saml_logouts`) : fournisseur
+  d'identité `crewjam/saml` (BSD-2) dans `internal/sso/saml_*.go`, servi par LibreDS sur le primaire hors API
+  (`samlPages` dans `internal/api/handlers_saml.go` : `/saml/metadata|sso|slo|launch/{id}|continue/{id}|logout`, CSP
+  `sso.SAMLPageCSP`, `ssoAllowed` laisse passer `/saml`). Clé RSA 3072 scellée (données associées `saml-idp`), certificat
+  10 ans ; ACS = `redirect_uris` (HTTP-POST, la première pour l'IdP-initiated). `SAMLArrive` valide la demande (signature,
+  `IssueInstant` ≤ 90 s) puis la garde 15 min ; `AcceptSAML` (`POST /sign-in/saml`, étape `full`) refait `allowed`,
+  ForceAuthn (`ErrReauth`), accès conditionnel (`appCA`, `ErrStepUp`), reconstruit la demande gardée (sans `Validate`),
+  signe (`samlResponse`), note le participant (`sessionIndex` = empreinte de la session) et `sso.app_access` ;
+  `SAMLContinue` remet le formulaire une fois au navigateur de la session. SLO : `ServeSAMLSLO` (indice entité + NameID
+  dans le contexte, `samlSessions` traceur/invalideur, audit `sso.saml_logout`) ; `SignOut` et `Logout` (Hydra) gardent
+  les participants avec service de déconnexion dans `saml_logouts` (jeton haché) → `/saml/logout?t=` → `StartLogout`.
+  `PurgeSessions` purge aussi requêtes et déconnexions expirées. Test réel : `TestSAMLAPI` (fournisseur de service
+  `crewjam/saml` simulé). Console : `web/src/routes/sso` (`saml.ts` lit les métadonnées). Doc `docs/sso-saml.md`.
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

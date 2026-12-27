@@ -84,7 +84,7 @@ func (s *Server) ssoRoutes() *http.ServeMux {
 }
 
 // ssoAllowed tells whether a request may be served on a name restricted
-// to the single sign-on: the OpenID Connect endpoints, the sign-in pages
+// to the single sign-on: the OpenID Connect and SAML endpoints, the sign-in pages
 // and Mon espace with their API, and the API for service accounts. The
 // administration console and its API answer 404 there.
 func ssoAllowed(r *http.Request, admin *http.ServeMux) bool {
@@ -106,6 +106,8 @@ func ssoAllowed(r *http.Request, admin *http.ServeMux) bool {
 		}
 		_, pattern := admin.Handler(r)
 		return pattern != ""
+	case underPath(p, "/saml"):
+		return true
 	case underPath(p, "/connexion"), underPath(p, "/compte"),
 		strings.HasPrefix(p, "/_app/"), p == "/favicon.svg":
 		return true

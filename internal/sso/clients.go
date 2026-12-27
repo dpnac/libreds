@@ -76,6 +76,8 @@ type Client struct {
 	UpdatedAt         time.Time  `json:"updated_at"`
 	LastUsedAt        *time.Time `json:"last_used_at,omitempty"`
 	SyncError         string     `json:"sync_error,omitempty"`
+	// SAML is the SAML side of a SAML application (KindSAML).
+	SAML *SAMLConfig `json:"saml,omitempty"`
 }
 
 // ClientInput creates (Kind required) or updates a client; nil fields
@@ -93,6 +95,8 @@ type ClientInput struct {
 	ClientCredentials    *bool     `json:"client_credentials"`
 	Scopes               *[]string `json:"scopes"`
 	Enabled              *bool     `json:"enabled"`
+	// SAML sets the SAML side of a SAML application.
+	SAML *SAMLInput `json:"saml"`
 }
 
 const clientCols = `id, name, kind, redirect_uris, post_logout_uris, backchannel_logout_uri, home_url, allowed_groups::text[],
@@ -115,6 +119,9 @@ func (s *Service) Clients(ctx context.Context) ([]Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list sso clients: %w", err)
 	}
+	if err := attachSAML(ctx, s.pool, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -127,7 +134,11 @@ func (s *Service) Client(ctx context.Context, id string) (Client, error) {
 	if err != nil {
 		return Client{}, fmt.Errorf("get sso client: %w", err)
 	}
-	return c, nil
+	cs := []Client{c}
+	if err := attachSAML(ctx, s.pool, cs); err != nil {
+		return Client{}, err
+	}
+	return cs[0], nil
 }
 
 // slug makes a client id from a name: lower-case ASCII letters, digits
@@ -306,6 +317,14 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 	if in.Enabled != nil {
 		c.Enabled = *in.Enabled
 	}
+	if c.Kind == KindSAML {
+		if c.SAML == nil {
+			c.SAML = defaultSAML()
+		}
+		in.SAML.clean(c.SAML, fe)
+	} else if in.SAML != nil {
+		fe["saml"] = "not_allowed"
+	}
 	if c.Kind != KindWeb && c.ClientCredentials {
 		// Service accounts always have it; browser applications have
 		// no secret.
@@ -330,7 +349,7 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 			fe["scopes"] = "required"
 		}
 	} else {
-		if c.Kind == KindSPA && c.TokenAuth != TokenAuthBasic {
+		if (c.Kind == KindSPA || c.Kind == KindSAML) && c.TokenAuth != TokenAuthBasic {
 			// No secret to send.
 			fe["token_auth"] = "not_allowed"
 		}
@@ -339,6 +358,10 @@ func (in *ClientInput) clean(c *Client, creating bool) error {
 		}
 		if len(c.RedirectURIs) == 0 {
 			fe["redirect_uris"] = "required"
+		}
+		if c.Kind == KindSAML && (len(c.PostLogoutURIs) > 0 || c.BackchannelLogoutURI != "") {
+			// SAML single logout goes to SAML.SLOURL.
+			fe["post_logout_uris"] = "not_allowed"
 		}
 		if c.GroupsClaim == GroupsAllowed && len(c.AllowedGroups) == 0 {
 			// Nothing to filter on: every user may sign in.
@@ -420,7 +443,11 @@ func sameClient(a, b HydraClient) bool {
 		eq(a.AllowedCORSOrigins, b.AllowedCORSOrigins)
 }
 
-func hasSecret(kind string) bool { return kind != KindSPA }
+func hasSecret(kind string) bool { return kind != KindSPA && kind != KindSAML }
+
+// inHydra tells whether a client is an OAuth 2.0 client of Hydra; SAML
+// applications are served by LibreDS alone.
+func inHydra(kind string) bool { return kind != KindSAML }
 
 func hint(secret string) string { return secret[len(secret)-4:] }
 
@@ -428,7 +455,7 @@ func hint(secret string) string { return secret[len(secret)-4:] }
 // in Hydra; the secret (empty for browser applications) is returned once.
 func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, string, error) {
 	switch in.Kind {
-	case KindWeb, KindSPA, KindService:
+	case KindWeb, KindSPA, KindService, KindSAML:
 	default:
 		return Client{}, "", FieldErrors{"kind": "invalid"}
 	}
@@ -436,9 +463,12 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 	if err := in.clean(&c, true); err != nil {
 		return Client{}, "", err
 	}
-	h, err := s.hydra()
-	if err != nil {
-		return Client{}, "", err
+	var h *Admin
+	if inHydra(c.Kind) {
+		var err error
+		if h, err = s.hydra(); err != nil {
+			return Client{}, "", err
+		}
 	}
 	secret := ""
 	if hasSecret(c.Kind) {
@@ -451,7 +481,7 @@ func (s *Service) CreateClient(ctx context.Context, in ClientInput) (Client, str
 	}
 	actor := audit.ActorFrom(ctx).Name
 	var created Client
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		for i := 1; ; i++ {
 			id := base
 			if i > 1 {
@@ -483,10 +513,19 @@ RETURNING `+clientCols, id, c.Name, c.Kind, c.RedirectURIs, c.PostLogoutURIs, c.
 			}
 			break
 		}
+		if c.SAML != nil {
+			if err := saveSAML(ctx, tx, created.ID, c.SAML); err != nil {
+				return err
+			}
+			created.SAML = c.SAML
+		}
 		if err := audit.Record(ctx, tx, audit.Entry{
 			Action: "sso.client.create", TargetType: "sso_client", TargetID: created.ID, TargetName: created.Name, After: created,
 		}); err != nil {
 			return err //nolint:wrapcheck // already wrapped.
+		}
+		if h == nil {
+			return nil
 		}
 		hc := created.desired()
 		hc.ClientSecret = secret
@@ -512,8 +551,17 @@ func (s *Service) UpdateClient(ctx context.Context, id string, in ClientInput) (
 		if err != nil {
 			return fmt.Errorf("get sso client: %w", err)
 		}
+		bs := []Client{before}
+		if err := attachSAML(ctx, tx, bs); err != nil {
+			return err
+		}
+		before = bs[0]
 		next := before
 		next.RedirectURIs = slices.Clone(before.RedirectURIs)
+		if before.SAML != nil {
+			sc := *before.SAML
+			next.SAML = &sc
+		}
 		if err := in.clean(&next, false); err != nil {
 			return err
 		}
@@ -529,6 +577,12 @@ WHERE id = $1 RETURNING `+clientCols,
 		if err != nil {
 			return fmt.Errorf("update sso client: %w", err)
 		}
+		if next.SAML != nil {
+			if err := saveSAML(ctx, tx, id, next.SAML); err != nil {
+				return err
+			}
+			after.SAML = next.SAML
+		}
 		return audit.Record(ctx, tx, audit.Entry{
 			Action: "sso.client.update", TargetType: "sso_client", TargetID: id, TargetName: after.Name, Before: before, After: after,
 		})
@@ -536,9 +590,11 @@ WHERE id = $1 RETURNING `+clientCols,
 	if err != nil {
 		return Client{}, err //nolint:wrapcheck // wrapped above.
 	}
-	s.syncClient(ctx, after)
-	if before.Enabled && !after.Enabled {
-		s.revokeClient(ctx, id)
+	if inHydra(after.Kind) {
+		s.syncClient(ctx, after)
+		if before.Enabled && !after.Enabled {
+			s.revokeClient(ctx, id)
+		}
 	}
 	return s.Client(ctx, id)
 }
@@ -586,12 +642,22 @@ func (s *Service) RotateSecret(ctx context.Context, id string) (string, error) {
 // DeleteClient removes a client from LibreDS and Hydra; its tokens stop
 // working.
 func (s *Service) DeleteClient(ctx context.Context, id string) error {
+	kind := ""
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		c, err := scanClient(tx.QueryRow(ctx, `DELETE FROM sso_clients WHERE id = $1 RETURNING `+clientCols, id))
+		c, err := scanClient(tx.QueryRow(ctx, `SELECT `+clientCols+` FROM sso_clients WHERE id = $1 FOR UPDATE`, id))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
+			return fmt.Errorf("delete sso client: %w", err)
+		}
+		cs := []Client{c}
+		if err := attachSAML(ctx, tx, cs); err != nil {
+			return err
+		}
+		c = cs[0]
+		kind = c.Kind
+		if _, err := tx.Exec(ctx, `DELETE FROM sso_clients WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("delete sso client: %w", err)
 		}
 		if err := forgetCAApp(ctx, tx, id); err != nil {
@@ -604,7 +670,7 @@ func (s *Service) DeleteClient(ctx context.Context, id string) error {
 	if err != nil {
 		return err //nolint:wrapcheck // wrapped above.
 	}
-	if h, err := s.hydra(); err == nil {
+	if h, err := s.hydra(); err == nil && inHydra(kind) {
 		s.revokeClient(ctx, id)
 		if err := h.DeleteClient(ctx, id); err != nil {
 			s.log.Warn("sso: delete client in Hydra (retried by the reconciliation)", "client", id, "err", err)
@@ -674,6 +740,9 @@ func (s *Service) Reconcile(ctx context.Context) {
 		current[c.ClientID] = c
 	}
 	for _, c := range want {
+		if !inHydra(c.Kind) {
+			continue
+		}
 		d := c.desired()
 		got, ok := current[c.ID]
 		delete(current, c.ID)
@@ -730,6 +799,10 @@ UPDATE sso_clients SET last_used_at = now() WHERE id = $1 AND (last_used_at IS N
 func (c Client) LaunchURL() string {
 	if c.HomeURL != "" {
 		return c.HomeURL
+	}
+	if c.Kind == KindSAML {
+		// IdP-initiated sign-in, on the single sign-on's own name.
+		return SAMLLaunchPath + c.ID
 	}
 	if o := origins(c.RedirectURIs); len(o) > 0 {
 		return o[0] + "/"

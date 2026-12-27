@@ -573,10 +573,16 @@ func (s *Server) userSession(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) userSignOut(w http.ResponseWriter, r *http.Request) error {
-	if err := s.sso.EndSession(r.Context(), *userSessionFrom(r.Context())); err != nil {
+	to, err := s.sso.SignOut(r.Context(), *userSessionFrom(r.Context()))
+	if err != nil {
 		return err //nolint:wrapcheck // already wrapped.
 	}
 	s.clearUserCookie(w)
+	if to != "" {
+		// The SAML applications of the session are logged out next.
+		writeJSON(w, http.StatusOK, map[string]string{"redirect_to": to})
+		return nil
+	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

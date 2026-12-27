@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/directory"
 )
@@ -750,6 +752,29 @@ func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSessio
 	if !lr.RPInitiated && !confirmed && (sess != nil || lr.SessionID != "") {
 		return "", ErrLogoutConfirm
 	}
+	// The SAML applications of the sessions that end are logged out too,
+	// before the browser goes back where the application asked: noted
+	// before the sessions (and their participants) go.
+	var ending []string
+	if sess != nil {
+		ending = append(ending, sess.ID)
+	}
+	if lr.SessionID != "" {
+		rows, err := s.pool.Query(ctx, `SELECT id FROM user_sessions WHERE hydra_sid = $1`, lr.SessionID)
+		if err != nil {
+			return "", fmt.Errorf("find user sessions: %w", err)
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return "", fmt.Errorf("find user sessions: %w", err)
+		}
+		ending = append(ending, ids...)
+	}
+	participants, err := s.participantsOf(ctx, ending, true)
+	if err != nil {
+		// The sessions end all the same.
+		s.log.Warn("sso: prepare saml logout", "err", err)
+	}
 	if lr.SessionID != "" {
 		if _, err := s.pool.Exec(ctx, `DELETE FROM user_sessions WHERE hydra_sid = $1`, lr.SessionID); err != nil {
 			return "", fmt.Errorf("end user session: %w", err)
@@ -763,6 +788,13 @@ func (s *Service) Logout(ctx context.Context, challenge string, sess *UserSessio
 	to, err := h.AcceptLogout(ctx, challenge)
 	if err != nil {
 		return "", challengeErr(err)
+	}
+	samlLogout, err := s.storeSAMLLogout(ctx, participants, to)
+	if err != nil {
+		s.log.Warn("sso: prepare saml logout", "err", err)
+	}
+	if samlLogout != "" {
+		return samlLogout, nil
 	}
 	return to, nil
 }

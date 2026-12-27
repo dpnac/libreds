@@ -95,6 +95,8 @@ const errors: Record<string, string> = {
 		'Connexion refusée par une règle d’accès conditionnel de votre organisation (réseau, adresse ou appareil). Contactez votre administrateur si besoin.',
 	certificate_required: 'Votre organisation exige ici une connexion par carte à puce : branchez votre carte ou votre clé et utilisez le bouton ci-dessous.',
 	step_up_required: 'Cette application demande une vérification supplémentaire.',
+	saml_name_id_missing:
+		'Votre compte n’a pas l’information que cette application utilise pour vous identifier (adresse e-mail ou UPN). Contactez votre administrateur.',
 	managed_group: 'Les membres de ce groupe sont gérés par une règle d’adhésion automatique : modifiez la règle, ou désactivez-la, depuis la page Adhésion automatique.',
 	network_in_use: 'Une règle d’accès conditionnel utilise ce réseau : retirez-le d’abord de la règle.',
 	sign_in_expired: 'La demande de connexion a expiré : relancez-la depuis l’application.',
@@ -620,10 +622,11 @@ export const scopeLabels: Record<string, string> = {
 	'smartcards.write': 'Gérer les cartes à puce (codes d’enrôlement, suspension, révocation)'
 };
 
-export const clientKinds: { key: 'web' | 'spa' | 'service'; label: string; help: string }[] = [
+export const clientKinds: { key: 'web' | 'spa' | 'service' | 'saml'; label: string; help: string }[] = [
 	{ key: 'web', label: 'Application web', help: 'Application avec une partie serveur : flux code d’autorisation avec secret client (PKCE accepté).' },
 	{ key: 'spa', label: 'Application navigateur ou mobile', help: 'Client public sans secret : flux code d’autorisation avec PKCE obligatoire.' },
-	{ key: 'service', label: 'Compte de service', help: 'Script, agent ou API : client credentials, portées = permissions LibreDS.' }
+	{ key: 'service', label: 'Compte de service', help: 'Script, agent ou API : client credentials, portées = permissions LibreDS.' },
+	{ key: 'saml', label: 'Application SAML 2.0', help: 'Application qui ne connaît que SAML : LibreDS est son fournisseur d’identité (assertions signées, déconnexion unique).' }
 ];
 export const clientKindLabel = (k: string) => clientKinds.find((x) => x.key === k)?.label ?? k;
 

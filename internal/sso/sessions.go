@@ -276,5 +276,8 @@ func (s *Service) PurgeSessions(ctx context.Context) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("purge user sessions: %w", err)
 	}
+	if err := s.PurgeSAML(ctx); err != nil {
+		return tag.RowsAffected(), err
+	}
 	return tag.RowsAffected(), nil
 }

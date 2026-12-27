@@ -65,7 +65,13 @@
 	}
 
 	async function signOut() {
-		await api('POST', '/sign-in/sign-out').catch(() => {});
+		// The SAML applications of the session are logged out on the way
+		// (redirect_to), then the browser comes back to the sign-in page.
+		const r = await api<{ redirect_to?: string } | undefined>('POST', '/sign-in/sign-out').catch(() => undefined);
+		if (r?.redirect_to) {
+			window.location.assign(r.redirect_to);
+			return;
+		}
 		goto('/connexion', { replaceState: true });
 	}
 

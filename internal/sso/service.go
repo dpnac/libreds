@@ -92,6 +92,8 @@ type Service struct {
 	// caPending: the conditional access results of the login requests
 	// answered, recorded with the application access at consent.
 	caPending caChallenges
+	// samlKeys: the signing key of the SAML identity provider.
+	samlKeys samlKeyCache
 
 	syncMu sync.Mutex
 }

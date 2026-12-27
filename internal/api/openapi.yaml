@@ -4728,6 +4728,28 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /sso/saml:
+    get:
+      tags: [sso]
+      operationId: getSamlIdentityProvider
+      summary: The SAML identity provider (what to give the applications)
+      description: |
+        Entity ID, metadata, single sign-on and single logout addresses and
+        the signing certificate (RSA 3072, created on the first call, kept
+        sealed). The pages themselves are served outside the API, on the
+        issuer's name: `/saml/metadata`, `/saml/sso` (HTTP-Redirect and
+        HTTP-POST), `/saml/slo`, `/saml/launch/{id}` (sign-in started from
+        Mon espace) and `/saml/continue/{id}`.
+      x-permission: sso.read
+      responses:
+        "200":
+          description: Identity provider
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SAMLIdentityProvider" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /sso/clients:
     get:
       tags: [sso]
@@ -6512,9 +6534,76 @@ paths:
       summary: End the sign-in session of this browser
       security: [{ userSession: [] }]
       x-user-stages: [mfa, enroll, password, full]
+      description: |
+        When the session signed in to SAML applications that have a single
+        logout service, 200 with where to send the browser: each
+        application is logged out in turn, then the browser comes back to
+        the sign-in page.
       responses:
+        "200":
+          description: The session ended; log the SAML applications out
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
         "204": { description: Signed out }
         "401": { $ref: "#/components/responses/Error" }
+  /sign-in/saml:
+    get:
+      tags: [sign-in]
+      operationId: signInSamlRequest
+      summary: The application of a pending SAML request
+      security: []
+      parameters:
+        - { name: request, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Application
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  app:
+                    type: object
+                    properties:
+                      id: { type: string }
+                      name: { type: string }
+        "410": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [sign-in]
+      operationId: signInSaml
+      summary: Answer a pending SAML request for the signed-in user
+      description: |
+        Same checks as an OpenID Connect sign-in: allowed groups (403
+        app_not_allowed), conditional access (403
+        conditional_access_blocked or certificate_required, 409
+        step_up_required with details.stage), ForceAuthn (409
+        reauth_required for a session opened before the request). 409
+        saml_name_id_missing when the account has no value for the
+        application's NameID (e-mail address, UPN). The signed response
+        is then posted to the application by the page at redirect_to.
+        Recorded in the sign-in log (sso.app_access).
+      security: [{ userSession: [] }]
+      x-user-stages: [full]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request]
+              properties:
+                request: { type: string }
+      responses:
+        "200":
+          description: Where to send the browser
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Redirect" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
   /sign-in/mfa:
     post:
       tags: [sign-in]
@@ -7455,7 +7544,8 @@ components:
       properties:
         id: { type: string, description: OAuth 2.0 client_id }
         name: { type: string }
-        kind: { type: string, enum: [web, spa, service] }
+        kind: { type: string, enum: [web, spa, service, saml] }
+        saml: { $ref: "#/components/schemas/SAMLClient" }
         redirect_uris: { type: array, items: { type: string } }
         post_logout_uris: { type: array, items: { type: string } }
         backchannel_logout_uri: { type: string }
@@ -7483,7 +7573,9 @@ components:
       type: object
       properties:
         name: { type: string }
-        kind: { type: string, enum: [web, spa, service], description: Creation only }
+        kind: { type: string, enum: [web, spa, service, saml], description: Creation only }
+        saml:
+          $ref: "#/components/schemas/SAMLClientInput"
         redirect_uris: { type: array, items: { type: string } }
         post_logout_uris: { type: array, items: { type: string } }
         backchannel_logout_uri: { type: string }
@@ -7500,6 +7592,74 @@ components:
             false (client_credentials not_allowed otherwise).
         scopes: { type: array, items: { type: string } }
         enabled: { type: boolean }
+    SAMLIdentityProvider:
+      type: object
+      properties:
+        entity_id: { type: string }
+        metadata_url: { type: string }
+        sso_url: { type: string }
+        slo_url: { type: string }
+        certificate: { type: string, description: PEM }
+        sha256: { type: string, description: SHA-256 fingerprint of the certificate (AA:BB:…) }
+        expires: { type: string, format: date-time }
+    SAMLClient:
+      type: object
+      description: |
+        SAML applications only. Their assertion consumer services (HTTP-POST)
+        are the client's redirect_uris, the first being the default (sign-in
+        started from Mon espace, without relay state).
+      properties:
+        entity_id: { type: string }
+        slo_url: { type: string, description: Single logout service (empty none) }
+        slo_binding: { type: string, enum: [redirect, post] }
+        certificate: { type: string, description: The application's certificate (PEM) }
+        certificate_subject: { type: string }
+        certificate_expires: { type: string, format: date-time }
+        name_id: { $ref: "#/components/schemas/SAMLNameID" }
+        attributes: { $ref: "#/components/schemas/SAMLAttributes" }
+        signing: { $ref: "#/components/schemas/SAMLSigning" }
+        encrypt: { type: boolean, description: Encrypt the assertion with the application's certificate (RSA) }
+        signed_requests: { type: boolean, description: Refuse authentication requests that are not signed with the application's certificate }
+    SAMLClientInput:
+      type: object
+      description: |
+        Field errors: entity_id required | invalid | taken; slo_url invalid;
+        certificate invalid | required_for_slo |
+        required_for_encryption | required_for_signed_requests; encrypt
+        rsa_required; name_id,
+        attributes, signing, slo_binding invalid. saml not_allowed on
+        another kind of client.
+      properties:
+        entity_id: { type: string }
+        slo_url: { type: string }
+        slo_binding: { type: string, enum: [redirect, post] }
+        certificate: { type: string, description: PEM or base64 DER; empty removes it }
+        name_id: { $ref: "#/components/schemas/SAMLNameID" }
+        attributes: { $ref: "#/components/schemas/SAMLAttributes" }
+        signing: { $ref: "#/components/schemas/SAMLSigning" }
+        encrypt: { type: boolean }
+        signed_requests: { type: boolean }
+    SAMLNameID:
+      type: string
+      enum: [email, persistent, login, upn]
+      default: email
+      description: |
+        Subject of the assertions: `email` (e-mail address), `persistent`
+        (GUID of the account, stable across renames), `login`, `upn`.
+    SAMLAttributes:
+      type: string
+      enum: [basic, oid, claims]
+      default: basic
+      description: |
+        Names of the attributes (uid, mail, givenName, sn, displayName, upn,
+        groups): `basic` (short names), `oid` (urn:oid names with friendly
+        names), `claims` (http://schemas.xmlsoap.org/ws/2005/05/identity/claims/…).
+        Groups as for OpenID Connect (groups_claim; requested sends none).
+    SAMLSigning:
+      type: string
+      enum: [both, assertion, response]
+      default: both
+      description: What the identity provider signs (RSA-SHA256).
     SSOGroupsClaim:
       type: string
       enum: [requested, always, allowed]

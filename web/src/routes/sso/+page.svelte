@@ -1,7 +1,21 @@
 <script lang="ts">
 	// Single sign-on: settings, OIDC applications and service accounts
-	// (OAuth 2.0 client credentials), served by Ory Hydra.
-	import { api, type ClientKind, type DirGroup, type DirOU, type GroupsClaim, type SSOClient, type TokenAuth, type SSOSettings, type SSOTokenPreview } from '#lib/api.ts';
+	// (OAuth 2.0 client credentials) served by Ory Hydra, SAML applications
+	// served by LibreDS itself.
+	import {
+		api,
+		type ClientKind,
+		type DirGroup,
+		type DirOU,
+		type GroupsClaim,
+		type SAMLConfig,
+		type SAMLIdentityProvider,
+		type SSOClient,
+		type TokenAuth,
+		type SSOSettings,
+		type SSOTokenPreview
+	} from '#lib/api.ts';
+	import { parseSPMetadata } from './saml.ts';
 	import { clientKindLabel, clientKinds, formatDate, relative, scopeLabels } from '#lib/i18n.ts';
 	import { baseDN, dirErrorText, ouPath } from '#lib/directory.ts';
 	import { can } from '#lib/session.svelte.ts';
@@ -27,6 +41,7 @@
 			settings = await api<SSOSettings>('GET', '/sso/settings');
 			resetSettingsForm();
 			clients = (await api<{ clients: SSOClient[] | null }>('GET', '/sso/clients')).clients ?? [];
+			if (settings.enabled) samlIdP = await api<SAMLIdentityProvider>('GET', '/sso/saml').catch(() => null);
 			if (can('users.read')) {
 				groups = (await api<{ groups: DirGroup[] | null }>('GET', '/groups').catch(() => ({ groups: [] }))).groups ?? [];
 				ous = (await api<{ ous: DirOU[] | null }>('GET', '/ous').catch(() => ({ ous: [] }))).ous ?? [];
@@ -39,6 +54,15 @@
 	}
 
 	const issuer = $derived(settings?.issuer ?? '');
+	let samlIdP = $state<SAMLIdentityProvider | null>(null);
+	function downloadCertificate() {
+		if (!samlIdP) return;
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([samlIdP.certificate], { type: 'application/x-pem-file' }));
+		a.download = 'libreds-saml.crt';
+		a.click();
+		URL.revokeObjectURL(a.href);
+	}
 	const apps = $derived(clients.filter((c) => c.kind !== 'service'));
 	const services = $derived(clients.filter((c) => c.kind === 'service'));
 	const ouName = (id: string) => {
@@ -111,6 +135,7 @@
 	let dScopes = $state<string[]>([]);
 	let dTokenAuth = $state<TokenAuth>('client_secret_basic');
 	let dClientCreds = $state(false);
+	let dSAML = $state<SAMLConfig>(defaultSAML());
 	let newRedirect = $state('');
 	let newPostLogout = $state('');
 	let dError = $state('');
@@ -127,6 +152,7 @@
 		dScopes = [...c.scopes];
 		dTokenAuth = c.token_auth ?? 'client_secret_basic';
 		dClientCreds = c.client_credentials ?? false;
+		dSAML = { ...defaultSAML(), ...(c.saml ?? {}) };
 		pUser = '';
 		pScopes = ['profile', 'email'];
 		preview = null;
@@ -161,6 +187,44 @@
 		always: 'Toujours (tous les groupes)',
 		allowed: 'Toujours (seulement les groupes autorisés)'
 	};
+	const samlGroupsLabels: Record<GroupsClaim, string> = {
+		requested: 'Jamais',
+		always: 'Toujours (tous les groupes)',
+		allowed: 'Seulement les groupes autorisés'
+	};
+	function defaultSAML(): SAMLConfig {
+		return { entity_id: '', slo_url: '', slo_binding: 'redirect', certificate: '', name_id: 'email', attributes: 'basic', signing: 'both', encrypt: false, signed_requests: false };
+	}
+	// What the API takes (the certificate's subject and expiry are its own).
+	function samlInput(v: SAMLConfig) {
+		return {
+			entity_id: v.entity_id.trim(),
+			slo_url: v.slo_url.trim(),
+			slo_binding: v.slo_binding,
+			certificate: v.certificate.trim(),
+			name_id: v.name_id,
+			attributes: v.attributes,
+			signing: v.signing,
+			encrypt: v.encrypt,
+			signed_requests: v.signed_requests
+		};
+	}
+	const nameIDLabels: Record<SAMLConfig['name_id'], string> = {
+		email: 'Adresse e-mail',
+		persistent: 'Identifiant permanent (GUID du compte)',
+		login: 'Identifiant de connexion',
+		upn: 'UPN (nom@domaine)'
+	};
+	const attributesLabels: Record<SAMLConfig['attributes'], string> = {
+		basic: 'Noms courts (uid, mail, givenName, sn, displayName, groups)',
+		oid: 'OID (urn:oid:…, avec nom lisible)',
+		claims: 'Revendications Microsoft (http://schemas.xmlsoap.org/…)'
+	};
+	const signingLabels: Record<SAMLConfig['signing'], string> = {
+		both: 'Réponse et assertion',
+		assertion: 'Assertion seulement',
+		response: 'Réponse seulement'
+	};
 
 	function addTo(list: string[], value: string): string[] {
 		const v = value.trim();
@@ -171,9 +235,16 @@
 		const c = selected!;
 		dError = '';
 		const body: Record<string, unknown> = { name: dName.trim() };
-		if (c.kind !== 'spa') body.token_auth = dTokenAuth;
+		if (c.kind !== 'spa' && c.kind !== 'saml') body.token_auth = dTokenAuth;
 		if (c.kind === 'service') {
 			body.scopes = dScopes;
+		} else if (c.kind === 'saml') {
+			body.enabled = dEnabled;
+			body.redirect_uris = addTo(dRedirects, newRedirect);
+			body.home_url = dHome.trim();
+			body.allowed_groups = dGroups;
+			body.groups_claim = dGroupsClaim;
+			body.saml = samlInput(dSAML);
 		} else {
 			body.enabled = dEnabled;
 			body.redirect_uris = addTo(dRedirects, newRedirect);
@@ -225,13 +296,36 @@
 	let nPostLogout = $state('');
 	let nHome = $state('');
 	let nScopes = $state<string[]>([]);
+	let nSAML = $state<SAMLConfig>(defaultSAML());
+	let nMetadata = $state('');
+	let nMetaInfo = $state('');
 	let nError = $state('');
 	function openCreate(kind: ClientKind) {
 		creating = kind;
 		nKind = kind;
-		nName = nRedirects = nPostLogout = nHome = '';
+		nName = nRedirects = nPostLogout = nHome = nMetadata = nMetaInfo = '';
 		nScopes = [];
+		nSAML = defaultSAML();
 		nError = '';
+	}
+	// SAML: the application's metadata fills the form (read here, never
+	// sent as is).
+	function importMetadata(xml: string) {
+		nError = nMetaInfo = '';
+		const m = parseSPMetadata(xml);
+		if (typeof m === 'string') {
+			nError = m;
+			return;
+		}
+		nSAML = { ...nSAML, entity_id: m.entityID, slo_url: m.slo?.url ?? '', slo_binding: m.slo?.binding ?? 'redirect', certificate: m.certificate ?? '', signed_requests: m.signedRequests };
+		nRedirects = m.acs.join('\n');
+		nMetaInfo = `Métadonnées lues : ${m.acs.length} adresse${m.acs.length > 1 ? 's' : ''} de retour${m.slo ? ', déconnexion unique' : ''}${m.certificate ? ', certificat' : ''}.`;
+	}
+	async function metadataFile(e: Event & { currentTarget: HTMLInputElement }) {
+		const f = e.currentTarget.files?.[0];
+		if (!f) return;
+		nMetadata = await f.text();
+		importMetadata(nMetadata);
 	}
 	const lines = (s: string) => s.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
 	async function create(e: SubmitEvent) {
@@ -239,7 +333,11 @@
 		nError = '';
 		const body: Record<string, unknown> = { name: nName.trim(), kind: nKind };
 		if (nKind === 'service') body.scopes = nScopes;
-		else {
+		else if (nKind === 'saml') {
+			body.redirect_uris = lines(nRedirects);
+			body.home_url = nHome.trim();
+			body.saml = samlInput(nSAML);
+		} else {
 			body.redirect_uris = lines(nRedirects);
 			body.post_logout_uris = lines(nPostLogout);
 			body.home_url = nHome.trim();
@@ -257,7 +355,9 @@
 			nError = dirErrorText(err);
 		}
 	}
-	const nValid = $derived(nName.trim() !== '' && (nKind === 'service' ? nScopes.length > 0 : lines(nRedirects).length > 0));
+	const nValid = $derived(
+		nName.trim() !== '' && (nKind === 'service' ? nScopes.length > 0 : lines(nRedirects).length > 0 && (nKind !== 'saml' || nSAML.entity_id.trim() !== ''))
+	);
 
 	// ------------------------------------------------------------ one-time secret
 	let shown = $state<{ client: SSOClient; secret: string; created: boolean } | null>(null);
@@ -269,6 +369,7 @@
 
 	function secretText(c: SSOClient): string {
 		if (c.kind === 'spa') return 'Aucun (PKCE)';
+		if (c.kind === 'saml') return 'Aucun (certificat)';
 		if (c.secret_lost) return 'À régénérer';
 		return c.secret_hint ? `…${c.secret_hint}` : '—';
 	}
@@ -292,7 +393,7 @@
 <div class="page-head">
 	<div>
 		<h1>Applications SSO</h1>
-		<p>Clients OIDC / OAuth 2.0 servis par Ory Hydra{issuer ? ` · émetteur ${issuer}` : ''}</p>
+		<p>Applications OpenID Connect (Ory Hydra) et SAML 2.0{issuer ? ` · émetteur ${issuer}` : ''}</p>
 	</div>
 	{#if write && settings?.enabled}
 		<div class="row"><button type="button" class="btnp" onclick={() => openCreate('web')}>+ Nouvelle application</button></div>
@@ -360,12 +461,34 @@
 		{/if}
 		{#if settings.enabled && issuer}
 			<details>
-				<summary class="small">Points de terminaison</summary>
+				<summary class="small">Points de terminaison OpenID Connect</summary>
 				<dl class="kv small" style="margin-top: 8px">
 					{#each endpoints as [label, path] (path)}<dt>{label}</dt><dd class="mono">{issuer}{path}</dd>{/each}
 				</dl>
 				<p class="muted small" style="margin: 8px 0 0">
 					Les utilisateurs gèrent leur compte sur <a href="/compte" target="_blank" rel="noopener">{issuer}/compte</a>.
+				</p>
+			</details>
+		{/if}
+		{#if settings.enabled && samlIdP}
+			<details>
+				<summary class="small">Fournisseur d’identité SAML</summary>
+				<dl class="kv small" style="margin-top: 8px">
+					<dt>Métadonnées</dt>
+					<dd class="row" style="gap: 6px"><span class="mono">{samlIdP.metadata_url}</span><button type="button" class="lnk small" onclick={() => copy('md', samlIdP!.metadata_url)}>{copied === 'md' ? 'Copié' : 'Copier'}</button></dd>
+					<dt>Entity ID</dt><dd class="mono">{samlIdP.entity_id}</dd>
+					<dt>Connexion (SSO)</dt><dd class="mono">{samlIdP.sso_url}</dd>
+					<dt>Déconnexion (SLO)</dt><dd class="mono">{samlIdP.slo_url}</dd>
+					<dt>Certificat</dt>
+					<dd>
+						<span class="mono">SHA-256 {samlIdP.sha256}</span><br />
+						<span class="muted">valable jusqu’au {formatDate(samlIdP.expires)}</span>
+						<button type="button" class="lnk small" onclick={downloadCertificate}>Télécharger</button>
+					</dd>
+				</dl>
+				<p class="muted small" style="margin: 8px 0 0">
+					Donnez l’adresse des métadonnées à l’application ; à défaut, l’Entity ID, l’adresse de connexion et le certificat. Liaisons
+					HTTP-Redirect et HTTP-POST, signatures RSA-SHA256.
 				</p>
 			</details>
 		{/if}
@@ -382,7 +505,7 @@
 					{#each apps as c (c.id)}
 						<tr class="clickable" class:sel={selectedId === c.id} onclick={() => select(c)}>
 							<td><b>{c.name}</b><div class="muted small mono">{c.id}</div></td>
-							<td class="small">OIDC · {clientKindLabel(c.kind)}</td>
+							<td class="small">{c.kind === 'saml' ? 'SAML 2.0' : `OIDC · ${clientKindLabel(c.kind)}`}</td>
 							<td class="hide-m small">{accessText(c)}</td>
 							<td>
 								{#if c.sync_error}<span class="chip bad" title={c.sync_error}>Erreur Hydra</span>
@@ -406,13 +529,18 @@
 				</div>
 				<dl class="kv small">
 					<dt>Type</dt><dd>{clientKindLabel(c.kind)}</dd>
-					<dt>Client ID</dt>
+					<dt>{c.kind === 'saml' ? 'Identifiant' : 'Client ID'}</dt>
 					<dd class="row" style="gap: 6px"><code class="mono">{c.id}</code><button type="button" class="lnk small" onclick={() => copy('id', c.id)}>{copied === 'id' ? 'Copié' : 'Copier'}</button></dd>
-					<dt>Secret</dt>
-					<dd class="row" style="gap: 6px">
-						<span class="mono">{secretText(c)}</span>
-						{#if write && c.kind !== 'spa'}<button type="button" class="lnk small" onclick={() => rotate(c)}>Régénérer</button>{/if}
-					</dd>
+					{#if c.kind === 'saml'}
+						<dt>Certificat</dt>
+						<dd>{c.saml?.certificate_subject ? `${c.saml.certificate_subject} · jusqu’au ${formatDate(c.saml.certificate_expires ?? '')}` : 'Aucun'}</dd>
+					{:else}
+						<dt>Secret</dt>
+						<dd class="row" style="gap: 6px">
+							<span class="mono">{secretText(c)}</span>
+							{#if write && c.kind !== 'spa'}<button type="button" class="lnk small" onclick={() => rotate(c)}>Régénérer</button>{/if}
+						</dd>
+					{/if}
 					<dt>Dernier usage</dt><dd>{relative(c.last_used_at)}</dd>
 					<dt>Créée le</dt><dd>{formatDate(c.created_at)}{c.created_by ? ` par ${c.created_by}` : ''}</dd>
 				</dl>
@@ -424,6 +552,20 @@
 
 				{#if c.kind === 'service'}
 					{@render scopePicker(dScopes, (v) => (dScopes = v), !write)}
+				{:else if c.kind === 'saml'}
+					{@render samlFields(dSAML, !write)}
+					{@render uriList('Adresses de retour (ACS)', 'Assertion Consumer Service en HTTP-POST ; la première sert aussi aux connexions lancées depuis Mon espace.', dRedirects, (v) => (dRedirects = v), newRedirect, (v) => (newRedirect = v))}
+					<label class="field"
+						>Adresse d’accueil <input class="inp mono" bind:value={dHome} placeholder="facultatif" disabled={!write} />
+						<span class="muted small">Lien « Ouvrir » de Mon espace. Vide : la connexion part de LibreDS vers l’application (IdP-initiated).</span></label
+					>
+					{@render groupPicker()}
+					<label class="field"
+						>Groupes envoyés (attribut « groups »)
+						<select class="inp" bind:value={dGroupsClaim} disabled={!write}>
+							{#each Object.entries(samlGroupsLabels) as [v, label] (v)}<option value={v} disabled={v === 'allowed' && !dGroups.length}>{label}</option>{/each}
+						</select></label
+					>
 				{:else}
 					{@render uriList('URLs de redirection', 'Adresses où Hydra renvoie après la connexion (exactes, HTTPS sauf localhost).', dRedirects, (v) => (dRedirects = v), newRedirect, (v) => (newRedirect = v))}
 					{@render uriList('URLs après déconnexion', 'Adresses autorisées en post_logout_redirect_uri.', dPostLogout, (v) => (dPostLogout = v), newPostLogout, (v) => (newPostLogout = v))}
@@ -434,20 +576,7 @@
 					<label class="field"
 						>Déconnexion back-channel <input class="inp mono" bind:value={dBackchannel} placeholder="facultatif" disabled={!write} /></label
 					>
-					<fieldset class="field box">
-						<legend>Groupes autorisés</legend>
-						<div class="row" style="gap: 6px">
-							{#each dGroups as g (g)}
-								<span class="chip">{groupName(g)}{#if write}<button type="button" class="x" aria-label="Retirer {groupName(g)}" onclick={() => (dGroups = dGroups.filter((x) => x !== g))}>✕</button>{/if}</span>
-							{:else}<span class="muted small">Aucun groupe sélectionné = tous les utilisateurs du domaine.</span>{/each}
-						</div>
-						{#if write && groups.length}
-							<select class="inp" aria-label="Ajouter un groupe" onchange={(e) => { const v = e.currentTarget.value; if (v && !dGroups.includes(v)) dGroups = [...dGroups, v]; e.currentTarget.value = ''; }}>
-								<option value="">Ajouter un groupe…</option>
-								{#each groups.filter((g) => !dGroups.includes(g.id) && g.type === 'security') as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
-							</select>
-						{/if}
-					</fieldset>
+					{@render groupPicker()}
 					<label class="field"
 						>Groupes envoyés (revendication « groups »)
 						<select class="inp" bind:value={dGroupsClaim} disabled={!write}>
@@ -459,7 +588,7 @@
 						></label
 					>
 				{/if}
-				{#if c.kind !== 'spa'}
+				{#if c.kind !== 'spa' && c.kind !== 'saml'}
 					<label class="field"
 						>Envoi du secret au point de jeton
 						<select class="inp" bind:value={dTokenAuth} disabled={!write}>
@@ -490,7 +619,7 @@
 						<button type="button" class="btn danger" onclick={() => remove(c)}>Supprimer</button>
 					</div>
 				{/if}
-				{#if c.kind !== 'service'}
+				{#if c.kind !== 'service' && c.kind !== 'saml'}
 					<fieldset class="field box stack" aria-label="Aperçu du jeton">
 						<legend>Aperçu du jeton</legend>
 						<span class="muted small">Ce que l’application reçoit pour un utilisateur (jeton d’identité et /userinfo), sans connexion ni jeton émis. Enregistrez d’abord vos changements.</span>
@@ -588,6 +717,66 @@
 	</fieldset>
 {/snippet}
 
+{#snippet groupPicker()}
+	<fieldset class="field box">
+		<legend>Groupes autorisés</legend>
+		<div class="row" style="gap: 6px">
+			{#each dGroups as g (g)}
+				<span class="chip">{groupName(g)}{#if write}<button type="button" class="x" aria-label="Retirer {groupName(g)}" onclick={() => (dGroups = dGroups.filter((x) => x !== g))}>✕</button>{/if}</span>
+			{:else}<span class="muted small">Aucun groupe sélectionné = tous les utilisateurs du domaine.</span>{/each}
+		</div>
+		{#if write && groups.length}
+			<select class="inp" aria-label="Ajouter un groupe" onchange={(e) => { const v = e.currentTarget.value; if (v && !dGroups.includes(v)) dGroups = [...dGroups, v]; e.currentTarget.value = ''; }}>
+				<option value="">Ajouter un groupe…</option>
+				{#each groups.filter((g) => !dGroups.includes(g.id) && g.type === 'security') as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+			</select>
+		{/if}
+	</fieldset>
+{/snippet}
+
+{#snippet samlFields(v: SAMLConfig, disabled: boolean)}
+	<label class="field">Entity ID<input class="inp mono" bind:value={v.entity_id} placeholder="https://app.entreprise.fr/saml/metadata" {disabled} required /></label>
+	<div class="row" style="gap: 12px; align-items: flex-start">
+		<label class="field" style="flex: 1 1 200px"
+			>Identifiant envoyé (NameID)
+			<select class="inp" bind:value={v.name_id} {disabled}>
+				{#each Object.entries(nameIDLabels) as [k, label] (k)}<option value={k}>{label}</option>{/each}
+			</select></label
+		>
+		<label class="field" style="flex: 1 1 200px"
+			>Noms des attributs
+			<select class="inp" bind:value={v.attributes} {disabled}>
+				{#each Object.entries(attributesLabels) as [k, label] (k)}<option value={k}>{label}</option>{/each}
+			</select></label
+		>
+	</div>
+	<label class="field"
+		>Certificat de l’application
+		<textarea class="inp mono small" rows="3" bind:value={v.certificate} placeholder="-----BEGIN CERTIFICATE----- (facultatif)" {disabled}></textarea>
+		<span class="muted small">Nécessaire pour la déconnexion unique, les demandes signées et le chiffrement des assertions.</span></label
+	>
+	<div class="row" style="gap: 12px; align-items: flex-start">
+		<label class="field" style="flex: 2 1 260px"
+			>Service de déconnexion (SLO)<input class="inp mono" bind:value={v.slo_url} placeholder="facultatif" {disabled} /></label
+		>
+		<label class="field" style="flex: 1 1 140px"
+			>Liaison
+			<select class="inp" bind:value={v.slo_binding} {disabled}>
+				<option value="redirect">HTTP-Redirect</option>
+				<option value="post">HTTP-POST</option>
+			</select></label
+		>
+	</div>
+	<label class="field"
+		>Signature
+		<select class="inp" bind:value={v.signing} {disabled}>
+			{#each Object.entries(signingLabels) as [k, label] (k)}<option value={k}>{label}</option>{/each}
+		</select></label
+	>
+	<label class="row small" style="flex-wrap: nowrap"><input type="checkbox" bind:checked={v.signed_requests} {disabled} /> Exiger des demandes de connexion signées</label>
+	<label class="row small" style="flex-wrap: nowrap"><input type="checkbox" bind:checked={v.encrypt} {disabled} /> Chiffrer les assertions (certificat RSA de l’application)</label>
+{/snippet}
+
 {#snippet scopePicker(value: string[], set: (v: string[]) => void, disabled: boolean)}
 	<fieldset class="field box">
 		<legend>Portées (permissions de l’API)</legend>
@@ -615,6 +804,26 @@
 						>
 					{/each}
 				</fieldset>
+			{/if}
+			{#if nKind === 'saml' && creating !== 'service'}
+				<fieldset class="field box">
+					<legend>Métadonnées de l’application</legend>
+					<textarea class="inp mono small" rows="3" bind:value={nMetadata} placeholder="Collez le XML (EntityDescriptor), ou choisissez le fichier"></textarea>
+					<div class="row">
+						<button type="button" class="btn sm" disabled={!nMetadata.trim()} onclick={() => importMetadata(nMetadata)}>Lire</button>
+						<input type="file" accept=".xml,application/xml,text/xml" aria-label="Fichier de métadonnées" onchange={metadataFile} />
+					</div>
+					{#if nMetaInfo}<span class="small ok-t">{nMetaInfo}</span>{/if}
+					<span class="muted small">Facultatif : remplit les champs ci-dessous, à vérifier avant de créer.</span>
+				</fieldset>
+				{@render samlFields(nSAML, false)}
+				<label class="field"
+					>Adresses de retour (ACS)
+					<textarea class="inp mono" rows="2" bind:value={nRedirects} placeholder="https://app.entreprise.fr/saml/acs" required></textarea>
+					<span class="muted small">Une par ligne, liaison HTTP-POST. La première sert aussi aux connexions lancées depuis Mon espace.</span>
+				</label>
+				<label class="field">Adresse d’accueil<input class="inp mono" bind:value={nHome} placeholder="facultatif" /></label>
+			{:else if creating !== 'service'}
 				<label class="field"
 					>URLs de redirection
 					<textarea class="inp mono" rows="2" bind:value={nRedirects} placeholder="https://app.entreprise.fr/oauth2/callback" required></textarea>
@@ -675,4 +884,5 @@
 	.otp { font-size: 16px; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 12px; text-align: center; overflow-wrap: anywhere; word-break: break-all; }
 	.snippet { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 	.danger-t { color: var(--danger); }
+	.ok-t { color: var(--ok, #15803d); }
 </style>

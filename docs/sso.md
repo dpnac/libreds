@@ -326,5 +326,5 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
 
 ## Hors de cette version
 
-SAML, mot de passe oublié par e-mail (envoi d'e-mails), passkeys (WebAuthn), personnalisation de la page
+Les applications SAML 2.0 sont décrites dans [sso-saml.md](sso-saml.md). Mot de passe oublié par e-mail (envoi d'e-mails), passkeys (WebAuthn), personnalisation de la page
 de connexion et provisionnement SCIM arriveront dans des versions suivantes.
