@@ -8425,6 +8425,18 @@ components:
         rotated_at: { type: string, format: date-time }
         expected: { type: string, description: Principal of the current SSO name. }
         stale: { type: boolean, description: The account does not hold the expected principal (configure again). }
+        missing:
+          type: array
+          items: { type: string }
+          description: Principals of the names the SSO answers on (issuer, endpoints restricted to the SSO) not on the account yet; added within a minute.
+        taken:
+          type: array
+          description: Principals of the SSO's names another account of the directory holds (left out, tried again after an hour).
+          items:
+            type: object
+            properties:
+              principal: { type: string, example: "HTTP/portail.example.test" }
+              holder: { type: string, example: "WEB01$" }
     SSOSettings:
       type: object
       properties:

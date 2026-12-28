@@ -54,12 +54,31 @@ var (
 type KerberosDirectory interface {
 	Realm() string
 	SetServiceAccount(ctx context.Context, name, description string, spns []string, password string) (int, error)
+	SetServicePrincipals(ctx context.Context, name string, spns []string) error
 	DeleteServiceAccount(ctx context.Context, name string) error
 }
 
 // SetKerberosDirectory connects the Kerberos sign-in to the directory.
 func (s *Service) SetKerberosDirectory(f func(ctx context.Context) (KerberosDirectory, error)) {
 	s.krbDir = f
+}
+
+// SetKerberosNames gives the other names the single sign-on answers on
+// (the endpoints restricted to it): the service account holds their
+// principals too, and computers let their browsers send tickets to them.
+func (s *Service) SetKerberosNames(f func(ctx context.Context) ([]string, error)) {
+	s.krbNames = f
+}
+
+// kerberosRetry: how long a principal another account holds is left out
+// before it is tried again.
+const kerberosRetry = time.Hour
+
+// KerberosTaken is a principal of a single sign-on name another account
+// of the directory holds: the service account cannot take it.
+type KerberosTaken struct {
+	Principal string `json:"principal"`
+	Holder    string `json:"holder"`
 }
 
 // KerberosStatus is the state of the Kerberos sign-in.
@@ -78,6 +97,11 @@ type KerberosStatus struct {
 	// again.
 	Expected string `json:"expected,omitempty"`
 	Stale    bool   `json:"stale"`
+	// Missing are the principals of the single sign-on's names the
+	// account does not hold yet (added within minutes), Taken those
+	// another account holds.
+	Missing []string        `json:"missing"`
+	Taken   []KerberosTaken `json:"taken"`
 }
 
 // kerberosSecret is sealed in sso_kerberos.secret.
@@ -124,19 +148,64 @@ func expectedSPN(issuer string) string {
 	return "HTTP/" + strings.ToLower(u.Hostname())
 }
 
+// desiredSPNs are the principals of the single sign-on's names: the
+// issuer's first, then the other names it answers on.
+func (s *Service) desiredSPNs(ctx context.Context, issuer string) ([]string, error) {
+	first := expectedSPN(issuer)
+	if first == "" {
+		return nil, nil
+	}
+	out := []string{first}
+	if s.krbNames == nil {
+		return out, nil
+	}
+	names, err := s.krbNames(ctx)
+	if err != nil {
+		return out, fmt.Errorf("single sign-on names: %w", err)
+	}
+	for _, n := range names {
+		n = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+		if n == "" || strings.ContainsAny(n, "*/@ ") {
+			continue
+		}
+		if spn := "HTTP/" + n; !slices.Contains(out, spn) {
+			out = append(out, spn)
+		}
+	}
+	return out, nil
+}
+
+func hasSPN(spns []string, spn string) bool {
+	return slices.ContainsFunc(spns, func(v string) bool { return strings.EqualFold(v, spn) })
+}
+
 func (s *Service) kerberosStatus(ctx context.Context, r *kerberosRow) (KerberosStatus, error) {
 	st, err := s.Settings(ctx)
 	if err != nil {
 		return KerberosStatus{}, err
 	}
-	out := KerberosStatus{SPNs: []string{}, Expected: expectedSPN(st.Issuer)}
+	out := KerberosStatus{SPNs: []string{}, Expected: expectedSPN(st.Issuer), Missing: []string{}, Taken: []KerberosTaken{}}
 	if r == nil {
 		return out, nil
 	}
 	out.Enabled, out.Configured = r.enabled, true
 	out.Account, out.Realm, out.SPNs, out.KVNO = r.account+"$", r.realm, r.spns, r.kvno
 	out.CreatedAt, out.RotatedAt = &r.created, &r.rotated
-	out.Stale = out.Expected != "" && !slices.ContainsFunc(r.spns, func(v string) bool { return strings.EqualFold(v, out.Expected) })
+	out.Stale = out.Expected != "" && !hasSPN(r.spns, out.Expected)
+	// The other names are informative: a failure to list them leaves
+	// the status as it is.
+	desired, _ := s.desiredSPNs(ctx, st.Issuer)
+	taken := s.krb.takenNow(s.now())
+	for _, spn := range desired {
+		if hasSPN(r.spns, spn) {
+			continue
+		}
+		if h, ok := taken[strings.ToLower(spn)]; ok {
+			out.Taken = append(out.Taken, KerberosTaken{Principal: spn, Holder: h})
+		} else {
+			out.Missing = append(out.Missing, spn)
+		}
+	}
 	return out, nil
 }
 
@@ -221,9 +290,23 @@ func (s *Service) setKerberosKey(ctx context.Context, action string, enable bool
 		}
 		sec.Previous, sec.PreviousKVNO, sec.PreviousTill = old.Password, old.KVNO, s.now().Add(kerberosGrace)
 	}
-	spns := []string{spn}
-	if sec.KVNO, err = dir.SetServiceAccount(ctx, KerberosAccount,
-		"LibreDS : connexion Kerberos au SSO", spns, sec.Password); err != nil {
+	spns, err := s.desiredSPNs(ctx, st.Issuer)
+	if err != nil {
+		// The issuer's principal is enough: the others follow.
+		s.log.Warn("sso: kerberos names", "err", err)
+	}
+	for {
+		sec.KVNO, err = dir.SetServiceAccount(ctx, KerberosAccount, "LibreDS : connexion Kerberos au SSO", spns, sec.Password)
+		var pt *directory.PrincipalTakenError
+		if errors.As(err, &pt) && !strings.EqualFold(pt.Principal, spn) {
+			// Another name of the single sign-on: left out.
+			s.krb.markTaken(pt, s.now())
+			spns = slices.DeleteFunc(spns, func(v string) bool { return strings.EqualFold(v, pt.Principal) })
+			continue
+		}
+		break
+	}
+	if err != nil {
 		if errors.Is(err, directory.ErrExists) {
 			return KerberosStatus{}, FieldErrors{"account": "exists"}
 		}
@@ -333,6 +416,88 @@ func (s *Service) RemoveKerberos(ctx context.Context) error {
 	})
 }
 
+// SyncKerberosNames gives the service account the principals of the
+// names the single sign-on answers on (the issuer's and the endpoints
+// restricted to it), without changing its key: Samba derives a computer
+// account's keys from its own name. A principal another account holds is
+// left out, and tried again after kerberosRetry. Nothing happens while
+// the account does not exist.
+func (s *Service) SyncKerberosNames(ctx context.Context) error {
+	r, err := s.loadKerberos(ctx, s.pool)
+	if err != nil || r == nil || s.krbDir == nil {
+		return err
+	}
+	st, err := s.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	desired, err := s.desiredSPNs(ctx, st.Issuer)
+	if err != nil || len(desired) == 0 {
+		return err
+	}
+	taken := s.krb.takenNow(s.now())
+	want := slices.DeleteFunc(slices.Clone(desired), func(v string) bool {
+		_, ok := taken[strings.ToLower(v)]
+		return ok && !hasSPN(r.spns, v)
+	})
+	if sameSPNs(want, r.spns) {
+		return nil
+	}
+	dir, err := s.krbDir(ctx)
+	if err != nil {
+		return err
+	}
+	for len(want) > 0 {
+		err = dir.SetServicePrincipals(ctx, r.account, want)
+		var pt *directory.PrincipalTakenError
+		if !errors.As(err, &pt) {
+			break
+		}
+		s.log.Warn("sso: kerberos principal held by another account", "principal", pt.Principal, "holder", pt.Holder)
+		s.krb.markTaken(pt, s.now())
+		want = slices.DeleteFunc(want, func(v string) bool { return strings.EqualFold(v, pt.Principal) })
+		if sameSPNs(want, r.spns) {
+			return nil
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("kerberos principals: %w", err)
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { //nolint:wrapcheck // wrapped inside.
+		before, err := s.kerberosStatus(ctx, r)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE sso_kerberos SET spns = $1`, want); err != nil {
+			return fmt.Errorf("update kerberos principals: %w", err)
+		}
+		r.spns = want
+		after, err := s.kerberosStatus(ctx, r)
+		if err != nil {
+			return err
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "sso.kerberos.names", TargetType: "sso", TargetName: r.account + "$", Before: before, After: after,
+		})
+	})
+}
+
+// sameSPNs compares two lists of principals, case and order ignored.
+func sameSPNs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, v := range a {
+		if !hasSPN(b, v) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Service) openKerberos(sealed []byte) (kerberosSecret, error) {
 	var sec kerberosSecret
 	plain, err := s.box.Open(sealed, []byte(kerberosAAD))
@@ -357,6 +522,37 @@ type kerberosKeys struct {
 type kerberosCache struct {
 	mu   sync.Mutex
 	keys *kerberosKeys
+	// taken: the principals another account holds (lower case), with
+	// the holder and when it was seen.
+	taken map[string]takenPrincipal
+}
+
+type takenPrincipal struct {
+	holder string
+	at     time.Time
+}
+
+func (c *kerberosCache) markTaken(pt *directory.PrincipalTakenError, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.taken == nil {
+		c.taken = map[string]takenPrincipal{}
+	}
+	c.taken[strings.ToLower(pt.Principal)] = takenPrincipal{holder: pt.Holder, at: now}
+}
+
+// takenNow returns the principals seen held by another account within
+// kerberosRetry, by lower-case principal.
+func (c *kerberosCache) takenNow(now time.Time) map[string]string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := map[string]string{}
+	for p, t := range c.taken {
+		if now.Sub(t.at) < kerberosRetry {
+			out[p] = t.holder
+		}
+	}
+	return out
 }
 
 // saltPrincipal is the principal Samba derives the keys of a computer
@@ -369,7 +565,8 @@ func (s *Service) kerberosKeys(r *kerberosRow) (*kerberosKeys, error) {
 	s.krb.mu.Lock()
 	defer s.krb.mu.Unlock()
 	now := s.now()
-	if k := s.krb.keys; k != nil && k.stamp.Equal(r.rotated) && k.kvno == r.kvno && now.Before(k.stamp.Add(kerberosGrace)) {
+	if k := s.krb.keys; k != nil && k.stamp.Equal(r.rotated) && k.kvno == r.kvno && slices.Equal(k.spns, r.spns) &&
+		now.Before(k.stamp.Add(kerberosGrace)) {
 		return k, nil
 	}
 	sec, err := s.openKerberos(r.sealed)

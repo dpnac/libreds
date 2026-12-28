@@ -325,6 +325,7 @@ export const actionLabels: Record<string, string> = {
 	'sso.kerberos.rotate': 'Clé Kerberos du SSO renouvelée',
 	'sso.kerberos.enable': 'Connexion Kerberos activée ou désactivée',
 	'sso.kerberos.delete': 'Compte Kerberos du SSO supprimé',
+	'sso.kerberos.names': 'Noms Kerberos du SSO mis à jour',
 	'branding.update': 'Personnalisation modifiée',
 	'webhook.create': 'Webhook ajouté',
 	'webhook.update': 'Webhook modifié',

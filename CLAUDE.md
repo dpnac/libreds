@@ -260,6 +260,10 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   étranger), clé dérivée avec le sel `host/<nom>.<domaine>@ROYAUME`, ancienne clé gardée 12 h ; `POST /sign-in/kerberos`
   (401 `negotiate` + `WWW-Authenticate`, NTLM refusé, `amr` `wia`, MFA selon `nextStage`) ; noms du SSO poussés aux
   agents (`Policy.IntegratedAuthHosts`, `agent.MergeAllowlist`) ; test réel avec le client gokrb5 contre le KDC de test.
+  0.23.2 : principaux de tous les noms du SSO (émetteur + points d'entrée `sso`, `SetKerberosNames`) ; `SyncKerberosNames`
+  (tâche `sso.kerberos.names` chaque minute sur le primaire) change seulement `servicePrincipalName`
+  (`samba.SetServicePrincipals`, clé inchangée), audit `sso.kerberos.names` ; principal d'un autre compte
+  (`directory.PrincipalTakenError`) laissé de côté 1 h (`taken` de `GET /sso/kerberos`).
 - LAPS (`internal/devices/laps.go`, migration `0024`, table `device_laps`, réglages dans `device_settings`) :
   le serveur demande un changement dans `SyncResponse.LAPS` (nonce ; raisons `initial`, `age`, `read`, `manual`,
   nouvel essai 1 h après un échec) si la plateforme est activée et que l'agent annonce `Facts.Features` `laps`.

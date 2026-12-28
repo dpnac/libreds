@@ -162,6 +162,64 @@ func TestKerberosSignIn(t *testing.T) {
 		t.Fatalf("new key = %d %v", r.status, r.body)
 	}
 
+	// The other names of the single sign-on: added to the account without
+	// a new key, sent to computers; a name another account holds is left
+	// out and shown.
+	const other = "HTTP/portail.example.test"
+	const held = "HTTP/pris.example.test"
+	_ = env.samba.DeleteServiceAccount(ctx, "LDS-TEST-SPN")
+	if _, err := env.samba.SetServiceAccount(ctx, "LDS-TEST-SPN", "test", []string{held}, "Un-mot-de-passe-de-test-0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = env.samba.DeleteServiceAccount(context.Background(), "LDS-TEST-SPN") })
+	env.server.sso.SetKerberosNames(func(context.Context) ([]string, error) {
+		return []string{"Portail.Example.Test.", "pris.example.test", "*.example.test", "sso.example.test"}, nil
+	})
+	if st := admin.must(200, "GET", "/sso/kerberos", nil); len(strs(st["missing"])) != 2 {
+		t.Fatalf("before sync = %v", st)
+	}
+	kvno = admin.must(200, "GET", "/sso/kerberos", nil)["kvno"].(float64)
+	if err := env.server.sso.SyncKerberosNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st = admin.must(200, "GET", "/sso/kerberos", nil)
+	if sp := strs(st["spns"]); len(sp) != 2 || sp[0] != ssoSPN || sp[1] != other || st["kvno"].(float64) != kvno ||
+		len(strs(st["missing"])) != 0 || st["stale"] != false {
+		t.Fatalf("synced = %v", st)
+	}
+	if tk := st["taken"].([]any); len(tk) != 1 || tk[0].(map[string]any)["principal"] != held || tk[0].(map[string]any)["holder"] != "LDS-TEST-SPN$" {
+		t.Fatalf("taken = %v", st["taken"])
+	}
+	if hosts, err := env.server.sso.KerberosHosts(ctx); err != nil || len(hosts) != 2 || hosts[1] != "portail.example.test" {
+		t.Fatalf("hosts = %v, %v", hosts, err)
+	}
+	if err := env.server.sso.SyncKerberosNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ev := admin.must(200, "GET", "/audit?action=sso.kerberos.names", nil)["events"].([]any); len(ev) != 1 {
+		t.Fatalf("names audit = %v", ev)
+	}
+	// A ticket for the other name signs in.
+	req, _ := http.NewRequest(http.MethodPost, "https://portail.example.test"+apiPrefix+"/sign-in/kerberos", nil)
+	if err := spnego.SetSPNEGOHeader(kerberosClient(t, login, userPass), req, other); err != nil {
+		t.Fatalf("service ticket: %v", err)
+	}
+	if r := env.browserClient().do("POST", "/sign-in/kerberos", nil, "Authorization", req.Header.Get("Authorization")); r.status != 200 {
+		t.Fatalf("other name = %d %v", r.status, r.body)
+	}
+	// A new key keeps them.
+	if st := admin.must(200, "POST", "/sso/kerberos/rotate", nil); len(strs(st["spns"])) != 2 {
+		t.Fatalf("rotated names = %v", st)
+	}
+	// Gone from the endpoints: removed from the account.
+	env.server.sso.SetKerberosNames(func(context.Context) ([]string, error) { return nil, nil })
+	if err := env.server.sso.SyncKerberosNames(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sp := strs(admin.must(200, "GET", "/sso/kerberos", nil)["spns"]); len(sp) != 1 || sp[0] != ssoSPN {
+		t.Fatalf("names removed = %v", sp)
+	}
+
 	// Off: refused, no longer announced nor sent to computers.
 	if st := admin.must(200, "PUT", "/sso/kerberos", map[string]any{"enabled": false}); st["enabled"] != false || st["configured"] != true {
 		t.Fatalf("disabled = %v", st)

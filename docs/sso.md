@@ -180,14 +180,20 @@ Activation, page **Applications (SSO)**, carte « Connexion Kerberos (ordinateur
    `HTTP/<nom du SSO>` (celui de l'émetteur, par exemple `HTTP/sso.entreprise.fr`), le chiffrement
    AES uniquement et un mot de passe aléatoire de 64 caractères, chiffré dans la base. Si un autre
    compte porte déjà ce nom de service, LibreDS refuse au lieu de le prendre.
-2. **Navigateurs** : `libreds-agent` (0.4.9 ou plus récent) ajoute le nom du SSO à la liste
+
+   Depuis la 0.23.2, le compte porte aussi `HTTP/<nom>` pour **chaque autre nom du SSO** (points d'entrée
+   de service « SSO », par exemple un nom « portail » en plus du nom de l'émetteur) : LibreDS les ajoute
+   ou les retire dans la minute, sans changer la clé (audit `sso.kerberos.names`). Un nom déjà porté par
+   un autre compte de l'annuaire est laissé de côté et signalé sur la carte (nouvel essai toutes les
+   heures) : la connexion Kerberos ne fonctionne pas sous ce nom tant que l'autre compte le garde.
+2. **Navigateurs** : `libreds-agent` (0.4.9 ou plus récent) ajoute les noms du SSO à la liste
    d'authentification intégrée d'Edge et de Chrome (Windows : stratégie `AuthServerAllowlist` ;
    Linux : `/etc/opt/chrome`, `/etc/chromium`, `/etc/opt/edge`) et à
    `network.negotiate-auth.trusted-uris` de Firefox sous Linux (seulement si
    `/etc/firefox/policies/policies.json` n'existe pas ou a été créé par l'agent). Les noms déjà
    présents sont gardés. Sur un poste sans agent, faites la même chose par GPO. Firefox sous Windows :
    stratégie `Authentication` → `SPNEGO` par GPO.
-3. Le nom du SSO doit être un **enregistrement A** (ou AAAA) : avec un CNAME, le navigateur demande
+3. Chaque nom du SSO doit être un **enregistrement A** (ou AAAA) : avec un CNAME, le navigateur demande
    un ticket pour le nom final et le ticket est refusé.
 
 **Renouveler la clé** change le mot de passe du compte ; les tickets émis avec l'ancienne clé restent
@@ -318,6 +324,10 @@ les sessions d'un utilisateur, `users.mfa` pour réinitialiser sa double authent
 - **`invalid_state`** (« 'state' must be at least 8 characters ») : l'application envoie un paramètre
   `state` trop court, refusé par Hydra (minimum non réglable). Certains équipements le font seulement
   depuis leur bouton de test de configuration : essayez une vraie connexion.
+- **« Le navigateur n'a pas transmis la session de cet ordinateur »** : le navigateur n'a envoyé aucun
+  ticket. Vérifier que la page est ouverte sous l'un des noms de la carte Kerberos (noms de service), que
+  ce nom figure dans `edge://policy` / `chrome://policy` (`AuthServerAllowlist`) après redémarrage du
+  navigateur, et que la session Windows est une session du domaine (`whoami`, `klist`).
 - **Connexion Kerberos refusée** (retour au formulaire) : sur le poste, `klist` doit montrer un ticket
   `HTTP/<nom du SSO>` après l'essai. Sans ticket : nom absent de la liste du navigateur (agent pas
   encore à jour, `chrome://policy`), ou nom du SSO en CNAME. Avec un ticket : comparez l'heure du

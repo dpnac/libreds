@@ -81,7 +81,9 @@ type Service struct {
 	linked LinkedMFA
 	// krbDir manages the Kerberos service account (nil: no directory).
 	krbDir func(ctx context.Context) (KerberosDirectory, error)
-	krb    kerberosCache
+	// krbNames: the other names the single sign-on answers on.
+	krbNames func(ctx context.Context) ([]string, error)
+	krb      kerberosCache
 	// challenges: when each login request was first seen (prompt=login).
 	challenges challengeTimes
 	// svcOUs: the DNs of the service OUs.

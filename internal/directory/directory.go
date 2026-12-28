@@ -32,6 +32,19 @@ var (
 	ErrLoginTaken = errors.New("account name taken")
 )
 
+// PrincipalTakenError tells that another account holds a service principal name.
+// It matches ErrExists.
+type PrincipalTakenError struct {
+	Principal, Holder string
+}
+
+func (e *PrincipalTakenError) Error() string {
+	return "service principal " + e.Principal + " held by " + e.Holder
+}
+
+// Unwrap makes the error match ErrExists.
+func (e *PrincipalTakenError) Unwrap() error { return ErrExists }
+
 // Attribute is one attribute of a directory object, as stored. Kind says
 // how Decoded reads the values: "text" (none), "guid", "sid", "time"
 // (RFC 3339, "" for never), "flags" (names joined by ", ") or "binary"

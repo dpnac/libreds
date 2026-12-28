@@ -872,6 +872,10 @@ export interface SSOKerberos {
 	rotated_at?: string;
 	expected?: string;
 	stale: boolean;
+	/** Principals of the SSO's names not on the account yet. */
+	missing?: string[];
+	/** Principals another account of the directory holds. */
+	taken?: { principal: string; holder: string }[];
 }
 
 /** Groups sent in the "groups" claim of an application's tokens. */

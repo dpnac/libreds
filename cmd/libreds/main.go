@@ -365,6 +365,13 @@ func runServe(ctx context.Context, args []string) error {
 	epSvc := endpoints.New(e.pool, box, queue, log.With("component", "endpoints"))
 	epSvc.DirectoryURL = e.cfg.ACME.DirectoryURL
 	if rep == nil {
+		// The Kerberos service account holds the principals of every
+		// name the single sign-on answers on.
+		ssoSvc.SetKerberosNames(epSvc.SSOHosts)
+		queue.Handle("sso.kerberos.names", func(ctx context.Context, _ tasks.Task) error {
+			return ssoSvc.SyncKerberosNames(ctx) //nolint:wrapcheck // wrapped by sso.
+		})
+		queue.Every("sso.kerberos.names", time.Minute)
 		// The primary issues the public certificates and writes its own
 		// copy; the companions install them on the other hosts.
 		epSvc.LocalDir = publicCertDir(e.cfg)

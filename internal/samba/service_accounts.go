@@ -63,17 +63,8 @@ func (d *Directory) SetServiceAccount(ctx context.Context, name, description str
 	defer c.Close()
 	upper := strings.ToUpper(name)
 	sam := upper + "$"
-	for _, spn := range spns {
-		es, err := search(c, d.base, ldap.ScopeWholeSubtree,
-			"(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{"sAMAccountName"})
-		if err != nil {
-			return 0, err
-		}
-		for _, e := range es {
-			if !strings.EqualFold(attr(e, "sAMAccountName"), sam) {
-				return 0, fmt.Errorf("%w: principal %s held by %s", directory.ErrExists, spn, attr(e, "sAMAccountName"))
-			}
-		}
+	if err := d.principalsFree(c, sam, spns); err != nil {
+		return 0, err
 	}
 	e, err := d.serviceAccountEntry(c, upper)
 	switch {
@@ -117,6 +108,54 @@ func (d *Directory) SetServiceAccount(ctx context.Context, name, description str
 		return 0, fmt.Errorf("samba: no key version number for %s", sam)
 	}
 	return kvno, nil
+}
+
+// principalsFree refuses a service principal name an account other than
+// sam holds (*directory.PrincipalTakenError).
+func (d *Directory) principalsFree(c *ldap.Conn, sam string, spns []string) error {
+	for _, spn := range spns {
+		es, err := search(c, d.base, ldap.ScopeWholeSubtree,
+			"(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{"sAMAccountName"})
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			if !strings.EqualFold(attr(e, "sAMAccountName"), sam) {
+				return &directory.PrincipalTakenError{Principal: spn, Holder: attr(e, "sAMAccountName")}
+			}
+		}
+	}
+	return nil
+}
+
+// SetServicePrincipals replaces the service principal names of a service
+// account LibreDS created, keeping its password and keys (Samba derives
+// a computer account's keys from its own name, not from its principals).
+// A principal name another account holds is refused
+// (*directory.PrincipalTakenError).
+func (d *Directory) SetServicePrincipals(ctx context.Context, name string, spns []string) error {
+	if len(spns) == 0 {
+		return errors.New("samba: service principal names are required")
+	}
+	c, err := d.conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	upper := strings.ToUpper(name)
+	e, err := d.serviceAccountEntry(c, upper)
+	if err != nil {
+		return err
+	}
+	if !strings.HasSuffix(attr(e, "description"), ServiceAccountMarker) {
+		return fmt.Errorf("%w: computer %s not managed by LibreDS", directory.ErrExists, upper)
+	}
+	if err := d.principalsFree(c, upper+"$", spns); err != nil {
+		return err
+	}
+	req := ldap.NewModifyRequest(e.DN, nil)
+	req.Replace("servicePrincipalName", spns)
+	return mapErr(c.Modify(req))
 }
 
 // DeleteServiceAccount deletes a service account LibreDS created; a
