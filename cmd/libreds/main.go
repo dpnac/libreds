@@ -245,6 +245,8 @@ func runServe(ctx context.Context, args []string) error {
 	}, dcSvc.AgentDomain)
 	// Local administrator passwords (LAPS) are sealed with the master key.
 	devSvc.Box = box
+	// The agents update themselves to the console's version.
+	devSvc.Version = version
 	sshSvc := sshca.New(e.pool, box)
 	devSvc.SSH = sshSvc
 	// SSH public keys of the accounts, written on the Linux servers.

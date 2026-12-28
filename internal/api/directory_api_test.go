@@ -81,6 +81,8 @@ func (e *testEnv) useTestDirectory() {
 		})
 	e.server.devices.Box = box
 	e.server.devices.SSH = e.server.ssh
+	srv := e.server
+	e.server.devices.Installer = func() (string, int64, error) { return srv.agentMSI.info() }
 	if e.server.sshkeys != nil {
 		e.server.devices.SSHKeys = e.server.sshkeys
 	}

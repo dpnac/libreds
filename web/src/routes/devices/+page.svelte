@@ -277,7 +277,8 @@ Restart-Computer -Confirm
 							<td><b class="mono nowrap">{d.dns_host_name || d.name}</b><div class="muted small">inscrit le {formatDate(d.enrolled_at)}</div></td>
 							<td class="small">
 								<span class="chip">{isWindows(d) ? 'Windows' : 'Linux'}</span>
-								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}</div>
+								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}{#if d.update?.state === 'sent' || d.update?.state === 'running'}
+										· <a href="/updates">mise à jour en cours</a>{:else if d.update?.state === 'failed'} · <a href="/updates" class="err-link">mise à jour en échec</a>{/if}</div>
 								{#if d.facts.ssh_password}
 									<div class="muted" title="Réglage effectif de sshd (PasswordAuthentication), lu par l’agent">
 										Mot de passe SSH : {d.facts.ssh_password === 'allowed' ? 'autorisé' : 'refusé'}
@@ -421,6 +422,7 @@ Restart-Computer -Confirm
 {/if}
 
 <style>
+	.err-link { color: var(--danger); }
 	.secret { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; }
 	.snippet { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 12px; overflow-x: auto; }
 	.err { max-width: 280px; overflow-wrap: anywhere; margin-top: 4px; }

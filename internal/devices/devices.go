@@ -125,6 +125,11 @@ type Service struct {
 	Mail Mailer
 	// ConsoleURL is the console's address, linked from those e-mails.
 	ConsoleURL string
+	// Version is the console's: the agents update to it (agent updates).
+	Version string
+	// Installer describes the Windows agent installer the console serves;
+	// nil: none (Windows agents are not asked to update).
+	Installer InstallerInfo
 
 	notifying sync.WaitGroup
 }
@@ -426,6 +431,8 @@ type Device struct {
 	LastError string `json:"last_error,omitempty"`
 	// LAPS describes the local administrator password.
 	LAPS LAPSStatus `json:"laps"`
+	// Update is where the agent's self-update stands.
+	Update DeviceUpdate `json:"update"`
 
 	appliedRevision string
 }
@@ -435,13 +442,13 @@ func (d Device) AuditView() map[string]any {
 	return map[string]any{"name": d.Name, "dns_host_name": d.DNSHostName, "computer_dn": d.ComputerDN, "os": d.Facts.OS}
 }
 
-const deviceCols = `id, name, dns_host_name, computer_dn, facts, enrolled_at, last_seen_at, last_seen_ip, applied_revision, last_error`
+const deviceCols = `id, name, dns_host_name, computer_dn, facts, enrolled_at, last_seen_at, last_seen_ip, applied_revision, last_error, ` + updateCols
 
 func scanDevice(row pgx.Row, extra ...any) (Device, error) {
 	var d Device
 	var facts []byte
 	dest := append([]any{&d.ID, &d.Name, &d.DNSHostName, &d.ComputerDN, &facts, &d.EnrolledAt, &d.LastSeenAt,
-		&d.LastSeenIP, &d.appliedRevision, &d.LastError}, extra...)
+		&d.LastSeenIP, &d.appliedRevision, &d.LastError}, append(d.Update.dest(), extra...)...)
 	if err := row.Scan(dest...); err != nil {
 		return d, err //nolint:wrapcheck // wrapped by callers.
 	}
@@ -473,6 +480,7 @@ func (s *Service) List(ctx context.Context) ([]Device, error) {
 	}
 	for i := range ds {
 		ds[i].UpToDate = ds[i].appliedRevision != "" && ds[i].appliedRevision == in.policy(ds[i].ID, ds[i].Facts).Revision
+		s.describeUpdate(&ds[i].Update, ds[i].Facts)
 		ds[i].LAPS = in.settings.status(laps[ds[i].ID], in.settings.lapsEnabled(ds[i].Facts), lapsSupported(ds[i].Facts))
 	}
 	return ds, nil
@@ -643,6 +651,8 @@ type SyncResult struct {
 	LAPS               *agentproto.LAPSRequest
 	LAPSAck            string
 	SSHHostCertificate string
+	Update             *agentproto.AgentUpdate
+	UpdateAck          string
 }
 
 // Sync records what a device reports and returns its policy.
@@ -721,6 +731,9 @@ applied_revision = COALESCE(NULLIF($4, ''), applied_revision), last_error = $5 W
 		default:
 			res.SSHHostCertificate = cert
 		}
+	}
+	if res.Update, res.UpdateAck, err = s.syncUpdate(ctx, d, facts, applied, req.Update); err != nil {
+		return SyncResult{}, err
 	}
 	return res, nil
 }

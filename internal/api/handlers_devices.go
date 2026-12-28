@@ -34,6 +34,8 @@ func deviceError(err error) error {
 		return errorf(http.StatusConflict, "laps_unsupported", "the agent of this computer is too old to change the local administrator password")
 	case errors.Is(err, devices.ErrLAPSNotSet):
 		return errorf(http.StatusNotFound, "laps_not_set", "no local administrator password was reported yet")
+	case errors.Is(err, devices.ErrUpdateNotFailed):
+		return errorf(http.StatusConflict, "update_not_failed", "the update of this computer did not fail")
 	case errors.Is(err, devices.ErrNameTaken):
 		return errorf(http.StatusConflict, "name_taken", "this name is already used")
 	}
@@ -350,6 +352,73 @@ func (s *Server) agentSync(w http.ResponseWriter, r *http.Request) error {
 		return deviceError(err)
 	}
 	writeJSON(w, http.StatusOK, agentproto.SyncResponse{Policy: res.Policy, Interval: agentproto.SyncInterval,
-		LAPS: res.LAPS, LAPSAck: res.LAPSAck, SSHHostCertificate: res.SSHHostCertificate})
+		LAPS: res.LAPS, LAPSAck: res.LAPSAck, SSHHostCertificate: res.SSHHostCertificate,
+		Update: res.Update, UpdateAck: res.UpdateAck})
+	return nil
+}
+
+// ------------------------------------------------------------ agent updates
+
+func (s *Server) getAgentUpdates(w http.ResponseWriter, r *http.Request) error {
+	o, err := s.devices.AgentUpdateOverview(r.Context())
+	if err != nil {
+		return deviceError(err)
+	}
+	writeJSON(w, http.StatusOK, o)
+	return nil
+}
+
+type agentUpdatesRequest struct {
+	devices.AgentUpdateSettings
+	CurrentCode string `json:"current_code"`
+}
+
+// putAgentUpdates changes which agents update themselves: the console then
+// has the computers run its installer, so the change is confirmed with a
+// code.
+func (s *Server) putAgentUpdates(w http.ResponseWriter, r *http.Request) error {
+	var req agentUpdatesRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	if err := s.requireInteractive(r); err != nil {
+		return err
+	}
+	if err := s.confirmCode(w, r, req.CurrentCode); err != nil {
+		return err
+	}
+	if _, err := s.devices.SetAgentUpdateSettings(r.Context(), req.AgentUpdateSettings); err != nil {
+		return deviceError(err)
+	}
+	return s.getAgentUpdates(w, r)
+}
+
+type deviceUpdateRequest struct {
+	Pilot *bool `json:"pilot"`
+	Retry bool  `json:"retry"`
+}
+
+// putDeviceUpdate puts a computer in the pilot wave, or asks a failed
+// update again.
+func (s *Server) putDeviceUpdate(w http.ResponseWriter, r *http.Request) error {
+	var req deviceUpdateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		return err
+	}
+	id := r.PathValue("id")
+	if req.Pilot == nil && !req.Retry {
+		return fieldErrors{"pilot": "required"}.err()
+	}
+	if req.Pilot != nil {
+		if err := s.devices.SetUpdatePilot(r.Context(), id, *req.Pilot); err != nil {
+			return deviceError(err)
+		}
+	}
+	if req.Retry {
+		if err := s.devices.RetryUpdate(r.Context(), id); err != nil {
+			return deviceError(err)
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

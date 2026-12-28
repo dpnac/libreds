@@ -146,6 +146,7 @@ const errors: Record<string, string> = {
 	interactive_only: 'Cette action doit être confirmée par un administrateur dans la console.',
 	no_update: 'Aucune nouvelle version n’est publiée.',
 	version_changed: 'Une version plus récente vient d’être publiée : rechargez la page.',
+	update_not_failed: 'La dernière mise à jour de cet agent n’a pas échoué.',
 	update_in_progress: 'Une mise à jour est déjà en cours : attendez sa fin.',
 	updater_missing: 'Le service de mise à jour (libreds-update.path) n’est pas installé sur ce serveur.',
 	console_outdated: 'Mettez d’abord la console à jour : le dépôt ne propose que sa dernière version.',
@@ -251,6 +252,11 @@ export const actionLabels: Record<string, string> = {
 	'device.enroll': 'Serveur inscrit',
 	'device.delete': 'Serveur supprimé',
 	'device_settings.update': 'Réglages des ordinateurs modifiés',
+	'device.update_start': 'Mise à jour de l’agent demandée',
+	'device.update_finish': 'Mise à jour de l’agent terminée',
+	'device.update_pilot': 'Ordinateur pilote des mises à jour de l’agent',
+	'device.update_retry': 'Mise à jour de l’agent relancée',
+	'agent_update.settings': 'Réglages des mises à jour des agents',
 	'device.laps_change': 'Mot de passe administrateur local changé',
 	'device.laps_reveal': 'Mot de passe administrateur local affiché',
 	'device.laps_rotate': 'Changement du mot de passe administrateur local demandé',
@@ -872,6 +878,7 @@ export function alertText(a: { kind: string; subject?: string; message: string; 
 		case 'webhook_failing': return `Webhook ${String(d.name ?? s)} en échec (${n('failures')} essais)`;
 		case 'devices_silent': return `${n('count')} ordinateur(s) sans nouvelles depuis 3 jours`;
 		case 'devices_errors': return `${n('count')} ordinateur(s) n’appliquent pas leur politique`;
+		case 'agent_updates_failed': return `${n('count')} mise(s) à jour d’agent en échec`;
 		case 'radius_failed': return `Serveur RADIUS de ${s} : ${d.running ? String(d.error ?? '') : 'arrêté'}`;
 		case 'tacacs_failed': return `Serveur TACACS+ de ${s} : ${d.running ? String(d.error ?? '') : 'arrêté'}`;
 		case 'sso_not_installed': return 'SSO activé mais Hydra (libreds-hydra) n’est pas installé';

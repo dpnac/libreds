@@ -195,3 +195,55 @@ var _ io.WriteCloser = (*logFile)(nil)
 
 // sshPrincipals: Windows servers do not use the SSH authority.
 func sshPrincipals(string) error { return errors.New("ssh-principals : Linux uniquement") }
+
+// updateRun installs the MSI the agent downloaded, from a copy of the
+// agent in the update folder, then makes sure the service runs again
+// (the installer restarts it; after a failure it rolls back).
+func updateRun() error {
+	dir := agent.UpdateDir(winagent.StateDir())
+	w := &logFile{path: filepath.Join(dir, "update.log"), max: 1 << 20}
+	defer w.Close()
+	log := slog.New(slog.NewTextHandler(w, nil))
+	sys := winagent.New(log)
+	st, err := agent.RunUpdate(context.Background(), winagent.StateDir(), sys.InstallUpdate)
+	if err != nil {
+		log.Error("mise à jour impossible", "err", err)
+	} else {
+		log.Info("mise à jour terminée", "version", st.Version, "état", st.State, "erreur", st.Error)
+	}
+	if serr := ensureService(); serr != nil {
+		log.Error("service libreds-agent non redémarré", "err", serr)
+	}
+	return reportUpdate(st, err)
+}
+
+// ensureService starts the agent's service if it is stopped.
+func ensureService() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("service manager: %w", err)
+	}
+	defer m.Disconnect() //nolint:errcheck // best effort.
+	s, err := m.OpenService(serviceName)
+	if err != nil {
+		return fmt.Errorf("open service: %w", err)
+	}
+	defer s.Close()
+	for i := 0; i < 30; i++ {
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("query service: %w", err)
+		}
+		switch st.State {
+		case svc.Running:
+			return nil
+		case svc.Stopped:
+			if err := s.Start(); err != nil {
+				return fmt.Errorf("start service: %w", err)
+			}
+			return nil
+		}
+		time.Sleep(time.Second)
+	}
+	return nil
+}

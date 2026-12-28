@@ -59,6 +59,8 @@ type State struct {
 	// the console yet; LAPSDone the last change asked (its nonce).
 	LAPSPending *LAPSPending `json:"laps_pending,omitempty"`
 	LAPSDone    string       `json:"laps_done,omitempty"`
+	// UpdateAcked is the last self-update report the console stored.
+	UpdateAcked string `json:"update_acked,omitempty"`
 }
 
 // System is what differs between platforms.
@@ -359,6 +361,9 @@ func (a *Agent) Facts() agentproto.Facts {
 	if e, ok := a.System.(ElevationSystem); ok && e.AppliesElevations() {
 		f.Features = append(f.Features, agentproto.FeatureElevation)
 	}
+	if _, ok := a.updateSystem(); ok {
+		f.Features = append(f.Features, agentproto.FeatureSelfUpdate)
+	}
 	if f.Addresses == nil {
 		f.Addresses = []string{}
 	}
@@ -375,11 +380,13 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 		req.LAPS = a.laps().Report(ctx)
 	}
 	req.SSHHost = a.sshHost()
+	req.Update = a.updateReport()
 	var resp agentproto.SyncResponse
 	if err := a.call(ctx, "/agent/sync", true, req, &resp); err != nil {
 		return 0, err
 	}
 	a.laps().Ack(resp.LAPSAck)
+	a.ackUpdate(resp.UpdateAck)
 	a.installSSHHostCertificate(ctx, resp.SSHHostCertificate)
 	if !apply || !a.state.Joined {
 		return resp.Interval, nil
@@ -390,6 +397,8 @@ func (a *Agent) sync(ctx context.Context, apply bool) (int, error) {
 			a.Log.Warn("nouveau mot de passe de l'administrateur local non transmis, nouvel essai à la prochaine synchronisation", "err", err)
 		}
 	}
+	// A newer version of the agent, when the console asks.
+	a.startUpdate(ctx, resp.Update)
 	changed := resp.Policy.Revision != a.state.Policy.Revision
 	a.state.Policy = resp.Policy
 	managed := fmt.Sprint(a.state.Managed, a.state.PasswordRotated)

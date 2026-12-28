@@ -153,8 +153,11 @@ fin, l'agent le retire, même si la console ou le contrôleur ne répondent pas.
 
 ## Mettre à jour l'agent
 
-Réinstaller le MSI servi par la console : le service est arrêté, remplacé puis redémarré, l'inscription
-est conservée.
+Depuis la 0.23.0, l'agent se met à jour lui-même quand la console le lui demande (page **Mises à jour**,
+section **Agents des ordinateurs** : voir [mises-a-jour.md](mises-a-jour.md#agents-des-ordinateurs)).
+
+Un agent antérieur à 0.23.0 doit être mis à jour une fois à la main. Réinstaller le MSI servi par la
+console : le service est arrêté, remplacé puis redémarré, l'inscription est conservée.
 
 ```powershell
 curl.exe -k -f -sS -o "$env:TEMP\libreds-agent.msi" https://libreds.entreprise.lan/api/v1/agent/windows.msi

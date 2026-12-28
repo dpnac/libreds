@@ -639,6 +639,20 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   API : `handlers_passkeys.go` (`users.mfa` + `guardPrivileged` ; refus des comptes intégrés, de service, boîtes
   partagées `409 tap_refused`). Tests : authentificateur logiciel `internal/webauthntest` (ES256, attestation `none`).
   Console : `#lib/webauthn.ts`, `routes/compte/Passkeys.svelte`, `routes/users/UserPasskeys.svelte`. Doc `docs/passkeys.md`.
+- Mise à jour des agents (0.23.0, migration `0057` : table `agent_update_settings` à une ligne, colonnes `update_*` de
+  `devices`) : `internal/devices/agentupdate.go` ; version cible = celle de la console (`devices.Service.Version`),
+  mode `off|pilot|all` (défaut `off`), plateformes, plage horaire (peut passer minuit), `max_parallel` (ligne des réglages
+  verrouillée avant de compter les mises à jour en cours). `syncUpdate` (fin de `Sync`) : demande
+  `SyncResponse.Update{ID, Version, SHA256, Size}` (MSI via `Service.Installer` = `agentFile.info`) aux agents qui
+  annoncent `FeatureSelfUpdate`, joints, de version analysable plus ancienne ; états `sent|running|ok|failed`, délais
+  30 min / 90 min, `ok` encore ancien après 30 min → échec, reprises 1 h puis 6 h, 3 échecs → `RetryUpdate` ; rapport
+  `SyncRequest.Update` acquitté par `UpdateAck` ; audit `device.update_start|finish|pilot|retry`, `agent_update.settings`.
+  Agent (`internal/agent/update.go`) : ID lancé une fois, `update/request.json` + `status.json`, `RunUpdate` (commande
+  `update-run`) revérifie l'installateur ; `linuxagent/update.go` (`systemd-run`, `pkgupdate.Updater{Packages}.Upgrade`),
+  `winagent/update*.go` (copie de l'exe détachée, `msiexec`, codes 0/3010/1641, journal UTF-16). Routes
+  `/agent-updates` (`devices.read` / `updates.install` + `current_code`), `/devices/{id}/agent-update` ; console
+  `web/src/routes/updates/Agents.svelte` ; alerte `agent_updates_failed`. `GET /system` renvoie `authorities`
+  (CA interne, SSH, cartes à puce) pour la vue d'ensemble (plus de carte step-ca).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi
   sur un point d'entrée `sso`), images servies avec ETag et CSP `sandbox` ; limite de corps propre à

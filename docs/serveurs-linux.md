@@ -263,6 +263,11 @@ la retire). Voir [elevation.md](elevation.md).
 
 ## Mettre à jour l'agent
 
+Depuis la 0.23.0, l'agent se met à jour lui-même depuis les sources APT du serveur quand la console le lui
+demande (page **Mises à jour**, section **Agents des ordinateurs** : voir
+[mises-a-jour.md](mises-a-jour.md#agents-des-ordinateurs)). Un agent antérieur à 0.23.0 doit être mis à
+jour une fois à la main :
+
 ```sh
 sudo apt update && sudo apt install --only-upgrade libreds-agent
 ```

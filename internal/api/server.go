@@ -231,6 +231,10 @@ func New(o Options) (*Server, error) {
 		checkUserFail: newLimiter(1, 5),
 		checkAddrFail: newLimiter(30, 30),
 	}
+	// The agents updating themselves download this installer.
+	if s.devices != nil && s.devices.Installer == nil {
+		s.devices.Installer = func() (string, int64, error) { return s.agentMSI.info() }
+	}
 	for _, p := range o.Config.HTTP.TrustedProxies {
 		pfx, err := parsePrefix(p)
 		if err != nil {
@@ -499,6 +503,9 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/devices/tokens", access: full, perm: rbac.DevicesEnroll, handler: s.createDeviceToken},
 		{method: "DELETE", path: "/devices/tokens/{id}", access: full, perm: rbac.DevicesEnroll, handler: s.deleteDeviceToken},
 		{method: "GET", path: "/devices/settings", access: full, perm: rbac.DevicesRead, handler: s.deviceSettings},
+		{method: "PUT", path: "/devices/{id}/agent-update", access: full, perm: rbac.UpdatesInstall, handler: s.putDeviceUpdate},
+		{method: "GET", path: "/agent-updates", access: full, perm: rbac.DevicesRead, handler: s.getAgentUpdates},
+		{method: "PUT", path: "/agent-updates", access: full, perm: rbac.UpdatesInstall, limited: true, handler: s.putAgentUpdates},
 		{method: "PUT", path: "/devices/settings", access: full, perm: rbac.PoliciesWrite, handler: s.updateDeviceSettings},
 		{method: "GET", path: "/password-policy", access: full, perm: rbac.UsersRead, handler: s.passwordPolicies},
 		{method: "PUT", path: "/password-policy", access: full, perm: rbac.SettingsWrite, handler: s.updateDomainPasswordPolicy},

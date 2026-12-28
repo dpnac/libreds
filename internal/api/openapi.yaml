@@ -1738,6 +1738,83 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /devices/{id}/agent-update:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      tags: [devices]
+      operationId: updateDeviceAgentUpdate
+      summary: Put a computer in the pilot wave of the agent updates, or ask a failed update again
+      description: >
+        pilot puts the computer in the first wave (mode pilot of PUT /agent-updates) or takes it out;
+        retry asks a failed update again at once, even after three failures (409 update_not_failed when
+        the last update did not fail).
+      x-permission: updates.install
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pilot: { type: boolean }
+                retry: { type: boolean }
+      responses:
+        "204": { description: Done }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /agent-updates:
+    get:
+      tags: [devices]
+      operationId: getAgentUpdates
+      summary: Settings and counts of the agent self-updates
+      description: >
+        The agents (0.23.0 and later) install the console's version when asked: the MSI the console serves on
+        Windows (checked against its SHA-256), the libreds-agent package from the server's APT sources on Linux.
+        Per computer, see update in GET /devices.
+      x-permission: devices.read
+      responses:
+        "200":
+          description: Settings and counts
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUpdates" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [devices]
+      operationId: updateAgentUpdates
+      summary: Change which agents update themselves, and when
+      description: >
+        Every value is replaced. The computers then run the installer the console gives: the change is
+        confirmed with current_code (TOTP or recovery code; 422 invalid_current_code) from an interactive
+        session (403 interactive_required for a service account).
+      x-permission: updates.install
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: "#/components/schemas/AgentUpdateSettings" }
+                - type: object
+                  required: [current_code]
+                  properties:
+                    current_code: { type: string }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUpdates" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /devices/{id}/laps/reveal:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -2620,6 +2697,15 @@ paths:
                     public_key: { type: string }
                     certificate: { type: string }
                     error: { type: string }
+                update:
+                  type: object
+                  description: Where the last self-update stands, sent until acknowledged (update_ack)
+                  properties:
+                    id: { type: string }
+                    version: { type: string }
+                    state: { type: string, enum: [running, ok, failed] }
+                    error: { type: string }
+                    output: { type: string, description: End of the installer's log }
       responses:
         "200":
           description: Current policy
@@ -2637,6 +2723,15 @@ paths:
                       nonce: { type: string }
                   laps_ack: { type: string, description: Nonce of the stored report; the agent forgets that password }
                   ssh_host_certificate: { type: string, description: Host certificate to install, when the current one must change }
+                  update:
+                    type: object
+                    description: Asks an agent announcing self_update to install the console's version
+                    properties:
+                      id: { type: string, description: The attempt; started once }
+                      version: { type: string }
+                      sha256: { type: string, description: "Windows: SHA-256 of GET /agent/windows.msi" }
+                      size: { type: integer, format: int64 }
+                  update_ack: { type: string, description: ID of the stored update report; the agent forgets it }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -9316,6 +9411,42 @@ components:
         up_to_date: { type: boolean, description: The server applied the current policy }
         last_error: { type: string }
         laps: { $ref: "#/components/schemas/LAPSStatus" }
+        update: { $ref: "#/components/schemas/DeviceUpdate" }
+    DeviceUpdate:
+      type: object
+      description: Where the agent's self-update stands
+      properties:
+        pilot: { type: boolean, description: Updated first (mode pilot) }
+        state: { type: string, enum: ["", sent, running, ok, failed], description: "sent: asked, not started yet" }
+        version: { type: string, description: Version asked }
+        from: { type: string, description: Version before }
+        error: { type: string }
+        output: { type: string, description: End of the installer's log, after a failure }
+        at: { type: string, format: date-time }
+        failures: { type: integer, description: "Failures in a row; after 3 the console waits for retry" }
+        supported: { type: boolean, description: The agent updates itself (0.23.0 and later) }
+        version_state: { type: string, enum: ["", current, outdated, ahead], description: The agent against the console }
+    AgentUpdateSettings:
+      type: object
+      required: [mode, windows, linux, max_parallel]
+      properties:
+        mode: { type: string, enum: ["off", pilot, all], description: "pilot: the pilot computers only" }
+        windows: { type: boolean }
+        linux: { type: boolean }
+        window_start: { type: integer, minimum: 0, maximum: 23, nullable: true, description: "Hour of the console's time zone; null with window_end: at any time" }
+        window_end: { type: integer, minimum: 0, maximum: 23, nullable: true, description: "Excluded; may be before window_start (22 to 6)" }
+        max_parallel: { type: integer, minimum: 1, maximum: 1000, description: Updates in progress at once }
+    AgentUpdates:
+      type: object
+      properties:
+        settings: { $ref: "#/components/schemas/AgentUpdateSettings" }
+        version: { type: string, description: The console's version, the one the agents install }
+        updatable: { type: boolean, description: "false: a development build, nothing is asked" }
+        installer: { type: boolean, description: The Windows installer is available on the console }
+        counts:
+          type: object
+          description: "Computers: total, current, outdated, unsupported (outdated agents before 0.23.0), pilot, and by state"
+          additionalProperties: { type: integer }
     LAPSStatus:
       type: object
       description: Local administrator password of the computer (never the password)
@@ -10702,6 +10833,16 @@ components:
           additionalProperties: { type: integer }
           description: Tasks per status; failed ones acknowledged by an administrator are not counted.
         update: { $ref: "#/components/schemas/UpdateStatus" }
+        authorities:
+          type: object
+          description: >
+            Authorities built into LibreDS (no step-ca): internal (CA of the TLS certificates of the console, the
+            controllers and RADIUS), ssh, smartcard. A module not wired in is left out.
+          additionalProperties:
+            type: object
+            properties:
+              active: { type: boolean }
+              not_after: { type: string, format: date-time, description: Expiry of the CA certificate (none for SSH) }
 
     UpdateStatus:
       type: object

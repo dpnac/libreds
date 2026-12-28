@@ -144,6 +144,11 @@ type Windows struct {
 	PrepareDir func(dir string) ([]string, error)
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
+	// Executable returns the agent's path (nil: os.Executable).
+	Executable func() (string, error)
+	// StartProcess starts update-run apart from the service (nil: a
+	// detached process).
+	StartProcess func(exe string, args ...string) error
 }
 
 func (w *Windows) now() time.Time {

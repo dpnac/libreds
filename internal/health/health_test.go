@@ -105,6 +105,7 @@ func TestSync(t *testing.T) {
 	exec(`INSERT INTO devices (id, name, secret_hash, last_seen_at, last_error) VALUES
         ('d1', 'srv-web', '\x00', $1, ''), ('d2', 'srv-db', '\x00', $2, 'sssd failed'), ('d3', 'srv-app', '\x00', $2, '')`,
 		now.Add(-5*24*time.Hour), now.Add(-time.Minute))
+	exec(`UPDATE devices SET update_state = 'failed', update_error = 'msiexec a échoué (code 1603)' WHERE id = 'd3'`)
 
 	if err := s.Sync(ctx); err != nil {
 		t.Fatal(err)
@@ -113,7 +114,7 @@ func TestSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"backup_failed", "backup_missing", "certificate_expiring:console.entreprise.fr",
+	want := []string{"agent_updates_failed", "backup_failed", "backup_missing", "certificate_expiring:console.entreprise.fr",
 		"certificate_expiring:sso.entreprise.fr", "certificate_failed:new.entreprise.fr", "devices_errors", "devices_silent",
 		"smtp_failed", "tasks_failed"}
 	got := keys(as)
@@ -137,7 +138,7 @@ func TestSync(t *testing.T) {
 		t.Errorf("%d webhook alerts", hooks)
 	}
 	var queued int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM gelf_outbox WHERE stream = 'health'`).Scan(&queued); err != nil || queued != 10 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM gelf_outbox WHERE stream = 'health'`).Scan(&queued); err != nil || queued != 11 {
 		t.Fatalf("%d health events queued, %v", queued, err)
 	}
 
@@ -148,7 +149,7 @@ func TestSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM gelf_outbox WHERE stream = 'health'`).Scan(&queued)
-	if queued != 10 {
+	if queued != 11 {
 		t.Fatalf("%d events after a second check", queued)
 	}
 	now = now.Add(2 * time.Minute)

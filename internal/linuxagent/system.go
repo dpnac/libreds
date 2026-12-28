@@ -21,6 +21,7 @@ import (
 
 	"github.com/dpnac/libreds/internal/agent"
 	"github.com/dpnac/libreds/internal/agentproto"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // Runner runs a command and returns its combined output.
@@ -77,6 +78,10 @@ type Linux struct {
 	// sssdRestart is set while a restart of SSSD failed: tried again at
 	// the next run, even if sssd.conf did not change since.
 	sssdRestart bool
+	// selfUpdate caches SelfUpdates.
+	selfUpdate *bool
+	// UpdateRun runs APT for update-run (nil: pkgupdate.ExecRunner).
+	UpdateRun pkgupdate.Runner
 }
 
 // StateDir is where the agent keeps its state on Linux.

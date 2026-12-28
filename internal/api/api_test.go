@@ -355,6 +355,10 @@ func TestSignInFlow(t *testing.T) {
 	if sys["version"] != "test" {
 		t.Fatalf("system = %v", sys)
 	}
+	// The built-in authorities: SSH and smart cards off by default.
+	if a, ok := sys["authorities"].(map[string]any); !ok || a["ssh"].(map[string]any)["active"] != false || a["smartcard"].(map[string]any)["active"] != false {
+		t.Fatalf("authorities = %v", sys["authorities"])
+	}
 	c.must(204, "POST", "/auth/logout", nil)
 	c.expectErr(401, "unauthorized", "GET", "/auth/session", nil)
 

@@ -47,3 +47,10 @@ func runService() error {
 
 // sshPrincipals answers sshd's AuthorizedPrincipalsCommand.
 func sshPrincipals(user string) error { return linuxagent.SSHPrincipals(os.Stdout, user) } //nolint:wrapcheck // explicit.
+
+// updateRun installs the update asked by the console with APT, in the
+// transient unit the agent started.
+func updateRun() error {
+	l := linuxagent.New(consoleLog())
+	return reportUpdate(agent.RunUpdate(context.Background(), linuxagent.StateDir, l.InstallUpdate))
+}

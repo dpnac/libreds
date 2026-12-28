@@ -3,6 +3,7 @@
 	import { ApiError, api, type UpdateOverview, type UpdateRun } from '#lib/api.ts';
 	import CodeInput from '#lib/components/CodeInput.svelte';
 	import Modal from '#lib/components/Modal.svelte';
+	import Agents from './Agents.svelte';
 	import { errorMessage, formatDate, relative } from '#lib/i18n.ts';
 	import { can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
@@ -235,6 +236,8 @@
 			<code>sudo apt update && sudo apt upgrade</code>.
 		</p>
 	{/if}
+
+	{#if can('devices.read')}<Agents />{/if}
 
 	<div class="section-head"><h2>Historique</h2></div>
 	<section class="card">

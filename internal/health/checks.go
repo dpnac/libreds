@@ -274,6 +274,19 @@ WHERE last_error <> '' AND last_seen_at >= $1`, s.now().Add(-deviceSilent), maxN
 		out = append(out, newAlert("devices_errors", "", Warning, domainDevices,
 			fmt.Sprintf("%d computer(s) cannot apply their policy", n), map[string]any{"count": n, "names": failing}))
 	}
+	// Agent self-updates (0.23.0) that failed and are not retried or
+	// fixed yet.
+	var updates []string
+	err = s.pool.QueryRow(ctx, `
+SELECT count(*), COALESCE((array_agg(name ORDER BY name))[1:$1], '{}') FROM devices WHERE update_state = 'failed'`, maxNames).
+		Scan(&n, &updates)
+	if err != nil {
+		return nil, fmt.Errorf("devices: %w", err)
+	}
+	if n > 0 {
+		out = append(out, newAlert("agent_updates_failed", "", Warning, domainDevices,
+			fmt.Sprintf("%d agent update(s) failed", n), map[string]any{"count": n, "names": updates}))
+	}
 	return out, nil
 }
 

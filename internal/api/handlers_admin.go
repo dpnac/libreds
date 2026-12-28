@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -44,10 +46,46 @@ func (s *Server) system(w http.ResponseWriter, r *http.Request) error {
 			"applied_migrations": len(st.Applied),
 			"pending_migrations": pending,
 		},
-		"tasks":  stats,
-		"update": s.updates.Status(),
+		"tasks":       stats,
+		"update":      s.updates.Status(),
+		"authorities": s.authorities(ctx),
 	})
 	return nil
+}
+
+// authority is the state of a certificate authority built into LibreDS.
+type authority struct {
+	Active   bool       `json:"active"`
+	NotAfter *time.Time `json:"not_after,omitempty"`
+}
+
+// authorities describes the authorities LibreDS runs itself (no step-ca):
+// the internal CA of the TLS certificates, the SSH authority and the smart
+// card authority. A module that is not wired in is left out.
+func (s *Server) authorities(ctx context.Context) map[string]authority {
+	out := map[string]authority{}
+	if s.radius != nil && s.radius.CA != nil {
+		a := authority{}
+		if pemText, _, err := s.radius.CA(); err == nil {
+			if b, _ := pem.Decode([]byte(pemText)); b != nil {
+				if c, err := x509.ParseCertificate(b.Bytes); err == nil {
+					a.Active, a.NotAfter = true, &c.NotAfter
+				}
+			}
+		}
+		out["internal"] = a
+	}
+	if s.ssh != nil {
+		if st, err := s.ssh.Settings(ctx); err == nil {
+			out["ssh"] = authority{Active: st.Enabled}
+		}
+	}
+	if s.smartcard != nil {
+		if st, err := s.smartcard.Settings(ctx); err == nil {
+			out["smartcard"] = authority{Active: st.Enabled, NotAfter: st.CANotAfter}
+		}
+	}
+	return out
 }
 
 func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) error {

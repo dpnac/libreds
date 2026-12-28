@@ -124,6 +124,16 @@ type Updater struct {
 	StatusPath string
 	Log        *slog.Logger
 	Now        func() time.Time
+	// Packages limits the update to these LibreDS packages (nil: all of
+	// Packages): libreds-agent updates only itself and libreds-cli.
+	Packages []string
+}
+
+func (u *Updater) packages() []string {
+	if u.Packages != nil {
+		return u.Packages
+	}
+	return Packages
 }
 
 func (u *Updater) now() time.Time {
@@ -148,31 +158,50 @@ func (u *Updater) Install(ctx context.Context, req Request) Status {
 	}
 	u.Log.Info("LibreDS update started", "id", req.ID, "version", req.Version)
 	var out strings.Builder
+	after, err := u.upgrade(ctx, req.Version, &out)
+	st.Packages = after
+	return u.finish(st, &out, err)
+}
+
+// Upgrade installs version of the LibreDS packages installed (those of
+// u.Packages), without writing a status: it returns the packages
+// installed at the end and what APT printed.
+func (u *Updater) Upgrade(ctx context.Context, version string) (map[string]string, string, error) {
+	if !versionRe.MatchString(version) {
+		return nil, "", fmt.Errorf("invalid version %q", version)
+	}
+	var out strings.Builder
+	after, err := u.upgrade(ctx, version, &out)
+	return after, tail(out.String(), maxOutput), err
+}
+
+func (u *Updater) upgrade(ctx context.Context, version string, out *strings.Builder) (map[string]string, error) {
+	req := Request{Version: version}
 	run := func(args ...string) (string, error) {
 		o, err := u.Run(ctx, aptEnv, args[0], args[1:]...)
-		fmt.Fprintf(&out, "$ %s\n%s", strings.Join(args, " "), o)
+		fmt.Fprintf(out, "$ %s\n%s", strings.Join(args, " "), o)
 		return o, err
 	}
 	installed, err := u.installed(ctx)
 	if err != nil {
-		return u.finish(st, &out, err)
+		return nil, err
 	}
 	if len(installed) == 0 {
-		return u.finish(st, &out, errors.New("aucun paquet LibreDS n'est installé sur ce serveur"))
+		return nil, errors.New("aucun paquet LibreDS n'est installé sur ce serveur")
 	}
 	var targets []string
-	for _, p := range Packages {
+	for _, p := range u.packages() {
 		if v, ok := installed[p]; ok && v != req.Version && !olderThan(req.Version, v) {
 			targets = append(targets, p)
 		}
 	}
 	if len(targets) > 0 {
 		if _, err := run("apt-get", "update", "-q", "-o", "Acquire::Retries=3"); err != nil {
-			return u.finish(st, &out, fmt.Errorf("apt-get update a échoué : %w", err))
+			return nil, fmt.Errorf("apt-get update a échoué : %w", err)
 		}
 		for _, p := range targets {
 			if _, err := run("apt-cache", "show", p+"="+req.Version); err != nil {
-				return u.finish(st, &out, fmt.Errorf("la version %s de %s n'est pas proposée par les sources APT de ce serveur", req.Version, p))
+				return nil, fmt.Errorf("la version %s de %s n'est pas proposée par les sources APT de ce serveur", req.Version, p)
 			}
 		}
 		args := []string{"apt-get", "install", "-y", "-q", "--only-upgrade", "--no-install-recommends",
@@ -182,20 +211,19 @@ func (u *Updater) Install(ctx context.Context, req Request) Status {
 			args = append(args, p+"="+req.Version)
 		}
 		if _, err := run(args...); err != nil {
-			return u.finish(st, &out, fmt.Errorf("apt-get install a échoué : %w", err))
+			return nil, fmt.Errorf("apt-get install a échoué : %w", err)
 		}
 	}
 	after, err := u.installed(ctx)
 	if err != nil {
-		return u.finish(st, &out, err)
+		return nil, err
 	}
-	st.Packages = after
 	for _, p := range targets {
 		if after[p] != req.Version {
-			return u.finish(st, &out, fmt.Errorf("%s est en version %q après l'installation, %s attendue", p, after[p], req.Version))
+			return after, fmt.Errorf("%s est en version %q après l'installation, %s attendue", p, after[p], req.Version)
 		}
 	}
-	return u.finish(st, &out, nil)
+	return after, nil
 }
 
 func (u *Updater) finish(st Status, out *strings.Builder, err error) Status {
@@ -221,14 +249,14 @@ func (u *Updater) finish(st Status, out *strings.Builder, err error) Status {
 
 // installed returns the LibreDS packages installed, with their version.
 func (u *Updater) installed(ctx context.Context) (map[string]string, error) {
-	args := append([]string{"-W", "-f", "${Package}\t${Version}\t${db:Status-Status}\n"}, Packages...)
+	args := append([]string{"-W", "-f", "${Package}\t${Version}\t${db:Status-Status}\n"}, u.packages()...)
 	o, err := u.Run(ctx, nil, "dpkg-query", args...)
 	// dpkg-query fails when one of the packages is unknown: the others
 	// are listed all the same.
 	out := map[string]string{}
 	for line := range strings.SplitSeq(o, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) == 3 && f[2] == "installed" && slices.Contains(Packages, f[0]) {
+		if len(f) == 3 && f[2] == "installed" && slices.Contains(u.packages(), f[0]) {
 			out[f[0]] = f[1]
 		}
 	}

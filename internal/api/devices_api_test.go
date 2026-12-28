@@ -24,7 +24,7 @@ func TestDevicesAPI(t *testing.T) {
 	env.useTestDirectory()
 	admin := env.setupAdmin()
 	admin.must(200, "POST", "/auth/login", map[string]string{"username": adminUser, "password": adminPass})
-	admin.enroll()
+	_, codes := admin.enroll()
 
 	if ds := admin.must(200, "GET", "/devices", nil)["devices"].([]any); len(ds) != 0 {
 		t.Fatalf("devices = %v", ds)
@@ -187,6 +187,7 @@ func TestDevicesAPI(t *testing.T) {
 
 	testLAPS(t, env, admin, agent, devID, facts)
 	testSSHHost(t, env, admin, agent, devID, facts)
+	testAgentUpdate(t, env, admin, agent, devID, codes, hex.EncodeToString(sum[:]), len(msi))
 
 	// Removal: the computer account goes, the secret stops working, rules
 	// forget the device.
@@ -219,6 +220,81 @@ func TestDevicesAPI(t *testing.T) {
 	}
 	if strings.Contains(audit, secret[len(secret)-12:]) || strings.Contains(audit, en["one_time_password"].(string)) {
 		t.Error("a secret is in the audit log")
+	}
+}
+
+// testAgentUpdate covers the agents' self-update through the API: off by
+// default, confirmed with a code, the pilot wave, the order in the sync
+// answer (with the MSI's checksum on Windows), the report, a retry.
+func testAgentUpdate(t *testing.T, env *testEnv, admin, agent *client, devID string, codes []string, msiSum string, msiSize int) {
+	t.Helper()
+	env.server.devices.Version = "0.23.0"
+	t.Cleanup(func() { env.server.devices.Version = "" })
+	o := admin.must(200, "GET", "/agent-updates", nil)
+	if o["settings"].(map[string]any)["mode"] != "off" || o["version"] != "0.23.0" || o["updatable"] != true || o["installer"] != true {
+		t.Fatalf("overview = %v", o)
+	}
+	win := map[string]any{"platform": "windows", "hostname": "srvapi1", "agent_version": "0.22.0", "features": []string{agentproto.FeatureSelfUpdate}}
+	if r := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win}); r["update"] != nil {
+		t.Fatalf("order while off: %v", r["update"])
+	}
+	// RBAC, interactive code, validation.
+	ro := env.client()
+	p := admin.must(201, "POST", "/admins", map[string]any{"username": "lecture8", "roles": []string{"read_only"}})["initial_password"].(string)
+	ro.must(200, "POST", "/auth/login", map[string]string{"username": "lecture8", "password": p})
+	ro.enroll()
+	ro.must(200, "POST", "/me/password", map[string]string{"current_password": p, "new_password": "Delegue-passw0rd-8"})
+	ro.must(200, "GET", "/agent-updates", nil)
+	body := map[string]any{"mode": "pilot", "windows": true, "linux": true, "max_parallel": 5, "window_start": nil, "window_end": nil, "current_code": "000000"}
+	ro.expectErr(403, "forbidden", "PUT", "/agent-updates", body)
+	ro.expectErr(403, "forbidden", "PUT", "/devices/"+devID+"/agent-update", map[string]any{"pilot": true})
+	admin.expectErr(422, "invalid_current_code", "PUT", "/agent-updates", body)
+	body["current_code"], body["max_parallel"] = codes[0], 0
+	if c := fieldErr(t, admin.do("PUT", "/agent-updates", body), "max_parallel"); c != "out_of_range" {
+		t.Fatalf("max_parallel: %q", c)
+	}
+	body["current_code"], body["max_parallel"] = codes[1], 5
+	if o := admin.must(200, "PUT", "/agent-updates", body); o["settings"].(map[string]any)["mode"] != "pilot" {
+		t.Fatalf("overview = %v", o)
+	}
+	// Pilot wave.
+	if r := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win}); r["update"] != nil {
+		t.Fatal("order outside the pilot wave")
+	}
+	admin.expectErr(422, "validation_failed", "PUT", "/devices/"+devID+"/agent-update", map[string]any{})
+	admin.expectErr(404, "not_found", "PUT", "/devices/inconnu/agent-update", map[string]any{"pilot": true})
+	admin.must(204, "PUT", "/devices/"+devID+"/agent-update", map[string]any{"pilot": true})
+	u := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win})["update"].(map[string]any)
+	if u["version"] != "0.23.0" || u["sha256"] != msiSum || u["size"] != float64(msiSize) {
+		t.Fatalf("order = %v", u)
+	}
+	id := u["id"].(string)
+	admin.expectErr(409, "update_not_failed", "PUT", "/devices/"+devID+"/agent-update", map[string]any{"retry": true})
+	r := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win,
+		"update": map[string]any{"id": id, "version": "0.23.0", "state": "failed", "error": "msiexec a échoué (code 1603)", "output": "Journal"}})
+	if r["update_ack"] != id || r["update"] != nil {
+		t.Fatalf("report answer = %v", r)
+	}
+	d := admin.must(200, "GET", "/devices", nil)["devices"].([]any)[0].(map[string]any)["update"].(map[string]any)
+	if d["state"] != "failed" || d["failures"] != float64(1) || d["error"] != "msiexec a échoué (code 1603)" || d["pilot"] != true ||
+		d["supported"] != true || d["version_state"] != "outdated" || d["output"] != "Journal" {
+		t.Fatalf("device update = %v", d)
+	}
+	admin.must(204, "PUT", "/devices/"+devID+"/agent-update", map[string]any{"retry": true})
+	if r := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win}); r["update"] == nil {
+		t.Fatal("no order after the retry")
+	}
+	o = admin.must(200, "GET", "/agent-updates", nil)
+	if c := o["counts"].(map[string]any); c["total"] != float64(1) || c["outdated"] != float64(1) || c["sent"] != float64(1) || c["pilot"] != float64(1) {
+		t.Fatalf("counts = %v", c)
+	}
+	body["current_code"], body["mode"] = codes[2], "off"
+	admin.must(200, "PUT", "/agent-updates", body)
+	audit := admin.do("GET", "/audit", nil).raw
+	for _, a := range []string{"agent_update.settings", "device.update_pilot", "device.update_start", "device.update_finish", "device.update_retry"} {
+		if !strings.Contains(audit, a) {
+			t.Errorf("audit lacks %s", a)
+		}
 	}
 }
 

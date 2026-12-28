@@ -259,6 +259,8 @@ export interface SystemInfo {
 	/** Tasks per status; acknowledged failures are not counted. */
 	tasks: Record<string, number>;
 	update?: UpdateStatus;
+	/** Authorities built into LibreDS: internal, ssh, smartcard. */
+	authorities?: Record<string, { active: boolean; not_after?: string }>;
 }
 
 export interface ControllerJob {
@@ -704,6 +706,38 @@ export interface Device {
 	up_to_date: boolean;
 	last_error?: string;
 	laps: LAPSStatus;
+	update?: DeviceUpdate;
+}
+
+/** Where the agent's self-update stands (0.23.0). */
+export interface DeviceUpdate {
+	pilot: boolean;
+	state: '' | 'sent' | 'running' | 'ok' | 'failed';
+	version?: string;
+	from?: string;
+	error?: string;
+	output?: string;
+	at?: string;
+	failures: number;
+	supported: boolean;
+	version_state?: '' | 'current' | 'outdated' | 'ahead';
+}
+
+export interface AgentUpdateSettings {
+	mode: 'off' | 'pilot' | 'all';
+	windows: boolean;
+	linux: boolean;
+	window_start: number | null;
+	window_end: number | null;
+	max_parallel: number;
+}
+
+export interface AgentUpdates {
+	settings: AgentUpdateSettings;
+	version: string;
+	updatable: boolean;
+	installer: boolean;
+	counts: Record<string, number>;
 }
 
 export interface DeviceToken {

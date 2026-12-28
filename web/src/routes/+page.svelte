@@ -68,8 +68,23 @@
 		return parts.join(' — ');
 	});
 
-	// Building blocks LibreDS drives; connectors arrive with later phases.
-	const modules = [{ name: 'step-ca', detail: 'Certificats machines, LDAPS', phase: 4 }];
+	// Authorities LibreDS runs itself (no step-ca).
+	const authorityCards = [
+		{ key: 'internal', name: 'CA interne', detail: 'Certificats TLS de la console, des contrôleurs et de RADIUS', href: '/endpoints' },
+		{ key: 'ssh', name: 'Autorité SSH', detail: 'Certificats SSH des utilisateurs et des serveurs', href: '/ssh' },
+		{ key: 'smartcard', name: 'Autorité des cartes à puce', detail: 'Certificats de connexion PIV et fichiers .p12', href: '/smartcards' }
+	];
+	const authorityState = (a?: { active: boolean; not_after?: string }) => {
+		if (!a) return { label: 'Inconnu', cls: '' };
+		if (!a.active) return { label: 'Désactivée', cls: '' };
+		if (a.not_after) {
+			const days = (new Date(a.not_after).getTime() - Date.now()) / 86400000;
+			if (days < 0) return { label: 'Expirée', cls: 'bad' };
+			if (days < 90) return { label: 'Expire bientôt', cls: 'warn' };
+		}
+		return { label: 'Active', cls: 'ok' };
+	};
+	const until = (d?: string) => (d ? ` — jusqu’au ${new Date(d).toLocaleDateString('fr-FR')}` : '');
 </script>
 
 <svelte:head><title>Vue d’ensemble — LibreDS</title></svelte:head>
@@ -132,11 +147,13 @@
 					<span class="muted small">{hydraDetail}</span>
 				</a>
 			{/if}
-			{#each modules as m (m.name)}
-				<div class="mod">
-					<div class="row" style="justify-content: space-between"><b>{m.name}</b><span class="chip">Non configuré</span></div>
-					<span class="muted small">{m.detail} — phase {m.phase}</span>
-				</div>
+			{#each authorityCards.filter((m) => sys?.authorities?.[m.key]) as m (m.key)}
+				{@const a = sys?.authorities?.[m.key]}
+				{@const st = authorityState(a)}
+				<a class="mod" href={m.href}>
+					<div class="row" style="justify-content: space-between"><b>{m.name}</b><span class="chip {st.cls}">{st.label}</span></div>
+					<span class="muted small">{m.detail}{a?.active ? until(a.not_after) : ''}</span>
+				</a>
 			{/each}
 		</div>
 	</section>

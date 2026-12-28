@@ -19,7 +19,7 @@ disparaît. Les alertes résolues restent visibles 24 heures, puis sont effacée
 | Tâches | tâches en échec non acquittées | Attention |
 | E-mails | serveur SMTP en échec | Attention |
 | Webhooks | webhook en échec depuis au moins 3 essais | Attention |
-| Ordinateurs | ordinateurs sans nouvelles depuis 3 jours (Info), politique non appliquée (Attention) | Info / Attention |
+| Ordinateurs | ordinateurs sans nouvelles depuis 3 jours (Info), politique non appliquée (Attention), mise à jour de l’agent en échec (Attention) | Info / Attention |
 | RADIUS / TACACS+ | serveur arrêté ou en erreur sur un contrôleur (après 3 minutes) | Critique |
 | SSO | SSO activé sans `libreds-hydra`, Hydra ne répond pas (après 2 minutes) | Critique |
 | Export | export Graylog en échec depuis 3 minutes, événements perdus (file pleine) dans les dernières 24 h | Attention |

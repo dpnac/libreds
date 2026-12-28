@@ -60,6 +60,15 @@ func (f *agentFile) sum() (string, os.FileInfo, error) {
 	return f.hash, st, nil
 }
 
+// info returns the file's SHA-256 and size (devices.InstallerInfo).
+func (f *agentFile) info() (string, int64, error) {
+	sum, st, err := f.sum()
+	if err != nil {
+		return "", 0, err
+	}
+	return sum, st.Size(), nil
+}
+
 // agentWindowsMSI serves the Windows agent installer.
 func (s *Server) agentWindowsMSI(w http.ResponseWriter, r *http.Request) error {
 	return serveAgentFile(w, r, s.agentMSI, "application/x-msi", "libreds-agent.msi")

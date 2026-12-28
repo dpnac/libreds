@@ -12,6 +12,7 @@ import (
 	"os"
 
 	"github.com/dpnac/libreds/internal/agent"
+	"github.com/dpnac/libreds/internal/pkgupdate"
 )
 
 // version is set at build time (-X main.version=...).
@@ -21,6 +22,7 @@ const usage = `usage:
   libreds-agent join --url URL --token JETON [--ca-sha256 EMPREINTE | --ca-file FICHIER] [--dns ADRESSE] [--no-dns] [--no-ntp]
   libreds-agent run        synchronise avec la console (service libreds-agent)
   libreds-agent status     état de l'inscription
+  libreds-agent update-run  installe la mise à jour demandée par la console (lancé par l'agent)
   libreds-agent ssh-principals COMPTE   principaux SSH acceptés pour un compte (lancé par sshd)
   libreds-agent version
 `
@@ -40,6 +42,10 @@ func main() {
 		err = run()
 	case "status":
 		err = status()
+	case "update-run":
+		if err = checkAdmin("update-run"); err == nil {
+			err = updateRun()
+		}
 	case "ssh-principals":
 		if len(os.Args) != 3 {
 			fmt.Fprint(os.Stderr, usage)
@@ -106,6 +112,18 @@ func status() error {
 		return fmt.Errorf("encode state: %w", err)
 	}
 	fmt.Println(string(out))
+	return nil
+}
+
+// reportUpdate prints how update-run ended.
+func reportUpdate(st pkgupdate.Status, err error) error {
+	if err != nil {
+		return err //nolint:wrapcheck // explicit.
+	}
+	if st.State != pkgupdate.StateOK {
+		return fmt.Errorf("mise à jour %s : %s", st.Version, st.Error)
+	}
+	fmt.Printf("Agent mis à jour en version %s.\n", st.Version)
 	return nil
 }
 

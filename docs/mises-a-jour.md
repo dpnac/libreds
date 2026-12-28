@@ -55,6 +55,50 @@ Sans sauvegarde configurée, la mise à jour est refusée, sauf si l'administrat
 sans sauvegarde**. Rien ne permet de revenir en arrière automatiquement : en cas de problème, restaurez la
 sauvegarde.
 
+## Agents des ordinateurs
+
+Depuis la 0.23.0, l'agent `libreds-agent` des ordinateurs Windows et des serveurs Linux installe lui-même
+la version de la console, quand la console le lui demande. Rien n'est demandé tant que la section
+**Agents des ordinateurs** de la page reste sur **Désactivées** (valeur par défaut).
+
+Réglages (bouton **Modifier**, confirmé par un code de double authentification) :
+
+- **Ordinateurs mis à jour** : aucun, les **ordinateurs pilotes** seulement (première vague, cochés dans la
+  colonne « Pilote »), ou tous ;
+- **Windows** et **Linux** : plateformes concernées ;
+- **plage horaire** (heure du serveur de la console ; « 20 h à 6 h » passe minuit) ou à toute heure ;
+- **mises à jour en même temps** : 1 à 1000 (20 par défaut).
+
+Déroulement :
+
+1. à sa synchronisation (chaque minute), un agent 0.23.0 ou plus récent, joint au domaine et plus ancien
+   que la console, reçoit la demande si son ordinateur est concerné, dans la plage, et qu'il reste une
+   place ;
+2. **Windows** : l'agent télécharge le MSI servi par la console (`/api/v1/agent/windows.msi`, CA épinglée),
+   vérifie sa taille et son empreinte SHA-256, puis lance une copie de lui-même détachée du service, qui
+   exécute `msiexec /i … /qn /norestart` (journal `C:\ProgramData\LibreDS\agent\update\install.log`) et
+   redémarre le service ;
+3. **Linux** : l'agent lance `libreds-agent update-run` dans une unité systemd séparée
+   (`libreds-agent-update-*`), qui installe `libreds-agent` (et `libreds-cli` s'il est installé) à la
+   version exacte depuis les sources APT du serveur, sans toucher aux autres paquets ;
+4. l'agent renvoie le résultat (fin du journal en cas d'échec) ; la console le note par ordinateur.
+
+Délais et reprises : une demande non commencée après 30 minutes, une installation sans résultat après
+90 minutes, ou un agent qui annonce encore l'ancienne version 30 minutes après une réussite comptent comme
+un échec. Après un échec, l'ordinateur réessaie 1 h puis 6 h plus tard ; après trois échecs de suite, il
+attend **Relancer**. Une alerte de supervision (`agent_updates_failed`) liste les ordinateurs en échec.
+
+Un agent antérieur à 0.23.0 ne sait pas se mettre à jour : une fois, à la main (voir
+[ordinateurs-windows.md](ordinateurs-windows.md) et [serveurs-linux.md](serveurs-linux.md)).
+
+```powershell
+Get-Content C:\ProgramData\LibreDS\agent\update\update.log -Tail 50   # Windows
+```
+
+```bash
+journalctl -u 'libreds-agent-update-*'   # Linux
+```
+
 ## Droits et garde-fous
 
 - Permission `updates.install`, accordée seulement aux administrateurs globaux (« * ») ; lecture de la
@@ -66,6 +110,9 @@ sauvegarde.
   `systemctl status libreds-update.path`), 30 minutes pour un compagnon, 90 minutes pour l'installation.
 - Audit : `update.start` (administrateur), `update.finish` (système, en échec si la mise à jour a échoué),
   `update.check`.
+- Agents : réglages et ordinateurs pilotes avec `updates.install` (code de double authentification pour
+  les réglages), lecture avec `devices.read` ; audit `agent_update.settings`, `device.update_pilot`,
+  `device.update_retry`, `device.update_start` et `device.update_finish` (système).
 
 ## Dépannage
 

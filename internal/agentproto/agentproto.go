@@ -60,6 +60,11 @@ const FeatureSSHKeys = "ssh_keys"
 // (Policy.Elevations): sudo on Linux, the Administrators group on Windows.
 const FeatureElevation = "elevation"
 
+// FeatureSelfUpdate means the agent installs a newer version of itself
+// when the console asks (SyncResponse.Update, agents 0.23.0 and later):
+// the MSI served by the console on Windows, APT on Linux.
+const FeatureSelfUpdate = "self_update"
+
 // RestartRequired is the error an agent reports while the domain join
 // waits for the computer's restart: a step, not a failure.
 const RestartRequired = "redémarrage requis pour terminer la jonction au domaine" //nolint:misspell // French.
@@ -203,6 +208,9 @@ type SyncRequest struct {
 	// SSHHost is sent while the policy has SSH: the console answers with a
 	// host certificate when a new one is needed.
 	SSHHost *SSHHost `json:"ssh_host,omitempty"`
+	// Update reports the agent's last self-update, sent until the console
+	// acknowledges it (SyncResponse.UpdateAck).
+	Update *UpdateReport `json:"update,omitempty"`
 }
 
 // SyncResponse carries the current policy.
@@ -218,6 +226,41 @@ type SyncResponse struct {
 	// SSHHostCertificate is a new host certificate (authorized_keys
 	// format) for SSHHost.PublicKey; empty when the current one is good.
 	SSHHostCertificate string `json:"ssh_host_certificate,omitempty"`
+	// Update asks an agent announcing FeatureSelfUpdate to install a newer
+	// version of itself; nil when none is due.
+	Update *AgentUpdate `json:"update,omitempty"`
+	// UpdateAck is the ID of the update report the console stored.
+	UpdateAck string `json:"update_ack,omitempty"`
+}
+
+// AgentUpdate asks the agent to update itself to Version: the console's.
+type AgentUpdate struct {
+	// ID names this attempt; the agent starts each one once.
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	// SHA256 and Size describe the installer the agent downloads from
+	// the console (Windows: GET /agent/windows.msi); empty on Linux,
+	// where APT installs the package from the configured sources.
+	SHA256 string `json:"sha256,omitempty"`
+	Size   int64  `json:"size,omitempty"`
+}
+
+// States of an update report.
+const (
+	UpdateRunning = "running"
+	UpdateOK      = "ok"
+	UpdateFailed  = "failed"
+)
+
+// UpdateReport is where an AgentUpdate stands.
+type UpdateReport struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	State   string `json:"state"`
+	// Error says in French why it failed; Output is the end of the
+	// installer's log.
+	Error  string `json:"error,omitempty"`
+	Output string `json:"output,omitempty"`
 }
 
 // LAPSRequest asks the agent to give the local administrator account
