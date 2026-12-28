@@ -124,8 +124,8 @@ net localgroup Administrateurs
 nltest /sc_verify:entreprise.lan                          # canal sécurisé avec le domaine
 ```
 
-La page **Ordinateurs** indique « À redémarrer » tant que la jonction attend le redémarrage, puis
-« À jour », « En attente », « Injoignable » ou « Erreur » avec le message de l'agent ; « Jonction non
+La page **Ordinateurs** indique dans la colonne **Règles** « À redémarrer » tant que la jonction attend le
+redémarrage, puis « Appliquées » (« À jour » avant la 0.23.1), « En attente », « Injoignable » ou « Erreur » avec le message de l'agent ; « Jonction non
 terminée » si le script s'est arrêté avant la fin de la jonction (le relancer).
 
 L'état de l'agent (`C:\ProgramData\LibreDS\agent`) n'est lisible que par SYSTEM et les
@@ -164,6 +164,9 @@ curl.exe -k -f -sS -o "$env:TEMP\libreds-agent.msi" https://libreds.entreprise.l
 (Get-FileHash "$env:TEMP\libreds-agent.msi" -Algorithm SHA256).Hash   # à comparer à SHA256SUMS
 msiexec /i "$env:TEMP\libreds-agent.msi" /qn
 ```
+
+Depuis la 0.23.1, la page **Ordinateurs** donne cette commande toute prête (empreinte vérifiée) : colonne
+**Agent**, lien **Mettre à jour…** d'un agent antérieur à 0.23.0.
 
 ## Limites
 

@@ -651,7 +651,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `update-run`) revérifie l'installateur ; `linuxagent/update.go` (`systemd-run`, `pkgupdate.Updater{Packages}.Upgrade`),
   `winagent/update*.go` (copie de l'exe détachée, `msiexec`, codes 0/3010/1641, journal UTF-16). Routes
   `/agent-updates` (`devices.read` / `updates.install` + `current_code`), `/devices/{id}/agent-update` ; console
-  `web/src/routes/updates/Agents.svelte` ; alerte `agent_updates_failed`. `GET /system` renvoie `authorities`
+  `web/src/routes/updates/Agents.svelte` ; alerte `agent_updates_failed`. 0.23.1 : colonne **Agent** de la page
+  Ordinateurs (`agentState` sur `update.version_state`/`supported`), colonne **Règles** (ex-« État »), commande
+  manuelle pour un agent sans `self_update` (`GET /agent-updates` → `windows`). `GET /system` renvoie `authorities`
   (CA interne, SSH, cartes à puce) pour la vue d'ensemble (plus de carte step-ca).
 - Personnalisation (`internal/branding`, migration `0023`, table `branding` à une ligne) : nom, logo (SVG filtré
   par `safeSVG`), couleurs (contraste ≥ 4,5 avec le blanc), fond, textes, liens ; `GET /branding` public (aussi

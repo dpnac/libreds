@@ -738,6 +738,8 @@ export interface AgentUpdates {
 	updatable: boolean;
 	installer: boolean;
 	counts: Record<string, number>;
+	/** The installer served by the console, to update an agent by hand. */
+	windows?: { msi_url: string; msi_sha256: string };
 }
 
 export interface DeviceToken {

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { api, type Device, type DeviceSettings, type DeviceToken, type DirOU, type SystemInfo } from '#lib/api.ts';
+	import { api, type AgentUpdates, type Device, type DeviceSettings, type DeviceToken, type DirOU, type SystemInfo } from '#lib/api.ts';
 	import { formatDate, relative } from '#lib/i18n.ts';
 	import { auth, can } from '#lib/session.svelte.ts';
 	import { toast } from '#lib/toast.svelte.ts';
@@ -10,6 +10,8 @@
 	let devices = $state<Device[] | null>(null);
 	let tokens = $state<DeviceToken[]>([]);
 	let settings = $state<DeviceSettings | null>(null);
+	// The console's version and installer: is each agent up to date?
+	let agents = $state<AgentUpdates | null>(null);
 	const org = $derived(auth.session?.organization);
 	let error = $state('');
 
@@ -25,6 +27,9 @@
 				api<DeviceSettings>('GET', '/devices/settings')
 			]);
 			devices = d.devices ?? [];
+			api<AgentUpdates>('GET', '/agent-updates')
+				.then((a) => (agents = a))
+				.catch(() => {});
 			tokens = t.tokens ?? [];
 			settings = s;
 		} catch (err) {
@@ -50,8 +55,46 @@
 		if (!d.joined) return ['Jonction non terminée', 'warn', 'L’ordinateur est inscrit mais la commande join ne s’est pas terminée : relancez-la sur l’ordinateur (elle reprend sans jeton) et lisez son message.'];
 		if (!d.last_seen_at || Date.now() - new Date(d.last_seen_at).getTime() > 10 * 60000) return ['Injoignable', 'warn', 'L’agent ne s’est pas manifesté depuis plus de 10 minutes.'];
 		if (!d.up_to_date) return ['En attente', 'warn', 'Les dernières règles seront appliquées à la prochaine synchronisation (une minute au plus).'];
-		return ['À jour', 'ok', 'Les règles actuelles sont appliquées.'];
+		return ['Appliquées', 'ok', 'Les règles actuelles sont appliquées.'];
 	}
+
+	// The agent against the console's version (GET /devices: update).
+	function agentState(d: Device): [string, string, string] {
+		const u = d.update;
+		const target = agents?.version ?? '';
+		if (u?.state === 'sent' || u?.state === 'running') return ['Mise à jour en cours', 'warn', `Installation de la version ${u.version ?? target}.`];
+		if (u?.state === 'failed') return ['Mise à jour en échec', 'bad', u.error ?? ''];
+		switch (u?.version_state) {
+			case 'current':
+				return ['À jour', 'ok', `Même version que la console (${target}).`];
+			case 'outdated':
+				return u.supported
+					? ['À mettre à jour', 'warn', `Version ${target} disponible : installée par la page Mises à jour (agents des ordinateurs).`]
+					: ['À mettre à jour', 'warn', `Version ${target} disponible. Agent antérieur à 0.23.0 : une mise à jour à la main d’abord, ensuite il se met à jour seul.`];
+			case 'ahead':
+				return ['Plus récent', 'warn', 'L’agent est plus récent que la console : mettez la console à jour.'];
+		}
+		return ['Inconnu', '', 'Version de l’agent ou de la console inconnue (version de développement).'];
+	}
+	const outdatedAgents = $derived((devices ?? []).filter((d) => d.update?.version_state === 'outdated').length);
+
+	// Updating an agent by hand: the commands for that computer.
+	let manual = $state<Device | null>(null);
+	const linuxUpdate = 'sudo apt update && sudo apt install --only-upgrade libreds-agent libreds-cli';
+	const windowsUpdate = $derived.by(() => {
+		const w = agents?.windows;
+		if (!w) return '';
+		return `& {
+$ErrorActionPreference = 'Stop'
+$msi = "$env:TEMP\\libreds-agent.msi"
+curl.exe -k -f -sS -o $msi ${psQuote(w.msi_url)}
+if ($LASTEXITCODE -ne 0) { throw "Téléchargement de l'installateur impossible (curl : code $LASTEXITCODE)" }
+if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne ${psQuote(w.msi_sha256)}) { throw 'Installateur altéré : empreinte SHA-256 différente' }
+$p = Start-Process msiexec.exe -ArgumentList '/i', ('"' + $msi + '"'), '/qn', '/norestart' -Wait -PassThru
+if ($p.ExitCode -notin 0, 3010) { throw "msiexec : code $($p.ExitCode)" }
+& "$env:ProgramFiles\\LibreDS\\libreds-agent.exe" status
+}`;
+	});
 
 	async function saveShortNames(v: boolean) {
 		try {
@@ -257,6 +300,10 @@ Restart-Computer -Confirm
 	<section class="card">
 		<div class="row" style="justify-content: space-between; padding: 14px 20px">
 			<h2>{devices.length} ordinateur{devices.length > 1 ? 's' : ''}</h2>
+			{#if agents?.version && agents.updatable}
+				{#if outdatedAgents}<span class="chip warn">{outdatedAgents} agent{outdatedAgents > 1 ? 's' : ''} à mettre à jour (version {agents.version})</span>
+				{:else if devices.length}<span class="chip ok">Agents à jour ({agents.version})</span>{/if}
+			{/if}
 		</div>
 		<div style="overflow-x: auto">
 			<table class="t" style="min-width: 760px">
@@ -264,25 +311,35 @@ Restart-Computer -Confirm
 					<tr>
 						<th>Nom</th>
 						<th>Système</th>
+						<th>Agent</th>
 						<th>Adresse</th>
 						<th>Dernier contact</th>
-						<th>État</th>
+						<th>Règles</th>
 						{#if canWrite}<th></th>{/if}
 					</tr>
 				</thead>
 				<tbody>
 					{#each devices as d (d.id)}
 						{@const [label, cls, help] = deviceState(d)}
+						{@const [aLabel, aCls, aHelp] = agentState(d)}
 						<tr>
 							<td><b class="mono nowrap">{d.dns_host_name || d.name}</b><div class="muted small">inscrit le {formatDate(d.enrolled_at)}</div></td>
 							<td class="small">
 								<span class="chip">{isWindows(d) ? 'Windows' : 'Linux'}</span>
-								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}{d.facts.agent_version ? ` · agent ${d.facts.agent_version}` : ''}{#if d.update?.state === 'sent' || d.update?.state === 'running'}
-										· <a href="/updates">mise à jour en cours</a>{:else if d.update?.state === 'failed'} · <a href="/updates" class="err-link">mise à jour en échec</a>{/if}</div>
+								{d.facts.os || '—'}<div class="muted">{d.facts.kernel}</div>
 								{#if d.facts.ssh_password}
 									<div class="muted" title="Réglage effectif de sshd (PasswordAuthentication), lu par l’agent">
 										Mot de passe SSH : {d.facts.ssh_password === 'allowed' ? 'autorisé' : 'refusé'}
 									</div>
+								{/if}
+							</td>
+							<td class="small">
+								<span class="mono">{d.facts.agent_version || '—'}</span>
+								<div><span class="chip {aCls}" title={aHelp}>{aLabel}</span></div>
+								{#if d.update?.version_state === 'outdated' && !d.update.supported}
+									<button type="button" class="lnk" onclick={() => (manual = d)}>Mettre à jour…</button>
+								{:else if d.update?.version_state === 'outdated' || d.update?.state === 'failed'}
+									<a href="/updates">Mises à jour</a>
 								{/if}
 							</td>
 							<td class="mono small">{d.facts.addresses?.length ? d.facts.addresses.join(', ') : d.last_seen_ip || '—'}</td>
@@ -291,7 +348,7 @@ Restart-Computer -Confirm
 							{#if canWrite}<td style="text-align: right"><button type="button" class="lnk bad-t" onclick={() => remove(d)}>Supprimer</button></td>{/if}
 						</tr>
 					{:else}
-						<tr><td colspan="6" class="muted small">Aucun ordinateur. « Ajouter un ordinateur » crée un jeton et la commande à lancer dessus.</td></tr>
+						<tr><td colspan="7" class="muted small">Aucun ordinateur. « Ajouter un ordinateur » crée un jeton et la commande à lancer dessus.</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -324,6 +381,33 @@ Restart-Computer -Confirm
 			</table>
 		</div>
 	</section>
+{/if}
+
+{#if manual}
+	{@const m = manual}
+	<Modal title={`Mettre à jour l’agent de ${m.name}`} wide onclose={() => ((manual = null), (copied = ''))}>
+		<div class="stack">
+			<p class="small" style="margin: 0">
+				Agent {m.facts.agent_version || '?'} → <b>{agents?.version}</b>. Un agent antérieur à 0.23.0 ne sait pas se mettre à jour : lancez une fois
+				cette commande sur l’ordinateur. Ensuite, il se met à jour seul depuis la page
+				<a href="/updates">Mises à jour</a> (section « Agents des ordinateurs »). L’inscription et les règles sont conservées.
+			</p>
+			{#if isWindows(m)}
+				{#if windowsUpdate}
+					<p class="small" style="margin: 0">Dans PowerShell <b>en administrateur</b> :</p>
+					<pre class="snippet secret">{windowsUpdate}</pre>
+					<button type="button" class="btn sm" style="align-self: flex-start" onclick={() => copy('update', windowsUpdate)}>{copied === 'update' ? 'Copié' : 'Copier'}</button>
+				{:else}
+					<div class="alert warn">L’installateur Windows n’est pas disponible sur la console (paquet libreds sans MSI).</div>
+				{/if}
+			{:else}
+				<p class="small" style="margin: 0">Sur le serveur :</p>
+				<pre class="snippet">{linuxUpdate}</pre>
+				<button type="button" class="btn sm" style="align-self: flex-start" onclick={() => copy('update', linuxUpdate)}>{copied === 'update' ? 'Copié' : 'Copier'}</button>
+			{/if}
+			<p class="muted small" style="margin: 0">La page se met à jour à la synchronisation suivante de l’agent (une minute au plus).</p>
+		</div>
+	</Modal>
 {/if}
 
 {#if tOpen}
@@ -422,7 +506,6 @@ Restart-Computer -Confirm
 {/if}
 
 <style>
-	.err-link { color: var(--danger); }
 	.secret { overflow-wrap: anywhere; word-break: break-all; white-space: pre-wrap; }
 	.snippet { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--bg); font-size: 12px; overflow-x: auto; }
 	.err { max-width: 280px; overflow-wrap: anywhere; margin-top: 4px; }

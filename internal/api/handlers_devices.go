@@ -364,7 +364,15 @@ func (s *Server) getAgentUpdates(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return deviceError(err)
 	}
-	writeJSON(w, http.StatusOK, o)
+	// The Windows installer, for the agents updated by hand (before 0.23.0).
+	out := struct {
+		devices.AgentUpdateOverview
+		Windows map[string]string `json:"windows,omitempty"`
+	}{AgentUpdateOverview: o}
+	if sum, _, err := s.agentMSI.sum(); err == nil {
+		out.Windows = map[string]string{"msi_url": s.baseURL(r) + apiPrefix + "/agent/windows.msi", "msi_sha256": sum}
+	}
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

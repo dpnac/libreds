@@ -98,7 +98,7 @@ utilise `http.public_url` ; sans ce réglage, l'e-mail n'en contient pas.
 
 Aucun e-mail et aucune entrée `device.notify` dans l'audit : l'envoi n'a pas été tenté. Soit le jeton
 n'avait pas d'adresse (la liste des jetons affiche « Prévient … » ; l'adresse ne s'ajoute pas après coup),
-soit l'ordinateur n'a pas encore appliqué sa politique sans erreur (état « À jour » dans Ordinateurs ; un
+soit l'ordinateur n'a pas encore appliqué sa politique sans erreur (colonne **Règles** « Appliquées » dans Ordinateurs ; un
 ordinateur Windows doit d'abord redémarrer).
 
 ### Inscription par un script ou un agent IA
@@ -184,7 +184,8 @@ ls /usr/local/share/ca-certificates/libreds-*   # autorité interne de LibreDS
 journalctl -u libreds-agent -n 50
 ```
 
-La page **Ordinateurs** indique pour chaque serveur : « À jour » (règles actuelles appliquées),
+La page **Ordinateurs** indique pour chaque serveur, dans la colonne **Règles** : « Appliquées » (règles
+actuelles appliquées ; « À jour » avant la 0.23.1),
 « En attente » (prochaine synchronisation), « Injoignable » (pas de contact depuis 10 minutes),
 « Jonction non terminée » (la commande `join` s'est arrêtée avant la fin : la relancer) ou « Erreur »
 avec le message de l'agent.
@@ -273,8 +274,12 @@ sudo apt update && sudo apt install --only-upgrade libreds-agent
 ```
 
 Depuis la 0.5.1, le paquet redémarre l'agent ; avant (mise à jour vers la 0.5.1 comprise), le
-redémarrer : `sudo systemctl restart libreds-agent`. La page **Ordinateurs** affiche la version de
-l'agent en cours d'exécution.
+redémarrer : `sudo systemctl restart libreds-agent`.
+
+La page **Ordinateurs** (0.23.1) affiche, dans la colonne **Agent**, la version de l'agent en cours
+d'exécution et son état par rapport à la console : **À jour**, **À mettre à jour** (lien **Mettre à jour…**
+avec la commande pour un agent antérieur à 0.23.0), **Mise à jour en cours**, **Mise à jour en échec** ou
+**Plus récent** (la console est à mettre à jour). La colonne **Règles** dit si les règles sont appliquées.
 
 ## Retirer un serveur
 

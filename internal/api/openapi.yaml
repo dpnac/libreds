@@ -9447,6 +9447,12 @@ components:
           type: object
           description: "Computers: total, current, outdated, unsupported (outdated agents before 0.23.0), pilot, and by state"
           additionalProperties: { type: integer }
+        windows:
+          type: object
+          description: The Windows installer the console serves (GET /agent-updates only), to update an agent by hand
+          properties:
+            msi_url: { type: string }
+            msi_sha256: { type: string }
     LAPSStatus:
       type: object
       description: Local administrator password of the computer (never the password)

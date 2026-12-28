@@ -234,6 +234,9 @@ func testAgentUpdate(t *testing.T, env *testEnv, admin, agent *client, devID str
 	if o["settings"].(map[string]any)["mode"] != "off" || o["version"] != "0.23.0" || o["updatable"] != true || o["installer"] != true {
 		t.Fatalf("overview = %v", o)
 	}
+	if w := o["windows"].(map[string]any); w["msi_sha256"] != msiSum || !strings.HasSuffix(w["msi_url"].(string), "/api/v1/agent/windows.msi") {
+		t.Fatalf("windows = %v", w)
+	}
 	win := map[string]any{"platform": "windows", "hostname": "srvapi1", "agent_version": "0.22.0", "features": []string{agentproto.FeatureSelfUpdate}}
 	if r := agent.must(200, "POST", "/agent/sync", map[string]any{"facts": win}); r["update"] != nil {
 		t.Fatalf("order while off: %v", r["update"])
