@@ -82,6 +82,8 @@
 		required: 'au moins une clé est nécessaire pour activer les sauvegardes',
 		too_many: '10 clés au plus',
 		incompatible: 'clés post-quantiques (age1pq1…) et classiques ne peuvent pas être mélangées',
+		ssh_type: 'clé SSH acceptée seulement en ed25519 ou RSA : créez-la avec ssh-keygen -t ed25519 (ECDSA et clés FIDO refusées)',
+		post_quantum: 'clé SSH post-quantique (ssh-mldsa…) refusée : pour une clé post-quantique, utilisez age-keygen -pq (age1pq1…)',
 		out_of_range: 'hors des limites'
 	};
 	function settingsError(f: string, code: string) {

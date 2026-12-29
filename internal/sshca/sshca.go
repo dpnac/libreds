@@ -24,6 +24,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/sshalgo"
 )
 
 // Key kinds.
@@ -48,6 +49,9 @@ var (
 	ErrDisabled = errors.New("sshca: SSH certificate authority disabled")
 	// ErrBadKey: the public key cannot be read or is not allowed.
 	ErrBadKey = errors.New("sshca: invalid or unsupported public key")
+	// ErrPostQuantumKey: a post-quantum key (ssh-mldsa…), not read yet.
+	// It matches ErrBadKey.
+	ErrPostQuantumKey = fmt.Errorf("%w: post-quantum key types are not supported yet", ErrBadKey)
 	// ErrBadLogin: the account cannot get a certificate (system name).
 	ErrBadLogin = errors.New("sshca: this account cannot get an SSH certificate")
 )
@@ -267,6 +271,9 @@ func ParsePublicKey(text string) (ssh.PublicKey, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || len(text) > 16<<10 || strings.ContainsAny(text, "\r\n") {
 		return nil, ErrBadKey
+	}
+	if sshalgo.PostQuantum(text) {
+		return nil, ErrPostQuantumKey
 	}
 	key, _, _, rest, err := ssh.ParseAuthorizedKey([]byte(text))
 	if err != nil || len(rest) != 0 {

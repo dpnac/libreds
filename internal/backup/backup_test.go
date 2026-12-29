@@ -164,6 +164,12 @@ func TestSettings(t *testing.T) {
 	if _, err := e.s.UpdateSettings(e.ctx, SettingsInput{Enabled: ptr(true)}); !errors.As(err, &fe) || fe["recipients"] != "required" {
 		t.Fatalf("enabled without key: %v", err)
 	}
+	if _, err := e.s.UpdateSettings(e.ctx, SettingsInput{Recipients: ptr([]string{"ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ=="})}); !errors.As(err, &fe) || fe["recipients"] != "post_quantum" {
+		t.Fatalf("post-quantum SSH key: %v", err)
+	}
+	if _, err := e.s.UpdateSettings(e.ctx, SettingsInput{Recipients: ptr([]string{"ecdsa-sha2-nistp384 AAAAE2VjZHNh"})}); !errors.As(err, &fe) || fe["recipients"] != "ssh_type" {
+		t.Fatalf("ECDSA key: %v", err)
+	}
 	if _, err := e.s.UpdateSettings(e.ctx, SettingsInput{Recipients: ptr([]string{"AGE-SECRET-KEY-1ABC"})}); !errors.As(err, &fe) || fe["recipients"] != "invalid" {
 		t.Fatalf("private key as recipient: %v", err)
 	}

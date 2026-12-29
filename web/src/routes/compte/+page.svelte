@@ -193,7 +193,13 @@
 			sshCert = await api<SSHUserCert>('POST', '/account/ssh/certificate', { public_key: sshKey.trim() });
 			sshCopied = '';
 		} catch (err) {
-			sshError = err instanceof ApiError && err.code === 'validation_failed' ? 'Clé publique illisible ou non acceptée (ed25519, ECDSA ou RSA 2048 bits et plus).' : errorMessage(err);
+			const field = err instanceof ApiError ? (err.details?.fields as Record<string, string> | undefined)?.public_key : undefined;
+			sshError =
+				field === 'post_quantum'
+					? 'Clé post-quantique (ssh-mldsa…) pas encore acceptée : créez une clé avec ssh-keygen -t ed25519.'
+					: err instanceof ApiError && err.code === 'validation_failed'
+						? 'Clé publique illisible ou non acceptée (ed25519, ECDSA ou RSA 2048 bits et plus).'
+						: errorMessage(err);
 		}
 	}
 	function downloadCert(c: SSHUserCert) {
@@ -464,7 +470,7 @@
 						<form class="item" onsubmit={signKey}>
 							<div class="stack" style="gap: 8px">
 								<b>Avec votre clé</b>
-								<span class="muted small">Collez votre clé publique (contenu de <code>~/.ssh/id_ed25519.pub</code>) : enregistrez le certificat à côté, sous le nom proposé.</span>
+								<span class="muted small">Collez votre clé publique (contenu de <code>~/.ssh/id_ed25519.pub</code>, créée par <code>ssh-keygen -t ed25519</code>) : enregistrez le certificat à côté, sous le nom proposé.</span>
 								<textarea class="inp mono" rows="2" bind:value={sshKey} placeholder="ssh-ed25519 AAAA… vous@poste" aria-label="Clé publique"></textarea>
 								<div><button type="submit" class="btnp" disabled={!sshKey.trim()}>Obtenir un certificat</button></div>
 								{#if sshError}<div class="alert error">{sshError}</div>{/if}

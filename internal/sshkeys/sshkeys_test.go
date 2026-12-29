@@ -82,6 +82,7 @@ func TestParseKey(t *testing.T) {
 		ed + "\n" + ed25519Key(t, ""):          "multiple",
 		authorized(t, &small.PublicKey, ""):    "too_short",
 		string(ssh.MarshalAuthorizedKey(cert)): "certificate",
+		"ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ== emma@pc": "post_quantum",
 	} {
 		if _, code := parseKey(in); code != want {
 			t.Errorf("parseKey(%.40q) = %q, want %q", in, code, want)

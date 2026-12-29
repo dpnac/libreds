@@ -59,6 +59,9 @@ func TestSSHKeysAPI(t *testing.T) {
 	if c := fieldErr(t, accounts.do("POST", "/users/"+uid+"/ssh-keys", map[string]any{"public_key": `from="192.0.2.1" ` + line}), "public_key"); c != "options" {
 		t.Fatalf("options: %q", c)
 	}
+	if c := fieldErr(t, accounts.do("POST", "/users/"+uid+"/ssh-keys", map[string]any{"public_key": "ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ== x"}), "public_key"); c != "post_quantum" {
+		t.Fatalf("post-quantum: %q", c)
+	}
 	if c := fieldErr(t, accounts.do("POST", "/users/"+uid+"/ssh-keys", map[string]any{"public_key": line, "from": []string{"192.0.2.1,198.51.100.1"}}), "from"); c != "invalid" {
 		t.Fatalf("from: %q", c)
 	}

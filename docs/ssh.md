@@ -100,10 +100,16 @@ lancée soi-même : elle est tracée dans l'audit (`ssh.cli_denied`).
 
 ### Avec sa propre clé
 
-Mon espace, carte **Accès SSH**, **Avec votre clé** : coller la clé publique (`~/.ssh/id_ed25519.pub`),
+Mon espace, carte **Accès SSH**, **Avec votre clé** : coller la clé publique (`~/.ssh/id_ed25519.pub`, créée par
+`ssh-keygen -t ed25519`),
 **Obtenir un certificat**, puis **Télécharger** et enregistrer le fichier à côté de la clé
 (`~/.ssh/id_ed25519-cert.pub`) : `ssh` l'utilise automatiquement. Clés acceptées : Ed25519, ECDSA,
-clés FIDO (`sk-ssh-ed25519`, `sk-ecdsa`), RSA de 2048 bits ou plus.
+clés FIDO (`sk-ssh-ed25519`, `sk-ecdsa`), RSA de 2048 bits ou plus. Les clés post-quantiques
+(`ssh-mldsa…`, OpenSSH 10.7) ne sont pas encore signées : la console le dit.
+
+Depuis OpenSSH 10.7, `ssh-keygen` sans `-t` crée une clé ECDSA P-384 : elle est acceptée, mais précisez
+`-t ed25519` dans les scripts pour garder le même type partout. `libreds-cli ssh login` n'est pas concerné :
+il crée lui-même sa clé Ed25519.
 
 ### Reconnaître les serveurs
 
@@ -164,7 +170,9 @@ quitte jamais sa machine.
   **Clés SSH** pour ses propres clés. On colle le contenu du fichier `.pub` (une ligne, sans option) ;
   jamais la clé privée.
 - **Types acceptés** : ed25519, ECDSA (P-256, P-384, P-521), clés FIDO (`sk-ssh-ed25519@openssh.com`,
-  `sk-ecdsa-sha2-nistp256@openssh.com`), RSA de 2048 bits ou plus. DSA et les certificats sont refusés.
+  `sk-ecdsa-sha2-nistp256@openssh.com`), RSA de 2048 bits ou plus. DSA et les certificats sont refusés,
+  les clés post-quantiques (`ssh-mldsa87-p384…`) aussi pour l'instant (« clé post-quantique pas encore acceptée ») :
+  créez une clé avec `ssh-keygen -t ed25519`.
   20 clés au plus par compte ; une même clé n'est enregistrée qu'une fois par compte.
 - **Adresses autorisées** (option `from=` d'OpenSSH) : adresses, réseaux CIDR ou noms d'hôte
   (`*.entreprise.lan`, qui demandent `UseDNS yes` côté sshd), `!` pour exclure ; vide : depuis toute

@@ -47,6 +47,20 @@ age-keygen -o libreds-backup.key
 ```
 
 La commande affiche `Public key: age1…` : collez cette ligne dans **Chiffrement → Clés publiques**.
+
+Sous Windows (PowerShell, dans son dossier personnel et non dans `C:\Windows\System32`) :
+
+```powershell
+winget install --id FiloSottile.age -e
+# fermer puis rouvrir PowerShell
+cd $env:USERPROFILE
+age-keygen -o libreds-backup.key
+icacls libreds-backup.key /inheritance:r /grant:r "$($env:USERNAME):(R)"
+age-keygen -y libreds-backup.key | Set-Clipboard
+```
+
+`icacls` réserve le fichier à son compte (age prévient qu'il est lisible par tous) ; la dernière ligne
+copie la clé publique sans retour à la ligne, utile pour une clé post-quantique (environ 2 000 caractères).
 Rangez `libreds-backup.key` hors ligne (coffre, clé USB, gestionnaire de mots de passe), si possible en
 deux exemplaires : perdue, aucune archive n'est restaurable.
 
@@ -54,6 +68,10 @@ Plusieurs clés sont possibles (une par ligne), par exemple une par administrate
 dans un coffre : n'importe laquelle déchiffre l'archive. Une clé publique SSH (`ssh-ed25519 …`,
 `ssh-rsa …`) est aussi acceptée ; la clé privée correspondante doit alors être **sans phrase de passe**
 au moment de la restauration (`ssh-keygen -p -f copie-de-la-clé` sur une copie).
+Créez-la avec `ssh-keygen -t ed25519 -f libreds-backup` : age ne chiffre pas pour les clés ECDSA, que
+`ssh-keygen` crée par défaut depuis OpenSSH 10.7, ni pour les clés FIDO (`sk-…`) ou post-quantiques
+(`ssh-mldsa…`) ; la console les refuse avec un message qui le dit. Pour une clé post-quantique, utilisez
+`age-keygen -pq` (ci-dessous).
 
 Avec age 1.3 ou plus récent, `age-keygen -pq` crée une clé post-quantique (`age1pq1…`), acceptée
 elle aussi (Debian 13 fournit age 1.2 : la clé `age1…` classique convient).

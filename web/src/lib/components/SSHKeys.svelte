@@ -148,7 +148,7 @@
 				</label>
 				<p class="muted small" style="margin: 0">
 					Le contenu du fichier <span class="mono">.pub</span> (par exemple <span class="mono">~/.ssh/id_ed25519.pub</span>) : jamais la clé privée.
-					Types acceptés : ed25519, ECDSA, clés FIDO (<span class="mono">sk-…</span>), RSA de 2048 bits ou plus.
+					Types acceptés : ed25519 (<span class="mono">ssh-keygen -t ed25519</span>), ECDSA, clés FIDO (<span class="mono">sk-…</span>), RSA de 2048 bits ou plus ; pas encore les clés post-quantiques (<span class="mono">ssh-mldsa…</span>).
 				</p>
 			{/if}
 			<label class="field">Nom de la clé<input class="inp" bind:value={fComment} maxlength="100" placeholder={editing ? '' : 'Vide : le commentaire de la clé'} /></label>

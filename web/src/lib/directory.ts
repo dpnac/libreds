@@ -232,6 +232,7 @@ const fieldCodes: Record<string, string> = {
 	certificate: 'c’est un certificat, pas une clé : enregistrez la clé publique (fichier .pub sans -cert)',
 	type: 'type refusé (ed25519, ECDSA, clés FIDO sk-…, RSA de 2048 bits ou plus ; pas de DSA)',
 	too_short: 'clé RSA trop courte (2048 bits au moins ; préférez ed25519)',
+	post_quantum: 'clé post-quantique (ssh-mldsa…) pas encore acceptée : créez une clé avec ssh-keygen -t ed25519',
 	negations_only: 'il faut au moins une adresse autorisée (une exclusion « ! » seule n’autorise rien)',
 	unsupported: 'nom de groupe non pris en charge (lettres, chiffres, espaces et . _ - seulement)',
 	shared_mailbox: 'une boîte partagée ne peut pas en ouvrir une autre',

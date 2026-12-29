@@ -28,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/secretbox"
+	"github.com/dpnac/libreds/internal/sshalgo"
 )
 
 // FieldErrors maps JSON fields to error codes.
@@ -45,6 +46,12 @@ var (
 	ErrBusy = errors.New("backup: a backup is already in progress")
 	// ErrNoLocalCopy: the archive is no longer on this server.
 	ErrNoLocalCopy = errors.New("backup: no local copy")
+	// ErrSSHKeyType: an SSH key age cannot encrypt to (only ssh-ed25519
+	// and ssh-rsa can).
+	ErrSSHKeyType = errors.New("backup: SSH keys must be ssh-ed25519 or ssh-rsa")
+	// ErrPostQuantumSSH: a post-quantum SSH key (ssh-mldsa…); age1pq1 keys
+	// are the post-quantum choice.
+	ErrPostQuantumSSH = errors.New("backup: post-quantum SSH keys are not supported, use an age1pq1 key")
 )
 
 // Settings of the backups.
@@ -133,6 +140,11 @@ var scheduleRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 func ParseRecipient(line string) (age.Recipient, error) {
 	line = strings.TrimSpace(line)
 	switch {
+	case sshalgo.PostQuantum(line):
+		return nil, ErrPostQuantumSSH
+	case strings.HasPrefix(line, "ecdsa-"), strings.HasPrefix(line, "sk-"),
+		strings.HasPrefix(line, "ssh-") && !strings.HasPrefix(line, "ssh-ed25519 ") && !strings.HasPrefix(line, "ssh-rsa "):
+		return nil, ErrSSHKeyType
 	case strings.HasPrefix(line, "age1"):
 		// X25519 keys (age-keygen's default) and hybrid post-quantum ones.
 		rs, err := age.ParseRecipients(strings.NewReader(line)) //nolint:staticcheck // X25519 accepted on purpose.
@@ -205,8 +217,15 @@ func validateSettings(s Settings) FieldErrors {
 		fe["recipients"] = "too_many"
 	case len(s.Recipients) > 0:
 		rs, err := Recipients(s.Recipients)
-		if err != nil {
+		switch {
+		case errors.Is(err, ErrPostQuantumSSH):
+			fe["recipients"] = "post_quantum"
+		case errors.Is(err, ErrSSHKeyType):
+			fe["recipients"] = "ssh_type"
+		case err != nil:
 			fe["recipients"] = "invalid"
+		}
+		if err != nil {
 			break
 		}
 		// Post-quantum and classic keys cannot be mixed in one file.

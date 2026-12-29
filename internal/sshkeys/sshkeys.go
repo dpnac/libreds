@@ -28,6 +28,7 @@ import (
 	"github.com/dpnac/libreds/internal/audit"
 	"github.com/dpnac/libreds/internal/db"
 	"github.com/dpnac/libreds/internal/directory"
+	"github.com/dpnac/libreds/internal/sshalgo"
 )
 
 // Limits.
@@ -134,6 +135,9 @@ func parseKey(in string) (parsed, string) {
 	}
 	if len(in) > maxKeyInputLen {
 		return parsed{}, "invalid"
+	}
+	if sshalgo.PostQuantum(in) {
+		return parsed{}, "post_quantum"
 	}
 	pub, comment, options, rest, err := ssh.ParseAuthorizedKey([]byte(in))
 	if err != nil {

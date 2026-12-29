@@ -3,9 +3,12 @@ package backup
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -35,6 +38,26 @@ func pgRunner(t *testing.T) Runner {
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
 		return string(out), err
+	}
+}
+
+func TestParseRecipientSSHTypes(t *testing.T) {
+	ec, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPub, _ := ssh.NewPublicKey(&ec.PublicKey)
+	edPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ed, _ := ssh.NewPublicKey(edPub)
+	for line, want := range map[string]error{
+		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(ecPub))):  ErrSSHKeyType,
+		"sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5 x":     ErrSSHKeyType,
+		"ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ== emma@pc": ErrPostQuantumSSH,
+		strings.TrimSpace(string(ssh.MarshalAuthorizedKey(ed))):     nil,
+	} {
+		if _, err := ParseRecipient(line); !errors.Is(err, want) {
+			t.Errorf("ParseRecipient(%.30q) = %v, want %v", line, err, want)
+		}
 	}
 }
 

@@ -57,6 +57,9 @@ func TestBackupsAPI(t *testing.T) {
 
 	// Settings.
 	admin.expectErr(422, "validation_failed", "PUT", "/backups/settings", map[string]any{"recipients": []string{"age1nope"}})
+	if c := fieldErr(t, admin.do("PUT", "/backups/settings", map[string]any{"recipients": []string{"ecdsa-sha2-nistp384 AAAAE2VjZHNh x"}}), "recipients"); c != "ssh_type" {
+		t.Fatalf("ECDSA recipient: %q", c)
+	}
 	id, err := age.GenerateX25519Identity() //nolint:staticcheck // age-keygen's default key type.
 	if err != nil {
 		t.Fatal(err)

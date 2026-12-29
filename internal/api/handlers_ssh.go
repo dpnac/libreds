@@ -20,6 +20,8 @@ func sshError(err error) error {
 	switch {
 	case errors.Is(err, sshca.ErrDisabled):
 		return errorf(http.StatusConflict, "ssh_disabled", "the SSH certificate authority is disabled")
+	case errors.Is(err, sshca.ErrPostQuantumKey):
+		return fieldErrors{"public_key": "post_quantum"}.err()
 	case errors.Is(err, sshca.ErrBadKey):
 		return fieldErrors{"public_key": "invalid"}.err()
 	case errors.Is(err, sshca.ErrBadLogin):

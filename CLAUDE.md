@@ -453,6 +453,9 @@ Modules retenus pour se rapprocher d'Entra ID / FreeIPA :
   `SSHDConf(SSHDOptions)` avec `AuthorizedKeysFile` (valeur en place + dossier, `keysFiles` refuse un drop-in lu
   avant `libreds.conf` qui la définit). API `/users/{id}/ssh-keys` (`users.read` / `users.write` + `guardPrivileged`)
   et `/account/ssh-keys` ; console `#lib/components/SSHKeys.svelte`. Test réel : `TestRealSSHD`.
+  0.23.3 : `internal/sshalgo` (`PostQuantum` : type `*mldsa*`/`*slh-dsa*` avant le base64) → code `post_quantum`
+  (`sshkeys.parseKey`, `sshca.ErrPostQuantumKey` ⊂ `ErrBadKey`, `backup.ErrPostQuantumSSH`) ; sauvegardes : clé SSH
+  autre que `ssh-ed25519`/`ssh-rsa` → `backup.ErrSSHKeyType`, code `ssh_type`.
 - Élévation temporaire (0.11.0, migration `0043`, tables `elevation_rules`, `elevation_requests`) : `internal/elevation`
   (`Store` : règles par groupes imbriqués via `dir.UserGroups`, ordinateurs ou tous, `max_hours` 1–8 ; demande qui fige la
   règle, une seule ouverte par compte et règle (index unique partiel), durée à partir de l'approbation, réponse sous

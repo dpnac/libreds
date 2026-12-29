@@ -146,6 +146,9 @@ func TestSSHAPI(t *testing.T) {
 	if f := fields(t, u.do("POST", "/account/ssh/certificate", map[string]any{"public_key": "ssh-dss AAAA"})); f["public_key"] != "invalid" {
 		t.Fatalf("fields = %v", f)
 	}
+	if f := fields(t, u.do("POST", "/account/ssh/certificate", map[string]any{"public_key": "ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ=="})); f["public_key"] != "post_quantum" {
+		t.Fatalf("post-quantum fields = %v", f)
+	}
 	c := u.must(201, "POST", "/account/ssh/certificate", map[string]any{"public_key": pub})
 	cert := parseCert(t, c["certificate"].(string), key, userCA)
 	until := time.Unix(int64(cert.ValidBefore), 0) //nolint:gosec // test.

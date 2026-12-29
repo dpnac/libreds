@@ -161,6 +161,16 @@ func rsaKey(t *testing.T, bits int) string {
 	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(p)))
 }
 
+func TestParsePublicKeyPostQuantum(t *testing.T) {
+	_, err := ParsePublicKey("ssh-mldsa87-p384@openssh.com AAAAB3NzaC1tbGRzYQ== emma@pc")
+	if !errors.Is(err, ErrPostQuantumKey) || !errors.Is(err, ErrBadKey) {
+		t.Fatalf("post-quantum key: %v", err)
+	}
+	if _, err := ParsePublicKey("ssh-ed25519 AAAA"); errors.Is(err, ErrPostQuantumKey) || !errors.Is(err, ErrBadKey) {
+		t.Fatalf("bad key: %v", err)
+	}
+}
+
 func TestHostCertificate(t *testing.T) {
 	s := newService(t)
 	ctx := context.Background()

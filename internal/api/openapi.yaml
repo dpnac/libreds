@@ -6275,6 +6275,8 @@ paths:
         age1pq1…) or SSH keys (ssh-ed25519, ssh-rsa), at most 10, checked by
         a test encryption; post-quantum and classic keys cannot be mixed.
         Field error codes: invalid, required, too_many, incompatible,
+        ssh_type (an SSH key other than ssh-ed25519 or ssh-rsa), post_quantum
+        (a post-quantum SSH key such as ssh-mldsa87-p384: use an age1pq1 key),
         out_of_range. Audit: backup.settings.
       x-permission: backups.write
       requestBody:
@@ -7939,6 +7941,9 @@ paths:
       tags: [account]
       operationId: createAccountSSHCertificate
       summary: Sign one of the user's public keys
+      description: >
+        422 field codes for public_key: invalid (unreadable, DSA, RSA under
+        2048 bits, certificate), post_quantum (ssh-mldsa… keys, not signed yet).
       security: [{ userSession: [] }]
       x-user-stages: [full]
       requestBody:
@@ -9394,7 +9399,8 @@ components:
           description: >
             One authorized_keys line without options (ed25519, ECDSA, FIDO
             sk-ed25519 / sk-ecdsa, RSA of 2048 bits or more); certificates
-            and DSA are refused.
+            and DSA are refused, post-quantum keys (ssh-mldsa…) too, with the
+            field code post_quantum.
           example: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… agent@build-01
         comment: { type: string, maxLength: 100, description: Empty takes the comment of the line }
         from:
